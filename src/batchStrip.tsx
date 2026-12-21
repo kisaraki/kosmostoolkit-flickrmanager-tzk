@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Images, X } from "lucide-react";
 import { Modal } from "./shared";
 import type { Basket } from "./basket";
@@ -14,14 +14,36 @@ type Props = {
 export function BatchStrip({ basket, label, busy, drop, run }: Props) {
   const [preview, view] = useState("");
   const picked = basket.get(preview);
-  const rows = [...basket.values()];
+  const rows = useMemo(() => [...basket.values()], [basket]);
   const rail = useRef<HTMLDivElement>(null);
   const previous = useRef(0);
-  useEffect(() => {
-    if (rail.current && basket.size > previous.current)
-      rail.current.scrollLeft = rail.current.scrollWidth;
+  const [windowRange, show] = useState({ start: 0, end: 32 });
+  const stride = 100;
+  useLayoutEffect(() => {
+    const el = rail.current;
+    if (!el) return;
+    const measure = () => {
+      const start = Math.max(0, Math.floor(el.scrollLeft / stride) - 4);
+      const end = Math.min(
+        basket.size,
+        Math.ceil((el.scrollLeft + el.clientWidth) / stride) + 4,
+      );
+      show((old) =>
+        old.start === start && old.end === end ? old : { start, end },
+      );
+    };
+    if (basket.size > previous.current) el.scrollLeft = el.scrollWidth;
     previous.current = basket.size;
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      resize.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
   }, [basket.size]);
+  const { start, end } = windowRange;
   const scroll = (direction: number) =>
     rail.current?.scrollBy({
       left: direction * rail.current.clientWidth * 0.8,
@@ -45,33 +67,41 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
         {!rows.length && (
           <small>點選照片加入，可跨相簿累積。再次點選即可移出。</small>
         )}
-        {rows.map(({ photo: p, source }, i) => (
-          <div key={p.id} className="batch-frame">
-            <button
-              className="batch-preview"
-              aria-label={"預覽作業區照片 " + (p.title || p.id)}
-              title={(p.title || p.id) + " · " + label(source)}
-              disabled={busy}
-              onClick={() => view(p.id)}
-            >
-              {p.thumb ? (
-                <img alt="" loading="lazy" src={p.thumb} />
-              ) : (
-                <Images size={16} />
-              )}
-              <small>{i + 1}</small>
-            </button>
-            <button
-              className="batch-drop"
-              disabled={busy}
-              title="移出作業區，保留照片"
-              aria-label={"移出作業區 " + (p.title || p.id)}
-              onClick={() => drop(p.id)}
-            >
-              <X size={11} />
-            </button>
+        {!!rows.length && (
+          <div className="batch-track" style={{ width: rows.length * stride }}>
+            {rows.slice(start, end).map(({ photo: p, source }, i) => (
+              <div
+                key={p.id}
+                className="batch-frame"
+                style={{ left: (start + i) * stride, width: stride - 6 }}
+              >
+                <button
+                  className="batch-preview"
+                  aria-label={"預覽作業區照片 " + (p.title || p.id)}
+                  title={(p.title || p.id) + " · " + label(source)}
+                  disabled={busy}
+                  onClick={() => view(p.id)}
+                >
+                  {p.thumb ? (
+                    <img alt="" loading="lazy" src={p.thumb} />
+                  ) : (
+                    <Images size={16} />
+                  )}
+                  <small>{start + i + 1}</small>
+                </button>
+                <button
+                  className="batch-drop"
+                  disabled={busy}
+                  title="移出作業區，保留照片"
+                  aria-label={"移出作業區 " + (p.title || p.id)}
+                  onClick={() => drop(p.id)}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
       <button
         className="plain"

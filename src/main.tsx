@@ -20,9 +20,10 @@ import { Updates } from "./updates";
 import { SyncDialog } from "./syncDialog";
 import { PhotoEditor, type Update } from "./photoEditor";
 import type { Access, PhotoAction } from "./photoActions";
-import { arrange, initialOptions } from "./browser";
+import { usePhotoView } from "./usePhotoView";
+import { initialOptions } from "./browser";
 import { useLibrary, useVisiblePage } from "./useLibrary";
-import { within, batchCost } from "./common";
+import { batchCost } from "./common";
 import { AlbumMenu, type AlbumTarget } from "./albumMenu";
 import { type Album, type CatalogChange } from "./albumAdmin";
 import { BatchStrip } from "./batchStrip";
@@ -45,9 +46,7 @@ import {
   ALL,
   project,
   cameraDay,
-  groupDays,
   needsGroups,
-  selectDay,
   type VerifiedFields,
   type Photo,
   type Mutation,
@@ -83,7 +82,7 @@ function Library() {
   const selected = useMemo(() => new Set(basket.keys()), [basket]);
   const groupsBySource = useMemo(() => sources(basket), [basket]);
   function select(ids: Set<string>) {
-    setBasket((prev) => selection(prev, ids, photos, src));
+    setBasket((prev) => selection(prev, ids, available, src));
   }
   function drop(id?: string) {
     setBasket((prev) => {
@@ -198,34 +197,27 @@ function Library() {
     activeAlbum?.count ?? (!src && incomplete ? total : 0),
     photos.length,
   );
-  const eligible = useMemo(
-    () =>
-      arrange(
-        photos.filter((p) => within(p[kind], range[0], range[1])),
-        options,
-      ),
-    [photos, range, kind, options],
+  const { groups, day, filtered, pending, threads, fallback } = usePhotoView(
+    src,
+    photos,
+    grouped,
+    preferredDay,
+    kind,
+    range,
+    options,
   );
-  const groups = useMemo(
-    () => (grouped ? groupDays(eligible) : []),
-    [grouped, eligible],
+  const available = useMemo(
+    () => new Map(filtered.map((p) => [p.id, p])),
+    [filtered],
   );
-  const day = selectDay(groups, preferredDay);
   const dayIndex = groups.findIndex(([key]) => key === day);
-  const filtered = useMemo(
-    () =>
-      day && day !== ALL
-        ? eligible.filter((p) => cameraDay(p.date) === day)
-        : eligible,
-    [day, eligible],
-  );
   function changeDay(value: string) {
     notify("");
     pickDay(value);
     reset();
   }
   const library = useLibrary(filtered, selected, select, go, undefined, true);
-  const shownPage = useVisiblePage(page, library.items.length, go);
+  const shownPage = useVisiblePage(page, library.items.length, go, pending);
   function reset() {
     library.clear();
     go(1);
@@ -663,6 +655,7 @@ function Library() {
       <Studio<Photo>
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
+        pending={pending}
         library={library}
         selected={selected}
         setSelected={select}
@@ -1052,6 +1045,16 @@ function Library() {
                     ? "（影片 " + activeAlbum.videos + " 部）"
                     : "（含影片）"}
                   　·　{loaded} / {pages || 1} 頁
+                </span>
+              )}
+              {threads > 0 && (
+                <span title="在本機並行處理搜尋、篩選、分群與排序">
+                  · {threads} 條背景執行緒{pending ? " · 整理中…" : ""}
+                </span>
+              )}
+              {fallback && (
+                <span title="此環境未能啟動背景執行緒，已自動切回相容模式">
+                  · 相容模式
                 </span>
               )}
               {activity && (

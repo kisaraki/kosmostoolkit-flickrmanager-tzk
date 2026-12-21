@@ -31,19 +31,24 @@ export function arrange<T extends Asset>(items: T[], options: Options) {
       (!q || it.title.toLocaleLowerCase().includes(q)) &&
       (stars[it.id] || 0) >= min,
   );
+  const compare = assetOrder(order, stars);
+  return compare ? result.sort(compare) : result;
+}
+export function assetOrder(
+  order: string,
+  stars: Options["stars"],
+): ((a: Asset, b: Asset) => number) | undefined {
   switch (order) {
     case "name":
-      return result.sort((a, b) => collator.compare(a.title, b.title));
+      return (a, b) => collator.compare(a.title, b.title);
     case "old":
-      return result.sort((a, b) => a.date.localeCompare(b.date));
+      return (a, b) => a.date.localeCompare(b.date);
     case "new":
-      return result.sort((a, b) => b.date.localeCompare(a.date));
+      return (a, b) => b.date.localeCompare(a.date);
     case "stars":
-      return result.sort((a, b) => (stars[b.id] || 0) - (stars[a.id] || 0));
+      return (a, b) => (stars[b.id] || 0) - (stars[a.id] || 0);
     case "size":
-      return result.sort((a, b) => (b.size || 0) - (a.size || 0));
-    default:
-      return result;
+      return (a, b) => (b.size || 0) - (a.size || 0);
   }
 }
 export const pageOf = (i: number) => 1 + Math.floor(Math.max(0, i) / 40);

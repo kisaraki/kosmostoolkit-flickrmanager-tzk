@@ -48,6 +48,9 @@ export function groupDays(items: Photo[]) {
     const day = cameraDay(p.date);
     counts.set(day, (counts.get(day) ?? 0) + 1);
   }
+  return orderedDays(counts);
+}
+export function orderedDays(counts: Map<string, number>) {
   return [...counts].sort(([a], [b]) =>
     a === UNKNOWN ? 1 : b === UNKNOWN ? -1 : b.localeCompare(a),
   );

@@ -265,6 +265,7 @@ type StudioProps<T extends Asset> = {
   title: string;
   scope: string;
   ready: boolean;
+  pending?: boolean;
   busy: boolean;
   items: T[];
   selected: Set<T["id"]>;
@@ -860,6 +861,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           )}
           {!p.ready ? (
             p.empty
+          ) : !items.length && p.pending ? (
+            <div className="empty" role="status">
+              正在整理照片…
+            </div>
           ) : !items.length ? (
             <div className="empty">
               <Search size={32} />

@@ -10,11 +10,12 @@ export function useVisiblePage(
   page: number,
   count: number,
   go: (page: number) => void,
+  pending = false,
 ) {
   const visible = Math.min(page, Math.max(1, Math.ceil(count / 40)));
   useEffect(() => {
-    if (page !== visible) go(visible);
-  }, [page, visible, go]);
+    if (!pending && page !== visible) go(visible);
+  }, [page, visible, go, pending]);
   return visible;
 }
 

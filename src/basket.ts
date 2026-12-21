@@ -5,11 +5,12 @@ export type Basket = Map<string, Picked>;
 export function selection(
   before: Basket,
   ids: Set<string>,
-  visible: Photo[],
+  visible: Photo[] | Map<string, Photo>,
   src: string,
 ) {
   const after: Basket = new Map();
-  const adding = new Map(visible.map((p) => [p.id, p]));
+  const adding =
+    visible instanceof Map ? visible : new Map(visible.map((p) => [p.id, p]));
   for (const id of ids) {
     const saved = before.get(id);
     const photo = adding.get(id);
@@ -26,7 +27,9 @@ export function reconcileBasket(
   removedAlbum?: string,
 ) {
   const after: Basket = new Map();
-  const latest = new Map(fresh.map((p) => [p.id, p]));
+  const latest = new Map<string, Photo>();
+  if (before.size)
+    for (const p of fresh) if (before.has(p.id)) latest.set(p.id, p);
   for (const [id, { photo, source }] of before) {
     if (deleted.has(id)) continue;
     after.set(id, {

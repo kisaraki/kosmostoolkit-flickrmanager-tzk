@@ -168,3 +168,28 @@ fn uncertain_membership_aborts_instead_of_publishing_partial_results() {
     assert!(finish(&mut Scan::new(&[]), &mut m).is_err());
     assert!(parse_sets(&json!({"stat":"ok"})).is_err());
 }
+
+#[test]
+fn upload_order_is_identical_above_and_below_parallel_threshold() {
+    for n in [0, 1, 8191, 8192, 50000] {
+        let mut rows: Vec<_> = (0..n)
+            .rev()
+            .map(|i| Photo {
+                album: None,
+                id: i.to_string(),
+                title: String::new(),
+                date: String::new(),
+                uploaded: format!("2026-06-{:02}", 1 + (i * 19) % 30),
+                thumb: String::new(),
+                link: String::new(),
+            })
+            .collect();
+        let mut expected: Vec<_> = rows
+            .iter()
+            .map(|p| (p.uploaded.clone(), p.id.clone()))
+            .collect();
+        expected.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        sort_by_upload(&mut rows);
+        assert!(rows.into_iter().map(|p| (p.uploaded, p.id)).eq(expected));
+    }
+}

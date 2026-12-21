@@ -1,10 +1,36 @@
 //! Read-only virtual album. No synthetic identifier ever reaches Flickr.
 use super::{check_id, txt, Album, Api, Photo, Result};
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::OnceLock;
 #[cfg(test)]
 mod tests;
+
+// The virtual album can contain tens of thousands of rows. Limit the pool
+// locally so unrelated Tauri tasks and the process-wide Rayon defaults are
+// untouched. All network reads finish before this CPU-only sort starts.
+fn sort_by_upload(photos: &mut [Photo]) {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    let order = |a: &Photo, b: &Photo| b.uploaded.cmp(&a.uploaded).then_with(|| a.id.cmp(&b.id));
+    if photos.len() >= 8192 {
+        if let Some(pool) = POOL.get_or_init(|| {
+            let cores = std::thread::available_parallelism().ok()?.get();
+            if cores < 3 {
+                return None;
+            }
+            rayon::ThreadPoolBuilder::new()
+                .num_threads((cores - 1).min(4))
+                .thread_name(|i| format!("flickr-upload-order-{i}"))
+                .build()
+                .ok()
+        }) {
+            return pool.install(|| photos.par_sort_unstable_by(order));
+        }
+    }
+    photos.sort_unstable_by(order);
+}
 
 pub const SOURCE: &str = "@unfiled";
 pub fn automatic(a: &Album) -> bool {
@@ -192,7 +218,7 @@ impl Scan {
         } else {
             let mut all = std::mem::take(&mut self.plain);
             all.extend(self.candidates.drain().map(|(_, p)| p));
-            all.sort_by(|a, b| b.uploaded.cmp(&a.uploaded).then_with(|| a.id.cmp(&b.id)));
+            sort_by_upload(&mut all);
             photos = Some(all);
             "核對完成".into()
         };

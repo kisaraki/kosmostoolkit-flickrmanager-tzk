@@ -33,11 +33,14 @@
   margin: auto;
   color: var(--muted);
 }
-.batch-frame {
-  position: relative;
+.batch-track {
   height: calc(100% - 6px);
-  aspect-ratio: 1.25;
+  position: relative;
   flex: none;
+}
+.batch-frame {
+  position: absolute;
+  height: 100%;
 }
 .batch-preview {
   height: 100%;
