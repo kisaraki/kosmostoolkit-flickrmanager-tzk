@@ -294,3 +294,31 @@ test("a confirmed removal stays removed during a delayed server listing and a sh
   assert.deepEqual([...h.selected], ["1"]);
   index.close();
 });
+test("late verification projects against the album that is open now", async () => {
+  const { index, h, idle } = setup((_cmd, a) => [
+    [photo(a.album === "11" ? "1" : "2")],
+    1,
+    1,
+    [],
+  ]);
+  index.open("11");
+  await idle();
+  index.open("22");
+  await idle();
+  const move = {
+    mode: "move",
+    ids: new Set(["1"]),
+    remaining: ["1"],
+    from: "11",
+    to: "22",
+    title: "",
+    photos: [photo("1")],
+  };
+  index.verifiedAlbum(move, move.ids);
+  assert.equal(h.view.src, "22");
+  assert.deepEqual(
+    h.view.photos.map((p) => p.id),
+    ["2", "1"],
+  );
+  index.close();
+});

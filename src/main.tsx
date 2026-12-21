@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   FolderMinus,
 } from "lucide-react";
-import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
+import type { AlbumIntent, Membership } from "./albumChecks";
+import { AlbumVerifier, type Verification } from "./albumVerifier";
 import { Progress, Result, type Notice } from "./feedback";
 import { Find, Dates, Modal, Cover } from "./shared";
 import { Studio } from "./studio";
@@ -93,6 +94,7 @@ function Library() {
     });
   }
   function resetAccount() {
+    verifier.clear();
     index.close();
     setFrame(emptyFrame());
     setBasket(new Map());
@@ -168,7 +170,7 @@ function Library() {
     [to, target] = useState(""),
     [find, setFind] = useState(""),
     [step, confirm] = useState(false);
-  const stop = useRef(false);
+  const [verification, showVerification] = useState<Verification | null>(null);
   const [used, setUsed] = useState(0);
   const special = src === unfiled;
   useEffect(() => {
@@ -223,7 +225,7 @@ function Library() {
     go(1);
   }
   function changeRange(v: string[]) {
-    setNotice((prev) => (prev?.retry || prev?.success ? null : prev));
+    setNotice((prev) => (prev?.success ? null : prev));
     setRange(v);
     reset();
   }
@@ -251,6 +253,40 @@ function Library() {
         waiting: waiting.current,
       }),
   );
+  function commitAlbum(plan: AlbumIntent, ids: Set<string>) {
+    if (plan.mode === "move" || plan.mode === "remove") {
+      const source = plan.mode === "move" ? plan.to : "";
+      setBasket((prev) =>
+        reconcileBasket(prev, [], confirmedDeleted.current, { ids, source }),
+      );
+    }
+    index.verifiedAlbum(plan, ids);
+  }
+  const [verifier] = useState(
+    () =>
+      new AlbumVerifier({
+        read: (id) => invoke<Membership>("check_sync", { id }),
+        usage: () => invoke<number>("usage"),
+        blocked: () => lock.current,
+        status: showVerification,
+        finish: (plan, confirmed, missing) => {
+          if (confirmed.size) commitAlbum(plan, confirmed);
+          if (missing.size)
+            index.changed({
+              kind: "uncertain",
+              ids: missing,
+              error: "相簿歸屬未完全核實。",
+            });
+        },
+      }),
+  );
+  const dismissVerification = useCallback(
+    (shown: Notice) => {
+      if (shown.running) verifier.dismiss();
+      else showVerification((current) => (current === shown ? null : current));
+    },
+    [verifier],
+  );
   const scope = useRef<string[]>([]);
   scope.current =
     day && day !== ALL
@@ -276,7 +312,13 @@ function Library() {
       window.clearInterval(interval);
     };
   }, [session, index]);
-  useEffect(() => () => index.close(), [index]);
+  useEffect(
+    () => () => {
+      verifier.clear();
+      index.close();
+    },
+    [index, verifier],
+  );
   function load(id: string) {
     if (id === src && (scanning || loaded)) {
       index.onFocus(scope.current);
@@ -410,54 +452,17 @@ function Library() {
     if (editor?.queue.length) nextEditor();
   }
 
-  // Every remote mutation ends here, including partial or ambiguous writes.
+  // Album membership writes use commitAlbum after the read-only verification gate.
   // A failed read never causes a write to be submitted again.
-  async function refresh(
-    change?: Mutation,
-    attempt?: AlbumIntent,
-    checked?: Membership,
-  ) {
-    const plan = attempt ?? (!change ? notice?.retry : undefined);
-    if (!change && !plan) {
+  async function refresh(change?: Exclude<Mutation, { kind: "album" }>) {
+    if (!change) {
       index.sync(scope.current);
       return;
     }
-    stop.current = false;
-    let retry: AlbumIntent | undefined;
-    if (plan) {
-      const check = await recheck(
-        plan,
-        (id) => invoke<Membership>("check_sync", { id }),
-        setBusy,
-        () => stop.current,
-        checked,
-      );
-      retry = check.pending;
-      const { ids, automatic, leave } = plan;
-      change = retry
-        ? { kind: "uncertain", ids, error: check.text }
-        : { kind: "album", ids, automatic, leave, leaving: plan.leaving };
-      stop.current = false;
-    }
-    if (change?.kind === "album") {
-      const completedMode = plan?.mode ?? mode;
-      if (completedMode === "move" || completedMode === "remove") {
-        const newSource = completedMode === "move" ? (plan?.to ?? to) : "";
-        const affected = change.ids;
-        setBasket((prev) =>
-          reconcileBasket(prev, [], confirmedDeleted.current, {
-            ids: affected,
-            source: newSource,
-          }),
-        );
-      }
-    }
-    if (!change) return;
+    if (change.kind === "delete") verifier.supersede([change.id]);
+    if (change.kind === "batch") verifier.supersede(change.deleted);
+    if (change.kind === "catalog") verifier.supersede(change.ids);
     const ids = "ids" in change ? change.ids : new Set([change.id]);
-    const added =
-      change.kind === "album" && src && !special && (plan?.to ?? to) === src
-        ? chosen.filter((p) => ids.has(p.id))
-        : [];
     const admin = change.kind === "catalog" ? change : undefined;
     const partial = change.kind === "uncertain";
     const batchWarning = change.kind === "batch" && !!change.error;
@@ -472,31 +477,16 @@ function Library() {
               ? "已核實刪除照片 " + change.id + "。"
               : change.kind === "exif"
                 ? "已核實替換原檔，已保留本機備份。"
-                : change.kind === "rename"
-                  ? "已核實新標題「" + change.title + "」。"
-                  : (plan ? plan.mode === "create" : creating)
-                    ? "已核實新增相簿「" +
-                      (plan?.title ?? albumTitle.trim()) +
-                      "」，共 " +
-                      ids.size +
-                      " 張。"
-                    : "已核實 " + ids.size + " 張的相簿歸屬變更。";
-    const completedMode = plan?.mode ?? mode;
-    const rescan =
-      !!admin?.rescan ||
-      (change.kind === "album" &&
-        (completedMode === "remove" ||
-          (completedMode === "move" && change.automatic)));
+                : "已核實新標題「" + change.title + "」。";
     if (admin?.removed && src === admin.album.id) {
       reset();
       pickDay("");
     }
-    index.changed(change, added, rescan);
+    index.changed(change, [], !!admin?.rescan);
     setBusy("");
     setNotice({
       text: message,
       success: !partial && !admin?.warning && !batchWarning,
-      retry,
     });
   }
   function begin(m: string, draft?: Album) {
@@ -530,32 +520,25 @@ function Library() {
     if (applying.current || busy) return;
     applying.current = true;
     action("");
+    showVerification((current) => (current?.running ? current : null));
     const ids = new Set(selected);
     lastId.current = [...ids][0] ?? "";
     setBusy("批次處理並核對 " + ids.size + " 張，請勿關閉程式");
     notify("");
     const title = albumTitle.trim();
-    const automatic =
-      special && (creating ? title : match(to)?.title.trim()) === "自動上傳";
     const fromById = new Map(
       origins.flatMap(([source, keys]) =>
         keys.map((key) => [key, source] as const),
       ),
     );
-    const leaving = special
-      ? undefined
-      : new Set(origins.find(([source]) => source === src)?.[1] ?? []);
-    const leave = special ? !automatic && mode !== "remove" : !!leaving?.size;
-    const plan = {
+    const plan: AlbumIntent = {
+      photos: chosen,
       mode,
       from,
       fromById,
-      leaving,
       to,
       ids,
       remaining: [...ids],
-      automatic,
-      leave,
       title,
     };
     const onProgress = new Channel<{
@@ -572,22 +555,27 @@ function Library() {
     try {
       let error: string | undefined;
       try {
-        if (creating) {
-          plan.to = await invoke<string>("create_album", {
-            title,
-            description,
-            ids: [primary, ...[...ids].filter((id) => id !== primary)],
-            onProgress,
-          });
+        type Receipt = { created: string | null; error: string | null };
+        const receipt = creating
+          ? await invoke<Receipt>("create_album", {
+              title,
+              description,
+              ids: [primary, ...[...ids].filter((id) => id !== primary)],
+              onProgress,
+            })
+          : await invoke<Receipt>("apply_batch", {
+              mode,
+              origins,
+              to,
+              ids: [...ids],
+              onProgress,
+            });
+        writing = true;
+        if (receipt.created) {
+          plan.to = receipt.created;
           setSearch("");
-        } else
-          await invoke<number>("apply_batch", {
-            mode,
-            origins,
-            to,
-            ids: [...ids],
-            onProgress,
-          });
+        }
+        error = receipt.error ?? undefined;
       } catch (e) {
         error = String(e);
       } finally {
@@ -603,15 +591,24 @@ function Library() {
           }
         }
       }
-      if (error === undefined)
-        await refresh({ kind: "album", ids, automatic, leave, leaving });
-      else if (!writing) {
-        setBusy("");
+      setBusy("");
+      if (error === undefined) {
+        verifier.supersede(ids);
+        commitAlbum(plan, ids);
+        setNotice({
+          text: creating
+            ? "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
+            : "已核實 " + ids.size + " 張的相簿歸屬變更。",
+          success: true,
+        });
+      } else if (!writing) {
         notify(error);
       } else if (creating && !plan.to) {
         // A name cannot identify the created album. Only reload the catalogue.
         await refresh({ kind: "uncertain", ids: new Set(), error });
-      } else await refresh(undefined, plan);
+      } else {
+        void verifier.add(plan, error);
+      }
     } finally {
       applying.current = false;
     }
@@ -907,12 +904,9 @@ function Library() {
         }
         notice={
           <>
-            {!busy && notice && (
-              <Result
-                notice={notice}
-                dismiss={dismiss}
-                retry={() => void refresh()}
-              />
+            {!busy && notice && <Result notice={notice} dismiss={dismiss} />}
+            {!busy && verification && (
+              <Result notice={verification} dismiss={dismissVerification} />
             )}
             {session && groups.length > 0 && (
               <div className="summary date-groups">
@@ -957,18 +951,7 @@ function Library() {
                 </button>
               </div>
             )}
-            {busy && (
-              <Progress
-                text={busy}
-                stop={
-                  busy.startsWith("正在重新核對")
-                    ? () => {
-                        stop.current = true;
-                      }
-                    : undefined
-                }
-              />
-            )}
+            {busy && <Progress text={busy} />}
           </>
         }
         empty={
@@ -1245,24 +1228,10 @@ function Library() {
       )}
       {session && sync && (
         <SyncDialog
-          initial={
-            notice?.retry?.remaining[0] ??
-            (selected.size === 1 ? [...selected][0] : lastId.current)
-          }
+          initial={selected.size === 1 ? [...selected][0] : lastId.current}
           photos={photos}
           albums={albums}
-          close={(checked) => {
-            showSync(false);
-            const plan = notice?.retry;
-            const id = checked?.info?.id;
-            if (id && plan?.remaining.includes(id)) {
-              const remaining = [
-                id,
-                ...plan.remaining.filter((key) => key !== id),
-              ];
-              void refresh(undefined, { ...plan, remaining }, checked);
-            }
-          }}
+          close={() => showSync(false)}
         />
       )}
       {multi && session && (
@@ -1355,7 +1324,7 @@ function Library() {
                 次讀回核對，實際依相簿頁數而定。本程式近一小時尚餘{" "}
                 {Math.max(0, 3000 - used)} 次
                 {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
-                。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。批次中斷可能已有部分生效，請先核對。
+                。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少張數或稍後再試。</strong>
                 )}

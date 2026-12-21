@@ -1,3 +1,4 @@
+import type { AlbumIntent } from "./albumChecks";
 import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
 import { includeAdded } from "./basket";
 import {
@@ -165,6 +166,40 @@ export class LibraryIndex {
     this.paused = !this.paused;
     if (this.paused) this.host.status({ text: "背景索引已暫停", paused: true });
     else this.host.status({ text: "繼續背景同步…" });
+  }
+  // The user may have navigated since the write. Project against the current
+  // album, never against the album which was open when verification began.
+  verifiedAlbum(plan: AlbumIntent, ids: Set<string>) {
+    const { src } = this.current;
+    const special = src === unfiled;
+    const removing = plan.mode === "move" || plan.mode === "remove";
+    const automatic =
+      special &&
+      (
+        this.albums.find((a) => a.id === plan.to)?.title ?? plan.title
+      ).trim() === "自動上傳";
+    const leaving = special
+      ? undefined
+      : new Set(
+          [...ids].filter(
+            (id) =>
+              removing &&
+              !!src &&
+              (plan.fromById?.get(id) ?? plan.from) === src,
+          ),
+        );
+    const leave = special
+      ? !automatic && plan.mode !== "remove"
+      : !!leaving?.size;
+    const added =
+      src && !special && plan.mode !== "remove" && plan.to === src
+        ? (plan.photos ?? []).filter((p) => ids.has(p.id))
+        : [];
+    this.changed(
+      { kind: "album", ids, automatic, leave, leaving },
+      added,
+      plan.mode === "remove" || (plan.mode === "move" && automatic),
+    );
   }
   // Only verified local changes are projected. Coalesce their readbacks, never
   // replay writes. Keep a dirty catalogue across navigation and new edits.

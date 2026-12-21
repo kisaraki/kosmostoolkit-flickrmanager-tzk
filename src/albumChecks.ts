@@ -2,14 +2,12 @@ import type { Photo } from "./reload";
 
 export type AlbumIntent = {
   mode: string;
+  photos?: Photo[];
   from: string;
   fromById?: Map<string, string>;
-  leaving?: Set<string>;
   to: string;
   ids: Set<string>;
   remaining: string[];
-  leave: boolean;
-  automatic: boolean;
   title: string;
 };
 export type Membership = {
@@ -38,7 +36,7 @@ function mismatch(plan: AlbumIntent, row: Membership, id: string) {
 export async function recheck(
   plan: AlbumIntent,
   read: (id: string) => Promise<Membership>,
-  progress: (text: string) => void,
+  progress: (text: string, confirmed: number) => void,
   stopped: () => boolean,
   checked?: Membership,
 ) {
@@ -46,10 +44,12 @@ export async function recheck(
   const retry: string[] = [];
   const limit = Math.min(checked ? 1 : 20, plan.remaining.length);
   let problem = "";
+  let failure = "";
   for (const id of plan.remaining.slice(0, limit)) {
     if (stopped()) break;
     progress(
-      "正在重新核對相簿歸屬 · 第 " + (rows.size + 1) + " / " + limit + " 張",
+      "本批第 " + (rows.size + 1) + " / " + limit + " 張",
+      rows.size - retry.length,
     );
     try {
       const row = checked ?? (await read(id));
@@ -59,9 +59,13 @@ export async function recheck(
         retry.push(id);
         problem ||= "照片 " + id + " " + reason + "。";
       }
-      if (row.warning) break;
+      if (row.warning) {
+        failure = row.warning;
+        break;
+      }
     } catch (error) {
-      problem = "讀取失敗。" + String(error);
+      failure = String(error);
+      problem = "讀取失敗。" + failure;
       break;
     }
   }
@@ -73,11 +77,13 @@ export async function recheck(
       plan.ids.size +
       " 張。" +
       problem +
-      "請再次核對，勿重送變更。"
+      "正在自動核實，不會重送變更。"
     : "";
   return {
     rows,
     text,
+    problem,
+    failure,
     pending: remaining.length ? { ...plan, remaining } : undefined,
   };
 }

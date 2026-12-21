@@ -1,16 +1,14 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, LoaderCircle, X } from "lucide-react";
-import type { AlbumIntent } from "./albumChecks";
 
-export type Notice = { text: string; success?: boolean; retry?: AlbumIntent };
+export type Notice = { text: string; success?: boolean; running?: boolean };
 
-export function Progress({ text, stop }: { text: string; stop?: () => void }) {
+export function Progress({ text }: { text: string }) {
   const [compact, collapse] = useState(false);
   return (
     <div className="strip feedback">
       <LoaderCircle className="spin" size={15} />
       <span role="status">{compact ? "作業進行中" : text}</span>
-      {stop && <button onClick={stop}>讀完本頁停止</button>}
       <button
         className="plain"
         aria-expanded={!compact}
@@ -25,11 +23,9 @@ export function Progress({ text, stop }: { text: string; stop?: () => void }) {
 export function Result({
   notice,
   dismiss,
-  retry,
 }: {
   notice: Notice;
   dismiss: (notice: Notice) => void;
-  retry: () => void;
 }) {
   useEffect(() => {
     if (!notice.success) return;
@@ -38,19 +34,21 @@ export function Result({
   }, [notice, dismiss]);
   return (
     <div
-      className={notice.success ? "strip feedback success" : "note feedback"}
+      className={
+        notice.running
+          ? "strip feedback"
+          : notice.success
+            ? "strip feedback success"
+            : "note feedback"
+      }
     >
       {notice.success && <CheckCircle2 size={15} />}
+      {notice.running && <LoaderCircle className="spin" size={15} />}
       <span role="status">{notice.text}</span>
-      {notice.retry && (
-        <button onClick={retry} title="只讀取 Flickr，每次最多核對 20 張">
-          再次核對
-        </button>
-      )}
       <button
         className="plain"
+        title={notice.running ? "關閉提示，核實仍會在背景繼續" : "關閉提示"}
         aria-label="關閉提示"
-        title="關閉提示"
         onClick={() => dismiss(notice)}
       >
         <X size={15} />

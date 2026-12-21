@@ -90,6 +90,37 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
     })
     .await
 }
+// Progress events may arrive after invoke resolves. Return the operation
+// state with the result so that a delayed event cannot suppress verification.
+#[derive(serde::Serialize, Debug)]
+struct AlbumReceipt {
+    created: Option<String>,
+    error: Option<String>,
+}
+fn record_album(
+    send: impl Fn(AlbumProgress),
+    run: impl FnOnce(&dyn Fn(AlbumProgress)) -> Result<()>,
+) -> Result<AlbumReceipt> {
+    let writing = std::cell::Cell::new(false);
+    let created = std::cell::RefCell::new(None);
+    let outcome = run(&|event| {
+        if event.writing {
+            writing.set(true);
+        }
+        if let Some(id) = &event.created {
+            *created.borrow_mut() = Some(id.clone());
+        }
+        send(event);
+    });
+    if !writing.get() {
+        outcome?;
+        return Err("尚未送出相簿變更。".into());
+    }
+    Ok(AlbumReceipt {
+        created: created.into_inner(),
+        error: outcome.err(),
+    })
+}
 #[tauri::command]
 async fn create_album(
     state: tauri::State<'_, Store>,
@@ -97,23 +128,31 @@ async fn create_album(
     description: String,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
-) -> Result<String> {
+) -> Result<AlbumReceipt> {
     work(state, move |lib| {
         if !ids.iter().all(|id| lib.knows(id)) {
             return Err("請重新選取目前圖庫中的照片。".into());
         }
         lib.basket.extend(ids.iter().cloned());
-        let created = lib
-            .api()?
-            .create_album(&title, &description, &ids, &|event| {
+        let receipt = record_album(
+            |event| {
                 let _ = on_progress.send(event);
-            })?;
+            },
+            |report| {
+                lib.api()?
+                    .create_album(&title, &description, &ids, report)
+                    .map(|_| ())
+            },
+        )?;
+        if receipt.error.is_some() {
+            return Ok(receipt);
+        }
         if lib.source == SOURCE && title.trim() != "自動上傳" {
             for id in ids {
                 lib.ids.remove(&id);
             }
         }
-        Ok(created)
+        Ok(receipt)
     })
     .await
 }
@@ -283,7 +322,7 @@ async fn apply_batch(
     to: String,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
-) -> Result<usize> {
+) -> Result<AlbumReceipt> {
     work(state, move |lib| {
         validate_sources(&mode, &to, &ids, &origins, &lib.albums)?;
         if !ids.iter().all(|id| lib.knows(id)) || !lib.api()?.access().can_write() {
@@ -291,56 +330,60 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
-        let report = |event| {
-            let _ = on_progress.send(event);
-        };
-        let adds = if mode == "remove" {
-            0
-        } else {
-            ids.len() + ids.len().div_ceil(500)
-        };
-        let removes: usize = origins
-            .iter()
-            .map(|(_, part)| part.len().div_ceil(50) + 1)
-            .sum();
-        for (from, part) in &origins {
-            lib.api()?
-                .check_members(from, part, true, &index, "正在檢查來源相簿", &report)
-                .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
-        }
-        if flickr_core::used()? + adds + removes > 3000 {
-            return Err("本小時剩餘額度不足，尚未變更。".into());
-        }
-        if mode != "remove" {
-            lib.api()?.change("add", "", &to, &ids, &index, &report)?;
-            if lib.source == SOURCE
-                && index
+        record_album(
+            |event| {
+                let _ = on_progress.send(event);
+            },
+            |report| {
+                let adds = if mode == "remove" {
+                    0
+                } else {
+                    ids.len() + ids.len().div_ceil(500)
+                };
+                let removes: usize = origins
                     .iter()
-                    .any(|a| a.id == to && !flickr_core::unfiled::automatic(a))
-            {
-                for id in &ids {
-                    lib.ids.remove(id);
+                    .map(|(_, part)| part.len().div_ceil(50) + 1)
+                    .sum();
+                for (from, part) in &origins {
+                    lib.api()?
+                        .check_members(from, part, true, &index, "正在檢查來源相簿", report)
+                        .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
                 }
-            }
-            if lib.source == to {
-                lib.ids.extend(ids.iter().cloned());
-            }
-        }
-        for (i, (from, part)) in origins.iter().enumerate() {
-            report(AlbumProgress {
-                text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
-                created: None,
-                writing: false,
-            });
-            lib.api()?
-                .change("remove", from, "", part, &index, &report)?;
-            if *from == lib.source {
-                for id in part {
-                    lib.ids.remove(id);
+                if flickr_core::used()? + adds + removes > 3000 {
+                    return Err("本小時剩餘額度不足，尚未變更。".into());
                 }
-            }
-        }
-        Ok(ids.len())
+                if mode != "remove" {
+                    lib.api()?.change("add", "", &to, &ids, &index, report)?;
+                    if lib.source == SOURCE
+                        && index
+                            .iter()
+                            .any(|a| a.id == to && !flickr_core::unfiled::automatic(a))
+                    {
+                        for id in &ids {
+                            lib.ids.remove(id);
+                        }
+                    }
+                    if lib.source == to {
+                        lib.ids.extend(ids.iter().cloned());
+                    }
+                }
+                for (i, (from, part)) in origins.iter().enumerate() {
+                    report(AlbumProgress {
+                        text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
+                        created: None,
+                        writing: false,
+                    });
+                    lib.api()?
+                        .change("remove", from, "", part, &index, report)?;
+                    if *from == lib.source {
+                        for id in part {
+                            lib.ids.remove(id);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
     })
     .await
 }
@@ -525,6 +568,30 @@ fn main() {
 #[cfg(test)]
 mod basket_tests {
     use super::*;
+    #[test]
+    fn receipt_distinguishes_preflight_and_write_failures_without_progress_delivery() {
+        let before = record_album(|_| {}, |_| Err("preflight".into()));
+        assert_eq!(before.unwrap_err(), "preflight");
+        let after = record_album(
+            |_| {},
+            |report| {
+                report(AlbumProgress {
+                    text: "send".into(),
+                    created: None,
+                    writing: true,
+                });
+                report(AlbumProgress {
+                    text: "read".into(),
+                    created: Some("33".into()),
+                    writing: false,
+                });
+                Err("delayed".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(after.created.as_deref(), Some("33"));
+        assert_eq!(after.error.as_deref(), Some("delayed"));
+    }
     #[test]
     fn selection_cannot_import_unloaded_ids() {
         let mut lib = Library::default();

@@ -205,7 +205,7 @@ fn remove_verified(api: &mut impl AlbumService, id: &str) -> Result<()> {
             return Ok(());
         }
     }
-    Err("Flickr 已接受移除相簿，但尚未核實。請重新整理，勿重送。".into())
+    Err("Flickr 已接受移除相簿，但尚未核實。將自動同步清單，勿重送。".into())
 }
 fn edit(
     api: &mut impl AlbumService,
@@ -232,7 +232,7 @@ fn edit(
                 return Ok(());
             }
         }
-        return Err("Flickr 已接受更名，但尚未核實名稱與說明。請重新整理，勿重送。".into());
+        return Err("Flickr 已接受更名，但尚未核實名稱與說明。將自動同步清單，勿重送。".into());
     }
     remove_verified(api, &album.id)?;
     out.removed = true;

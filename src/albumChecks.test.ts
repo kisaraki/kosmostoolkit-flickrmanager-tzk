@@ -11,8 +11,6 @@ function plan(mode = "move", n = 1): AlbumIntent {
     title: "旅行",
     remaining,
     ids: new Set(remaining),
-    leave: false,
-    automatic: false,
   };
 }
 function photo(...albums: string[]): Membership {

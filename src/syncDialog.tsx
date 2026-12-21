@@ -19,7 +19,7 @@ export function SyncDialog({
   initial: string;
   photos: Photo[];
   albums: { id: string; title: string }[];
-  close: (checked?: Result) => void;
+  close: () => void;
 }) {
   const [value, setValue] = useState(initial);
   const id = photoId(value);
@@ -42,11 +42,7 @@ export function SyncDialog({
     }
   }
   return (
-    <Modal
-      title="核對同步"
-      close={() => close(result ?? undefined)}
-      locked={busy}
-    >
+    <Modal title="核對同步" close={close} locked={busy}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -140,7 +136,7 @@ export function SyncDialog({
             </button>
           )}
           <button type="submit" disabled={!id || busy} className="cta">
-            {busy ? "正在核對…" : result ? "再次核對" : "查詢 Flickr"}
+            {busy ? "正在核對…" : result ? "重新查詢" : "查詢 Flickr"}
           </button>
         </div>
       </form>

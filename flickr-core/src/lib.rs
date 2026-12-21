@@ -405,9 +405,9 @@ impl Api {
                     ("primary_photo_id", &ids[0]),
                 ],
             )
-            .map_err(|e| format!("{e} 請重新整理確認是否已建立，避免重複新增。"))?;
+            .map_err(|e| format!("{e} 將自動同步相簿清單，請勿重複新增。"))?;
         let id = txt(&v["photoset"]["id"]);
-        check_id(&id).map_err(|_| "已建立相簿但無法核對 ID，請重新整理。")?;
+        check_id(&id).map_err(|_| "已建立相簿但無法核對 ID，將自動同步相簿清單。")?;
         report(AlbumProgress {
             text: "已建立相簿，正在核對封面及相片…".into(),
             created: Some(id.clone()),
@@ -485,6 +485,29 @@ impl Api {
             Ok(result)
         })
     }
+    // Re-read only the membership gate. In a move the source must remain
+    // untouched until the target has been observed, even after a slow write.
+    fn confirm_members(
+        &mut self,
+        album: &str,
+        ids: &[String],
+        present: bool,
+        albums: &[Album],
+        stage: &str,
+        report: &dyn Fn(AlbumProgress),
+    ) -> Result<()> {
+        let start = self.calls;
+        confirm_read(|attempt| {
+            if attempt > 0 {
+                report(AlbumProgress::step(format!(
+                    "{stage} · 等候 Flickr 更新，自動核實第 {} 次",
+                    attempt + 1
+                )));
+            }
+            let result = self.check_members(album, ids, present, albums, stage, report);
+            (result, self.calls - start)
+        })
+    }
     fn execute(
         &mut self,
         mode: &str,
@@ -504,7 +527,7 @@ impl Api {
             |step, chunk| {
                 match step {
                     Step::Target => {
-                        return self.check_members(
+                        return self.confirm_members(
                             to,
                             verify,
                             true,
@@ -514,7 +537,7 @@ impl Api {
                         )
                     }
                     Step::Source => {
-                        return self.check_members(
+                        return self.confirm_members(
                             from,
                             verify,
                             false,
@@ -582,6 +605,27 @@ impl AlbumProgress {
     }
 }
 
+// Short consistency delays are common. Bound foreground retries by both
+// request count and attempts. A longer wait belongs to the background queue.
+fn confirm_read(mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
+    for attempt in 0..3 {
+        let (result, calls) = read(attempt);
+        match result {
+            Err(reason)
+                if attempt < 2
+                    && calls < 4
+                    && (reason.starts_with("目標仍有")
+                        || reason.starts_with("來源仍列出")
+                        || reason.contains("相簿歸屬與預期不符")
+                        || reason.contains("相簿分頁")) =>
+            {
+                continue
+            }
+            other => return other,
+        }
+    }
+    unreachable!()
+}
 fn prefer_contexts(album: &Album, n: usize) -> bool {
     album
         .count
@@ -690,19 +734,14 @@ fn perform(
                 .map_err(|e| format!("已收到 {i} 張加入目標的回應，尚未解除來源。{e}"))?;
         }
         send(Step::Target, ids)
-            .map_err(|e| format!("目標尚未核實，未解除來源。{e} 請核對，勿重送。"))?;
+            .map_err(|e| format!("目標尚未核實，未解除來源。{e} 未重送變更。"))?;
     }
     if mode != "add" {
         for (i, part) in ids.chunks(50).enumerate() {
-            send(Step::Remove, part).map_err(|e| {
-                format!(
-                    "已收到 {} 張解除的回應，請重新整理核對其餘照片。{e}",
-                    i * 50
-                )
-            })?;
+            send(Step::Remove, part).map_err(|e| format!("已收到 {} 張解除的回應。{e}", i * 50))?;
         }
         send(Step::Source, ids)
-            .map_err(|e| format!("Flickr 已接受解除，尚未核實。{e} 請核對，勿重送。"))?;
+            .map_err(|e| format!("Flickr 已接受解除，尚未核實。{e} 未重送變更。"))?;
     }
     Ok(ids.len())
 }
@@ -780,6 +819,56 @@ mod tests {
         })
         .is_err());
         assert_eq!(actions, [Step::Add, Step::Add]);
+    }
+    #[test]
+    fn delayed_membership_only_retries_reads() {
+        let mut actions = Vec::new();
+        let ids = vec!["7".into()];
+        perform("move", &ids, |step, _| {
+            if step == Step::Target || step == Step::Source {
+                return confirm_read(|n| {
+                    actions.push(step);
+                    (
+                        if n == 0 {
+                            Err("相簿分頁變動或重複。".into())
+                        } else {
+                            Ok(())
+                        },
+                        n + 1,
+                    )
+                });
+            }
+            actions.push(step);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            actions,
+            [
+                Step::Add,
+                Step::Target,
+                Step::Target,
+                Step::Remove,
+                Step::Source,
+                Step::Source
+            ]
+        );
+    }
+    #[test]
+    fn bounded_checks_stop_on_quota_or_long_scans() {
+        for (msg, calls, expected) in [
+            ("Flickr HTTP 429", 1, 1),
+            ("目標仍有 2 張未查到。", 5, 1),
+            ("來源仍列出照片 1。", 1, 3),
+        ] {
+            let mut n = 0;
+            assert!(confirm_read(|_| {
+                n += 1;
+                (Err(msg.into()), calls)
+            })
+            .is_err());
+            assert_eq!(n, expected);
+        }
     }
     #[test]
     fn stale_target_stops_move() {
