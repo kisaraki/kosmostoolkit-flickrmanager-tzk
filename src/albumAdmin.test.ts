@@ -1,0 +1,94 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyCatalog,
+  catalogChange,
+  confirmationFor,
+  validName,
+  type AlbumAction,
+  type AlbumOutcome,
+} from "./albumAdmin";
+import { affectedDays, project } from "./reload";
+const a = { id: "11", title: "旅行", count: 2, videos: 1 };
+const duplicate = { ...a, id: "22" };
+const list = [a, duplicate];
+const initial: AlbumOutcome = {
+  error: null,
+  deleted: [],
+  removed: false,
+  renamed: null,
+};
+const purge: AlbumAction = {
+  kind: "purge",
+  token: "token",
+  confirmation: "刪除 2 張照片",
+};
+const photos = ["1", "2"].map((id, i) => ({
+  id,
+  title: "",
+  thumb: "",
+  uploaded: "",
+  date: "2026-01-0" + (i + 1),
+}));
+test("rename addresses the album ID and retains same-named albums", () => {
+  const action = { kind: "rename", title: "新名稱" } as const;
+  const change = catalogChange(a, action, {
+    ...initial,
+    renamed: action.title,
+  });
+  assert.deepEqual(applyCatalog(list, change), [
+    { ...a, title: action.title },
+    duplicate,
+  ]);
+  assert.deepEqual(project(photos, change), photos);
+  assert.equal(change.rescan, false);
+  assert.equal(
+    catalogChange(
+      a,
+      { ...action, title: "自動上傳" },
+      { ...initial, renamed: "自動上傳" },
+    ).rescan,
+    true,
+  );
+});
+test("name validation matches Flickr manager rules", () => {
+  for (const name of ["", "  ", " 旅行 ", "旅\n行", "字".repeat(256)])
+    assert.equal(validName(name, a.title), false);
+  assert.ok(validName(" 📸 ".trim().repeat(255), a.title));
+});
+test("removing only the set preserves library rows and updates unfiled membership", () => {
+  const change = catalogChange(
+    a,
+    { kind: "remove" },
+    { ...initial, removed: true },
+  );
+  assert.deepEqual(applyCatalog(list, change), [duplicate]);
+  assert.deepEqual(project(photos, change), photos);
+  assert.ok(change.rescan && !change.warning);
+});
+test("partial delete prunes only verified IDs and affected days", () => {
+  const change = catalogChange(a, purge, {
+    ...initial,
+    error: "已停止",
+    deleted: ["1"],
+  });
+  assert.deepEqual(project(photos, change), [photos[1]]);
+  assert.deepEqual([...affectedDays(photos, change)], ["2026-01-01"]);
+  assert.deepEqual(applyCatalog(list, change), list);
+  assert.ok(change.warning);
+  assert.match(change.message, /1 張照片。已停止/);
+});
+test("a quota-limited batch requires its own count and retains the album", () => {
+  assert.equal(
+    confirmationFor({
+      token: "token",
+      total: 1000,
+      videos: 9,
+      photos: [{ id: "1", title: "A", others: ["22"] }],
+    }),
+    "刪除 1 張照片",
+  );
+  const change = catalogChange(a, purge, { ...initial, deleted: ["1"] });
+  assert.ok(change.warning && !change.removed);
+  assert.match(change.message, /本批完成/);
+});

@@ -1,0 +1,84 @@
+.batch-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  background: #202123;
+  border-top: 1px solid var(--stroke);
+  height: clamp(74px, 11vh, 110px);
+  flex: none;
+}
+.batch-count {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.batch-count span {
+  color: var(--selection-text);
+  font-variant-numeric: tabular-nums;
+}
+.batch-strip > .plain {
+  padding: 0 3px;
+}
+.batch-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: auto hidden;
+  flex: 1;
+  height: 100%;
+  scrollbar-width: thin;
+}
+.batch-rail > small {
+  margin: auto;
+  color: var(--muted);
+}
+.batch-frame {
+  position: relative;
+  height: calc(100% - 6px);
+  aspect-ratio: 1.25;
+  flex: none;
+}
+.batch-preview {
+  height: 100%;
+  width: 100%;
+  padding: 2px;
+  background: #151517;
+  border: 2px solid var(--selection);
+  overflow: hidden;
+}
+.batch-preview img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+.batch-preview small,
+.batch-drop {
+  position: absolute;
+  background: #111d;
+  color: white;
+  top: 2px;
+  padding: 0 3px;
+  line-height: 16px;
+  font-size: 10px;
+}
+.batch-preview small {
+  left: 2px;
+}
+.batch-drop {
+  right: 2px;
+  width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: none;
+}
+.batch-ops {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(2, 1fr);
+}
+.batch-ops button {
+  min-height: 23px;
+  padding: 2px 9px;
+  font-size: 12px;
+}

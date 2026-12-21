@@ -3,6 +3,8 @@ import type { Photo } from "./reload";
 export type AlbumIntent = {
   mode: string;
   from: string;
+  fromById?: Map<string, string>;
+  leaving?: Set<string>;
   to: string;
   ids: Set<string>;
   remaining: string[];
@@ -16,15 +18,16 @@ export type Membership = {
   warning?: string | null;
 };
 
-function mismatch(plan: AlbumIntent, row: Membership) {
+function mismatch(plan: AlbumIntent, row: Membership, id: string) {
   if (row.warning) return row.warning;
   if (!row.info) return "查無照片";
   if (!row.albums) return "無法讀取相簿歸屬";
   if (plan.mode !== "remove" && (!plan.to || !row.albums.includes(plan.to)))
     return "目標相簿尚未列出照片";
   if (plan.mode === "remove" || plan.mode === "move") {
-    if (!plan.from) return "缺少來源相簿 ID";
-    if (row.albums.includes(plan.from))
+    const from = plan.fromById?.get(id) ?? plan.from;
+    if (!from) return "缺少來源相簿 ID";
+    if (row.albums.includes(from))
       return plan.mode === "move" ? "已在目標，仍在來源" : "仍在來源相簿";
   }
   return "";
@@ -51,7 +54,7 @@ export async function recheck(
     try {
       const row = checked ?? (await read(id));
       rows.set(id, row);
-      const reason = mismatch(plan, row);
+      const reason = mismatch(plan, row, id);
       if (reason) {
         retry.push(id);
         problem ||= "照片 " + id + " " + reason + "。";

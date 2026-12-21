@@ -1,0 +1,377 @@
+import { useEffect, useRef, useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
+import { Modal } from "./shared";
+import {
+  catalogChange,
+  confirmationFor,
+  validName,
+  type Album,
+  type AlbumAction,
+  type AlbumOutcome,
+  type AlbumPreview,
+  type CatalogChange,
+} from "./albumAdmin";
+import type { Access } from "./photoActions";
+import "./albumMenu.css";
+
+export type AlbumTarget = { album: Album; x: number; y: number };
+type Props = {
+  target: AlbumTarget;
+  albums: Album[];
+  access: Access;
+  changeAccess: (access: Access) => Promise<void>;
+  create: () => void;
+  close: () => void;
+  finish: (change: CatalogChange) => void;
+};
+type Mode = "rename" | "remove" | "purge";
+export function AlbumMenu({
+  target,
+  albums,
+  access,
+  changeAccess,
+  close,
+  create,
+  finish,
+}: Props) {
+  const { album, x, y } = target;
+  const menu = useRef<HTMLDialogElement>(null);
+  const [mode, choose] = useState<Mode | null>(null);
+  const [name, rename] = useState(album.title);
+  const [preview, show] = useState<AlbumPreview | null>(null);
+  const [answer, typeAnswer] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, fail] = useState("");
+  const [stopping, stop] = useState(false);
+  const running = useRef(false);
+  useEffect(() => {
+    const el = menu.current;
+    if (!el) return;
+    el.showModal();
+    el.style.left =
+      Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 5)) + "px";
+    el.style.top =
+      Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 5)) + "px";
+  }, []);
+  if (!mode)
+    return (
+      <dialog
+        ref={menu}
+        className="context album-menu"
+        aria-label={"管理相簿 " + album.title}
+        onCancel={close}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          close();
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) close();
+        }}
+        onKeyDown={(e) => {
+          if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+            e.preventDefault();
+            const buttons = Array.from(
+              e.currentTarget.querySelectorAll("button"),
+            );
+            buttons[
+              (buttons.indexOf(document.activeElement as HTMLButtonElement) +
+                (e.key === "ArrowUp" ? buttons.length - 1 : 1)) %
+                buttons.length
+            ].focus();
+          }
+        }}
+      >
+        <strong>{album.title}</strong>
+        <button onClick={create}>
+          <Folder size={14} />
+          新增空相簿
+        </button>
+        <button onClick={() => choose("rename")}>
+          <Pencil size={14} />
+          相簿更名
+        </button>
+        <button className="danger" onClick={() => choose("remove")}>
+          <Trash2 size={14} />
+          刪除相簿
+        </button>
+      </dialog>
+    );
+  const purge = mode === "purge";
+  const editing = mode === "rename";
+  const required = purge ? "delete" : "write";
+  const allowed = purge ? access === "delete" : access !== "read";
+  const canStop = purge && allowed;
+  const typed = preview ? confirmationFor(preview) : "";
+  const batch = preview && preview.photos.length < preview.total;
+  const shared = preview?.photos.filter((row) => row.others.length) ?? [];
+  const names = new Map(albums.map((a) => [a.id, a.title]));
+  const params = { id: album.id, expected: album.title };
+  function discard() {
+    if (preview) void invoke("discard_album_preview").catch(() => {});
+    show(null);
+    typeAnswer("");
+    fail("");
+  }
+  function dismiss() {
+    if (running.current) return;
+    discard();
+    close();
+  }
+  async function submit() {
+    if (running.current) return;
+    running.current = true;
+    stop(false);
+    fail("");
+    let onProgress: Channel<string> | undefined;
+    try {
+      if (!allowed) {
+        setBusy("請在瀏覽器完成 Flickr 授權…");
+        await changeAccess(required);
+        return;
+      }
+      if (editing && !validName(name, album.title)) return;
+      if (purge && preview && (!typed || answer !== typed)) return;
+      onProgress = new Channel<string>();
+      onProgress.onmessage = setBusy;
+      if (purge && !preview) {
+        setBusy("讀取相簿與照片清單…");
+        show(
+          await invoke<AlbumPreview>("preview_album_removal", {
+            ...params,
+            onProgress,
+          }),
+        );
+        return;
+      }
+      const action: AlbumAction = editing
+        ? { kind: "rename", title: name.trim() }
+        : purge && preview
+          ? { kind: "purge", token: preview.token, confirmation: answer }
+          : { kind: "remove" };
+      setBusy(
+        editing
+          ? "正在更名並核對相簿說明…"
+          : purge
+            ? "重新核對刪除範圍…"
+            : "正在移除相簿並核實…",
+      );
+      let result: AlbumOutcome;
+      try {
+        result = await invoke<AlbumOutcome>("manage_album", {
+          ...params,
+          action,
+          onProgress,
+        });
+      } catch (e) {
+        result = {
+          removed: false,
+          renamed: null,
+          deleted: [],
+          error: String(e) + " 請核對 Flickr 狀態，勿重送。",
+        };
+      }
+      finish(catalogChange(album, action, result));
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      if (onProgress) onProgress.onmessage = () => {};
+      running.current = false;
+      setBusy("");
+    }
+  }
+  return (
+    <Modal
+      title={editing ? "相簿更名" : "刪除相簿"}
+      close={dismiss}
+      locked={!!busy}
+    >
+      <div className="album-editor">
+        <div className="photo-identity">
+          <Folder size={24} />
+          <div>
+            <strong>{album.title}</strong>
+            <small>
+              相簿 ID {album.id}　·　{preview?.total ?? album.count} 張照片
+              {(preview?.videos ?? album.videos) != null
+                ? "　·　" + (preview?.videos ?? album.videos) + " 部影片"
+                : ""}
+            </small>
+          </div>
+        </div>
+        {editing ? (
+          <>
+            <label>
+              新相簿名稱
+              <input
+                autoFocus
+                value={name}
+                disabled={!!busy}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => rename(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.nativeEvent.isComposing &&
+                    allowed
+                  )
+                    void submit();
+                }}
+              />
+            </label>
+            <small>
+              保留相簿說明、封面及照片歸屬。名稱須為 1 至 255 個字元。
+            </small>
+          </>
+        ) : (
+          <>
+            <fieldset disabled={!!busy}>
+              <legend>刪除範圍</legend>
+              {(["remove", "purge"] as const).map((key) => (
+                <label key={key} className="consent">
+                  <input
+                    type="radio"
+                    name="removal"
+                    checked={mode === key}
+                    onChange={() => {
+                      discard();
+                      choose(key);
+                    }}
+                  />
+                  <span>
+                    {key === "remove" ? "僅移除相簿" : "同時刪除照片"}
+                    <small>
+                      {key === "remove"
+                        ? "保留 Flickr 圖庫內所有照片和影片，以及其他相簿中的照片。"
+                        : "永久刪除相簿內的照片，其他相簿也會失去這些照片。影片仍留在 Flickr 圖庫。"}
+                    </small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {purge && !preview && (
+              <p className="risk">
+                涵蓋整本相簿，不受日期或畫面選取範圍限制。先核對清單，此步驟不會刪除照片。每張約需
+                2 次查詢，確認後另需約 4 次請求。額度不足時會分批。
+              </p>
+            )}
+            {purge && preview && (
+              <>
+                <p className="risk">
+                  {batch
+                    ? "本批只刪除 " +
+                      preview.photos.length +
+                      " / " +
+                      preview.total +
+                      " 張照片，保留相簿。剩餘照片需另行核對。"
+                    : "將移除相簿並永久刪除全部 " +
+                      preview.photos.length +
+                      " 張照片。"}
+                  其中 {shared.length} 張也在其他相簿。永久刪除後無法復原。
+                </p>
+                <details className="manifest" open={shared.length > 0}>
+                  <summary>
+                    本批照片及受影響的其他相簿（{preview.photos.length} 張）
+                  </summary>
+                  <div>
+                    {[
+                      ...shared,
+                      ...preview.photos.filter((p) => !p.others.length),
+                    ].map((p) => (
+                      <p key={p.id}>
+                        {p.title || "未命名"} · {p.id}
+                        {p.others.length > 0 && (
+                          <small>
+                            同時從{" "}
+                            {p.others
+                              .map(
+                                (id) =>
+                                  "「" +
+                                  (names.get(id) || "相簿") +
+                                  "」(" +
+                                  id +
+                                  ")",
+                              )
+                              .join("、")}{" "}
+                            刪除
+                          </small>
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                </details>
+                <label>
+                  輸入「{typed}」確認永久刪除
+                  <input
+                    autoComplete="off"
+                    disabled={!!busy}
+                    value={answer}
+                    onChange={(e) => typeAnswer(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </>
+        )}
+        {error && (
+          <p className="bad" role="alert">
+            {error}
+          </p>
+        )}
+        {busy && (
+          <p className="album-work" role="status">
+            <LoaderCircle className="spin" size={14} />
+            {stopping ? "正在停止，等待目前請求完成…" : busy}
+          </p>
+        )}
+        <div className="buttons">
+          {busy && canStop ? (
+            <button
+              disabled={stopping}
+              onClick={() => {
+                stop(true);
+                void invoke("stop_album_work").catch((e) => {
+                  stop(false);
+                  fail(String(e));
+                });
+              }}
+            >
+              停止後續處理
+            </button>
+          ) : (
+            <button disabled={!!busy} onClick={dismiss}>
+              取消
+            </button>
+          )}
+          <button
+            className={
+              allowed && (mode === "remove" || preview) ? "delete-final" : "cta"
+            }
+            disabled={
+              !!busy ||
+              (allowed &&
+                (editing
+                  ? !validName(name, album.title)
+                  : purge && !!preview && answer !== typed))
+            }
+            onClick={() => void submit()}
+          >
+            {!allowed
+              ? purge
+                ? "切換為管理與刪除"
+                : "切換為編輯與管理"
+              : editing
+                ? "確認更名"
+                : !purge
+                  ? "確認僅移除相簿"
+                  : !preview
+                    ? "核對照片清單"
+                    : batch
+                      ? "永久刪除本批照片"
+                      : "永久刪除相簿與照片"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

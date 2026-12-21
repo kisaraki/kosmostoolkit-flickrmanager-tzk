@@ -1,0 +1,80 @@
+dialog.album-menu {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+dialog.album-menu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.album-menu strong {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 8px 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.album-menu > button {
+  justify-content: flex-start;
+  gap: 9px;
+}
+.album-editor fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.album-editor legend {
+  color: var(--muted);
+  font-size: 12px;
+}
+.album-editor label.consent {
+  display: flex;
+  gap: 9px;
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.album-editor label.consent:has(:checked) {
+  background: #3b2532;
+  border-color: #ff0084;
+}
+.album-editor input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: #ff0084;
+  margin: 2px 0;
+}
+.album-editor .consent small {
+  margin-top: 4px;
+}
+.album-editor .buttons {
+  margin-top: 16px;
+}
+.album-editor .delete-final {
+  background: #aa373b;
+  color: white;
+  border-color: #bd464b;
+}
+.album-editor .delete-final:hover:not(:disabled) {
+  background: #c13e43;
+}
+.album-editor .manifest p {
+  margin: 7px 0;
+}
+.album-editor .manifest small {
+  color: #ffb3b3;
+}
+.album-work {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}

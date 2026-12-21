@@ -31,6 +31,8 @@ export type Update =
   | { kind: "rename"; title: string }
   | { kind: "exif"; info: Info };
 type Props = {
+  position?: string;
+  skip?: () => void;
   photo: Photo;
   op: PhotoAction;
   access: Access;
@@ -46,6 +48,8 @@ function size(bytes: number) {
   );
 }
 export function PhotoEditor({
+  position,
+  skip,
   photo,
   op,
   access,
@@ -152,13 +156,21 @@ export function PhotoEditor({
           {photo.thumb ? <img alt="" src={photo.thumb} /> : <Image size={24} />}
           <div>
             <strong>{(info?.title ?? photo.title) || "未命名"}</strong>
-            <small>Flickr ID　{id}　·　僅此一張</small>
+            <small>
+              Flickr ID　{id}　·　
+              {position ? "膠片批次作業區 " + position : "僅此一張"}
+            </small>
             <small>
               {info?.date || photo.date || "拍攝時間未知"}
               {info?.format ? " · " + info.format.toUpperCase() : ""}
             </small>
           </div>
         </div>
+        {skip && (
+          <button disabled={!!busy} onClick={skip}>
+            {saved ? "保留本機副本並處理下一張" : "略過此張"}
+          </button>
+        )}
         {info && (
           <fieldset disabled={!!busy || uncertain}>
             {!permitted(access, op) ? (

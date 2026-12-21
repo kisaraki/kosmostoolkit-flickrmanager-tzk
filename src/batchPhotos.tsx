@@ -1,0 +1,225 @@
+import { useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Modal } from "./shared";
+import type { Photo } from "./reload";
+import { confirmText, type Access } from "./photoActions";
+import { validName } from "./albumAdmin";
+import { numbered } from "./basket";
+export type BatchResult = {
+  deleted: Set<string>;
+  renamed: Map<string, string>;
+  error: string;
+};
+type Row = { id: string; title: string; revision: string; albums?: string[] };
+export function BatchPhotos({
+  photos,
+  op,
+  access,
+  changeAccess,
+  close,
+  finish,
+  used,
+}: {
+  photos: Photo[];
+  op: "delete" | "rename";
+  access: Access;
+  changeAccess: (scope: Access) => Promise<void>;
+  close: () => void;
+  finish: (r: BatchResult) => void;
+  used: number;
+}) {
+  const deleting = op === "delete",
+    count = photos.length;
+  const [rows, show] = useState<Row[]>([]);
+  const [prefix, setPrefix] = useState("");
+  const [answer, type] = useState("");
+  const [busy, status] = useState("");
+  const [error, fail] = useState("");
+  const running = useRef(false),
+    stop = useRef(false);
+  const allowed = deleting ? access === "delete" : access !== "read";
+  const expected = "刪除 " + count + " 張照片";
+  const ready = rows.length === count;
+  const valid = deleting
+    ? answer === expected
+    : prefix.trim() !== "" && validName(numbered(prefix, count - 1, count), "");
+  const estimate = (deleting ? 5 : 4) * count + 2;
+  async function submit() {
+    if (running.current) return;
+    running.current = true;
+    stop.current = false;
+    fail("");
+    try {
+      if (!allowed) {
+        status("請在瀏覽器完成授權…");
+        await changeAccess(deleting ? "delete" : "write");
+        return;
+      }
+      if (!ready) {
+        const next: Row[] = [];
+        for (const p of photos) {
+          if (stop.current) return;
+          status("核對照片版本 · " + (next.length + 1) + " / " + count);
+          if (deleting) {
+            const row = await invoke<{
+              info: Row | null;
+              albums: string[] | null;
+            }>("check_sync", { id: p.id });
+            if (!row.info || row.info.id !== p.id || !row.albums)
+              throw Error("無法核對照片 " + p.id + " 的歸屬。");
+            next.push({ ...row.info, albums: row.albums });
+          } else next.push(await invoke<Row>("photo_info", { id: p.id }));
+        }
+        if (!stop.current) show(next);
+        return;
+      }
+      if (!valid) return;
+      const result: BatchResult = {
+        deleted: new Set(),
+        renamed: new Map(),
+        error: "",
+      };
+      try {
+        for (const [i, row] of rows.entries()) {
+          if (stop.current) {
+            result.error = "已停止後續處理。";
+            break;
+          }
+          const { id, revision } = row;
+          status(
+            (deleting ? "正在永久刪除" : "正在更名") +
+              "並核實 · " +
+              (i + 1) +
+              " / " +
+              count,
+          );
+          if (deleting) {
+            await invoke("delete_photo", {
+              id,
+              revision,
+              confirmation: confirmText(id, "delete"),
+            });
+            result.deleted.add(id);
+          } else {
+            const title = numbered(prefix, i, count);
+            if (title !== row.title)
+              result.renamed.set(
+                id,
+                await invoke<string>("rename_photo", { id, revision, title }),
+              );
+          }
+        }
+      } catch (e) {
+        result.error = String(e) + " 已停止，請先核對，勿重送。";
+      }
+      finish(result);
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      running.current = false;
+      status("");
+    }
+  }
+  return (
+    <Modal
+      title={
+        "膠片批次作業區 · " +
+        (deleting ? "刪除照片" : "照片更名") +
+        " · " +
+        count +
+        " 張"
+      }
+      close={close}
+      locked={!!busy}
+    >
+      <div className="photo-editor">
+        <p className={deleting ? "risk" : ""}>
+          {deleting
+            ? "將永久刪除作業區內全部照片，包含其他相簿中的同一照片，無法復原。"
+            : "依加入作業區的順序加上編號。只修改 Flickr 標題，保留原檔及說明。"}
+        </p>
+        {!deleting && (
+          <label>
+            標題前綴
+            <input
+              value={prefix}
+              disabled={!!busy}
+              onChange={(e) => setPrefix(e.target.value)}
+              placeholder="例如 台北街景"
+            />
+          </label>
+        )}
+        <details className="manifest" open>
+          <summary>{ready ? "已讀取 Flickr 版本" : "本次作業範圍"}</summary>
+          <div>
+            {(ready ? rows : photos).map((p, i) => (
+              <span key={p.id}>
+                {p.title || "未命名"} · {p.id}
+                {deleting
+                  ? "albums" in p
+                    ? " · " + p.albums?.length + " 本相簿"
+                    : ""
+                  : prefix.trim()
+                    ? " → " + numbered(prefix, i, count)
+                    : ""}
+              </span>
+            ))}
+          </div>
+        </details>
+        {ready && deleting && (
+          <label>
+            輸入「{expected}」確認永久刪除
+            <input
+              value={answer}
+              disabled={!!busy}
+              onChange={(e) => type(e.target.value)}
+              autoComplete="off"
+            />
+          </label>
+        )}
+        {!ready && (
+          <p>
+            預計至少 {estimate} 次 API 請求，含版本核對與變更。
+            {used + estimate > 3000
+              ? "剩餘額度不足，請縮小範圍或稍後再試。"
+              : ""}
+          </p>
+        )}
+        {busy && <p role="status">{busy}</p>}
+        {error && (
+          <p role="alert" className="bad">
+            {error}
+          </p>
+        )}
+        <div className="buttons">
+          {busy ? (
+            <button
+              onClick={() => {
+                stop.current = true;
+              }}
+            >
+              停止後續處理
+            </button>
+          ) : (
+            <button onClick={close}>取消</button>
+          )}
+          <button
+            className={deleting && ready ? "delete-final" : "cta"}
+            disabled={
+              !!busy || (allowed && (!ready ? used + estimate > 3000 : !valid))
+            }
+            onClick={() => void submit()}
+          >
+            {!allowed
+              ? "切換權限"
+              : !ready
+                ? "核對照片清單"
+                : deleting
+                  ? "永久刪除作業區照片"
+                  : "確認批次更名"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

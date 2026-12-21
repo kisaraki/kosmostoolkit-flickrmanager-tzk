@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod album_admin;
 mod updates;
 use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
@@ -15,10 +16,12 @@ struct Library {
     api: Option<Api>,
     source: String,
     ids: HashSet<String>,
+    basket: HashSet<String>,
     albums: HashSet<String>,
     index: Vec<Album>,
     scan: Option<Scan>,
     draft: Option<Draft>,
+    removal: Option<flickr_core::album_admin::RemovalPlan>,
 }
 type Store = Arc<Mutex<Library>>;
 async fn work<T: Send + 'static>(
@@ -34,14 +37,22 @@ async fn work<T: Send + 'static>(
     .map_err(|_| "背景工作中斷".to_string())?
 }
 impl Library {
+    fn knows(&self, id: &str) -> bool {
+        self.ids.contains(id) || self.basket.contains(id)
+    }
+    // Only carry forward IDs issued by this signed-in library. No photo
+    // obtained solely through manual sync checks can enter the basket.
+    fn remember(&mut self, ids: &[String]) {
+        self.basket = ids.iter().filter(|id| self.knows(id)).cloned().collect();
+    }
     fn loaded(&mut self, id: &str) -> Result<&mut Api> {
-        if !self.ids.contains(id) {
+        if !self.knows(id) {
             return Err("請在目前圖庫重新選擇照片。".into());
         }
         self.api()
     }
     fn check_draft(&self, id: &str, token: &str) -> Result<()> {
-        if self.ids.contains(id)
+        if self.knows(id)
             && self
                 .draft
                 .as_ref()
@@ -56,6 +67,7 @@ impl Library {
         self.api.as_mut().ok_or_else(|| "請先連線".into())
     }
     fn list(&mut self) -> Result<Vec<Album>> {
+        self.removal = None;
         let a = self.api()?.albums()?;
         self.albums = a.iter().map(|a| a.id.clone()).collect();
         self.index = a.clone();
@@ -87,9 +99,10 @@ async fn create_album(
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<String> {
     work(state, move |lib| {
-        if !ids.iter().all(|id| lib.ids.contains(id)) {
+        if !ids.iter().all(|id| lib.knows(id)) {
             return Err("請重新選取目前圖庫中的照片。".into());
         }
+        lib.remember(&ids);
         let created = lib
             .api()?
             .create_album(&title, &description, &ids, &|event| {
@@ -114,6 +127,7 @@ async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> 
             if !old.same_account(&api) {
                 return Err("切換權限必須使用同一帳號。請先中斷連線再切換帳號。".into());
             }
+            lib.removal = None;
             lib.api = Some(api);
             return Ok(lib.index.clone());
         }
@@ -126,6 +140,10 @@ async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> 
         Ok(albums)
     })
     .await
+}
+#[tauri::command]
+async fn account_id(state: tauri::State<'_, Store>) -> Result<String> {
+    work(state, |lib| Ok(lib.api()?.account_id().to_owned())).await
 }
 #[tauri::command]
 async fn logout(state: tauri::State<'_, Store>) -> Result<()> {
@@ -144,6 +162,7 @@ async fn photos(
     state: tauri::State<'_, Store>,
     album: String,
     page: u64,
+    kept: Vec<String>,
 ) -> Result<(Vec<Photo>, u64, u64)> {
     work(state, move |lib| {
         if page == 0
@@ -154,6 +173,7 @@ async fn photos(
         }
         let result = lib.api()?.photos(&album, page)?;
         if page == 1 {
+            lib.remember(&kept);
             lib.scan = None;
             lib.draft = None;
             lib.source = album;
@@ -185,9 +205,14 @@ async fn reload_day(
     .await
 }
 #[tauri::command]
-async fn unfiled_step(state: tauri::State<'_, Store>, restart: bool) -> Result<Report> {
+async fn unfiled_step(
+    state: tauri::State<'_, Store>,
+    restart: bool,
+    kept: Vec<String>,
+) -> Result<Report> {
     work(state, move |lib| {
         if restart {
+            lib.remember(&kept);
             lib.draft = None;
             lib.ids.clear();
             lib.source = SOURCE.into();
@@ -204,46 +229,108 @@ async fn unfiled_step(state: tauri::State<'_, Store>, restart: bool) -> Result<R
     })
     .await
 }
+// Each photo has exactly one explicit removal source. The complete set of
+// targets is verified before the first source is detached.
+fn validate_sources(
+    mode: &str,
+    to: &str,
+    ids: &[String],
+    groups: &[(String, Vec<String>)],
+    albums: &HashSet<String>,
+) -> Result<()> {
+    let unique: HashSet<_> = ids.iter().collect();
+    let mut assigned = HashSet::new();
+    let mut sources = HashSet::new();
+    if ids.is_empty()
+        || unique.len() != ids.len()
+        || ids.len() > 2900
+        || !matches!(mode, "add" | "remove" | "move")
+        || (mode == "remove" && !to.is_empty())
+        || (mode != "remove" && !albums.contains(to))
+    {
+        return Err("請確認目標相簿與作業區照片。".into());
+    }
+    for (from, part) in groups {
+        if from == to
+            || !albums.contains(from)
+            || !sources.insert(from)
+            || part.is_empty()
+            || part.iter().any(|id| !assigned.insert(id))
+        {
+            return Err("請檢查來源相簿及重複照片。".into());
+        }
+    }
+    if (mode == "add" && !groups.is_empty()) || (mode != "add" && assigned != unique) {
+        return Err("來源與作業區不一致。".into());
+    }
+    Ok(())
+}
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
     mode: String,
-    from: String,
+    origins: Vec<(String, Vec<String>)>,
     to: String,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<usize> {
     work(state, move |lib| {
-        if (lib.source == SOURCE && (mode != "add" || !from.is_empty()))
-            || !ids.iter().all(|id| lib.ids.contains(id))
-            || (!to.is_empty() && !lib.albums.contains(&to))
-            || (!from.is_empty() && !lib.albums.contains(&from))
-        {
-            return Err("相片或相簿已變動，請重新整理".into());
+        validate_sources(&mode, &to, &ids, &origins, &lib.albums)?;
+        if !ids.iter().all(|id| lib.knows(id)) || !lib.api()?.access().can_write() {
+            return Err("請核對相片來源及編輯權限。".into());
         }
+        lib.remember(&ids);
         let index = lib.index.clone();
         let report = |event| {
             let _ = on_progress.send(event);
         };
-        if mode != "add" && from != lib.source {
+        let adds = if mode == "remove" {
+            0
+        } else {
+            ids.len() + ids.len().div_ceil(500)
+        };
+        let removes: usize = origins
+            .iter()
+            .map(|(_, part)| part.len().div_ceil(50) + 1)
+            .sum();
+        for (from, part) in &origins {
             lib.api()?
-                .check_members(&from, &ids, true, &index, "正在檢查來源相簿", &report)
+                .check_members(from, part, true, &index, "正在檢查來源相簿", &report)
                 .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
         }
-        let n = lib
-            .api()?
-            .change(&mode, &from, &to, &ids, &index, &report)?;
-        let leaves = (mode != "add" && from == lib.source)
-            || (lib.source == SOURCE
+        if flickr_core::used()? + adds + removes > 3000 {
+            return Err("本小時剩餘額度不足，尚未變更。".into());
+        }
+        if mode != "remove" {
+            lib.api()?.change("add", "", &to, &ids, &index, &report)?;
+            if lib.source == SOURCE
                 && index
                     .iter()
-                    .any(|a| a.id == to && !flickr_core::unfiled::automatic(a)));
-        if leaves {
-            for id in ids {
-                lib.ids.remove(&id);
+                    .any(|a| a.id == to && !flickr_core::unfiled::automatic(a))
+            {
+                for id in &ids {
+                    lib.ids.remove(id);
+                }
+            }
+            if lib.source == to {
+                lib.ids.extend(ids.iter().cloned());
             }
         }
-        Ok(n)
+        for (i, (from, part)) in origins.iter().enumerate() {
+            report(AlbumProgress {
+                text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
+                created: None,
+                writing: false,
+            });
+            lib.api()?
+                .change("remove", from, "", part, &index, &report)?;
+            if *from == lib.source {
+                for id in part {
+                    lib.ids.remove(id);
+                }
+            }
+        }
+        Ok(ids.len())
     })
     .await
 }
@@ -305,6 +392,7 @@ async fn delete_photo(
         lib.loaded(&id)?
             .delete_photo(&id, &revision, &confirmation)?;
         lib.ids.remove(&id);
+        lib.basket.remove(&id);
         lib.draft = None;
         Ok(())
     })
@@ -388,14 +476,20 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
+        .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
             login,
+            account_id,
             updates::check_update,
             updates::install_update,
             updates::open_download_page,
             key_saved,
             forget_key,
             create_album,
+            album_admin::preview_album_removal,
+            album_admin::manage_album,
+            album_admin::stop_album_work,
+            album_admin::discard_album_preview,
             logout,
             refresh,
             photos,
@@ -415,4 +509,40 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Tauri runtime");
+}
+
+#[cfg(test)]
+mod basket_tests {
+    use super::*;
+    #[test]
+    fn selection_cannot_import_unloaded_ids() {
+        let mut lib = Library::default();
+        lib.ids.insert("1".into());
+        lib.remember(&["1".into(), "99".into()]);
+        lib.ids.clear();
+        assert!(lib.knows("1"));
+        assert!(!lib.knows("99"));
+        lib.remember(&[]);
+        assert!(!lib.knows("1"));
+    }
+    #[test]
+    fn move_requires_an_exact_partition_of_known_sources() {
+        let albums = HashSet::from(["11".into(), "22".into(), "33".into()]);
+        let ids = ["1".into(), "2".into()];
+        let part = |a: &str, p: &str| (a.to_owned(), vec![p.to_owned()]);
+        let check = |groups: &[_]| validate_sources("move", "33", &ids, groups, &albums);
+        assert!(check(&[part("11", "1"), part("22", "2")]).is_ok());
+        assert!(check(&[part("11", "1")]).is_err());
+        for (a, p) in [
+            ("22", "1"),
+            ("11", "2"),
+            ("33", "2"),
+            ("99", "2"),
+            ("22", "9"),
+        ] {
+            assert!(check(&[part("11", "1"), part(a, p)]).is_err());
+        }
+        assert!(validate_sources("add", "33", &ids, &[], &albums).is_ok());
+        assert!(validate_sources("add", "33", &["1".into(), "1".into()], &[], &albums).is_err());
+    }
 }

@@ -24,6 +24,7 @@ export function useLibrary<T extends { id: string | number }>(
   select: (ids: Set<T["id"]>) => void,
   go: (page: number) => void,
   reviewed?: ReadonlySet<T["id"]>,
+  persistent = false,
 ) {
   type K = T["id"];
   const [flags, setFlags] = useState<Set<K>>(new Set());
@@ -39,11 +40,20 @@ export function useLibrary<T extends { id: string | number }>(
   function switchTo(next: Subset) {
     if (next === subset) next = "all";
     const target = libraryView(base, next, selected, flags, reviewed);
-    select(visibleSelection(target.items, selected));
+    if (!persistent) select(visibleSelection(target.items, selected));
     setSubset(next);
     go(1);
   }
   function flag(id: K) {
+    if (persistent && selected.size) {
+      const next = new Set(flags);
+      const remove = [...selected].every((key) => flags.has(key));
+      for (const key of selected)
+        if (remove) next.delete(key);
+        else next.add(key);
+      setFlags(next);
+      return;
+    }
     const updated = toggleId(flags, id);
     setFlags(updated);
     if (subset === "flagged" && !updated.has(id) && selected.has(id))

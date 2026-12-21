@@ -1,3 +1,5 @@
+import type { CatalogChange } from "./albumAdmin";
+
 export const UNKNOWN = "日期不詳";
 export const ALL = "*";
 export type Photo = {
@@ -9,10 +11,24 @@ export type Photo = {
   album?: string;
 };
 export type Mutation =
+  | CatalogChange
+  | {
+      kind: "batch";
+      ids: Set<string>;
+      deleted: Set<string>;
+      renamed: Map<string, string>;
+      error: string;
+    }
   | { kind: "delete"; id: string }
   | { kind: "rename"; id: string; title: string }
   | { kind: "exif"; id: string; info: Pick<Photo, "title" | "date" | "thumb"> }
-  | { kind: "album"; ids: Set<string>; leave: boolean; automatic: boolean }
+  | {
+      kind: "album";
+      ids: Set<string>;
+      leave: boolean;
+      automatic: boolean;
+      leaving?: Set<string>;
+    }
   | { kind: "uncertain"; ids: Set<string>; error: string };
 
 export function cameraDay(value: string) {
@@ -62,9 +78,20 @@ export function affectedDays(items: Photo[], change: Mutation) {
 // A verified write takes precedence over possibly delayed search/list results.
 export function project(items: Photo[], change?: Mutation) {
   if (!change || change.kind === "uncertain") return items;
+  if (change.kind === "catalog")
+    return items.filter((x) => !change.ids.has(x.id));
+  if (change.kind === "batch")
+    return items
+      .filter((p) => !change.deleted.has(p.id))
+      .map((p) =>
+        change.renamed.has(p.id)
+          ? { ...p, title: change.renamed.get(p.id)! }
+          : p,
+      );
   if (change.kind === "delete") return items.filter((x) => x.id !== change.id);
   if (change.kind === "album") {
-    if (change.leave) return items.filter((x) => !change.ids.has(x.id));
+    if (change.leave)
+      return items.filter((x) => !(change.leaving ?? change.ids).has(x.id));
     if (change.automatic)
       return items.map((x) =>
         change.ids.has(x.id) ? { ...x, album: "僅自動上傳" } : x,

@@ -161,9 +161,11 @@ function Histogram({ src }: { src: string }) {
 }
 function Rating({
   value,
+  disabled = false,
   change,
 }: {
   value: number;
+  disabled?: boolean;
   change: (v: number) => void;
 }) {
   return (
@@ -171,6 +173,7 @@ function Rating({
       <span>星等</span>
       {[1, 2, 3, 4, 5].map((n) => (
         <button
+          disabled={disabled}
           aria-label={n + " 星"}
           key={n}
           aria-pressed={value >= n}
@@ -179,7 +182,11 @@ function Rating({
           <Star size={15} fill={value >= n ? "currentColor" : "none"} />
         </button>
       ))}
-      <Tool label="清除星等 (0)" disabled={!value} click={() => change(0)}>
+      <Tool
+        label="清除星等 (0)"
+        disabled={disabled || !value}
+        click={() => change(0)}
+      >
         <X size={13} />
       </Tool>
     </div>
@@ -274,6 +281,7 @@ type StudioProps<T extends Asset> = {
   empty: ReactNode;
   footer: ReactNode;
   actions?: ReactNode;
+  batchStrip?: ReactNode;
   summary?: ReactNode;
   details?: (item: T, index: number) => ReactNode;
   ranked?: boolean;
@@ -370,14 +378,29 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (only && comparing) change(last.current);
     p.setSelected(next);
   }
+  const emptyBasket = !!p.batchStrip && !selected.size;
   function flag(id: T["id"]) {
-    if (busy) return;
+    if (busy || emptyBasket) return;
     if (comparing) change(last.current);
     library.flag(id);
     pop(null);
   }
-  const flagged = !!item && library.flags.has(item.id);
-  const flagTitle = flagged ? "取消待複核" : "標為待複核";
+  const flagged = p.batchStrip
+    ? selected.size > 0 && [...selected].every((id) => library.flags.has(id))
+    : !!item && library.flags.has(item.id);
+  const flagTitle =
+    (flagged ? "取消待複核" : "標為待複核") +
+    (p.batchStrip ? " · " + selected.size + " 張" : "");
+  const ratings = p.batchStrip
+    ? new Set([...selected].map((id) => options.stars[String(id)] || 0))
+    : undefined;
+  const ratingValue = ratings
+    ? ratings.size > 1
+      ? -1
+      : [...ratings][0] || 0
+    : item
+      ? options.stars[item.id] || 0
+      : 0;
   const size = width + "px";
   function navigate(n: number) {
     if (!items[n]) return;
@@ -406,7 +429,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     pop(null);
     navigate(n);
     if (!ranked && (only ? toggle && !range : !look || toggle || range)) {
-      setSelected(chooseIds(items, selected, n, anchor.current, toggle, range));
+      setSelected(
+        chooseIds(
+          items,
+          selected,
+          n,
+          anchor.current,
+          toggle || !!p.batchStrip,
+          range,
+        ),
+      );
     }
     if (!range) anchor.current = n;
   }
@@ -415,13 +447,24 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     pick(n, e.metaKey || e.ctrlKey, e.shiftKey);
   }
   function chooseAll() {
-    if (canSelect && !only) setSelected(new Set(items.map((it) => it.id)));
+    if (canSelect && !only)
+      setSelected(
+        new Set([
+          ...(p.batchStrip ? selected : []),
+          ...items.map((it) => it.id),
+        ]),
+      );
   }
   function clear() {
     if (canSelect) setSelected(new Set());
   }
   function reverse() {
-    if (canSelect && !only) setSelected(invert(items, selected));
+    if (canSelect && !only) {
+      if (!p.batchStrip) return setSelected(invert(items, selected));
+      const next = new Set(selected);
+      for (const { id } of items) if (!next.delete(id)) next.add(id);
+      setSelected(next);
+    }
   }
   function alter(v: Partial<Options>) {
     if (mode === "compare") change(last.current);
@@ -429,13 +472,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     p.go(1);
     focus(0);
     anchor.current = 0;
-    if (!ranked) setSelected(new Set());
+    if (!ranked && !p.batchStrip) setSelected(new Set());
   }
   function rate(star: number) {
-    if (!item || busy) return;
-    const stars = { ...options.stars, [item.id]: star };
+    if (!item || busy || emptyBasket) return;
+    const stars = { ...options.stars };
+    if (p.batchStrip && selected.size) {
+      for (const id of selected) stars[id] = star;
+    } else stars[item.id] = star;
     if (only) {
-      if (star < options.min) {
+      if (star < options.min && !p.batchStrip) {
         const next = new Set(selected);
         next.delete(item.id);
         setSelected(next);
@@ -549,7 +595,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       if (Object.hasOwn(steps, key)) {
         e.preventDefault();
         const n = destination(steps[key]);
-        pick(n, false, e.shiftKey, reviewing);
+        pick(n, false, e.shiftKey, reviewing || !!p.batchStrip);
         return;
       }
       if (key === "escape") {
@@ -645,7 +691,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             <PanelLeft size={17} />
           </Tool>
           <Tool
-            label="顯示或隱藏膠卷列"
+            label={
+              p.batchStrip ? "顯示或隱藏膠片批次作業區" : "顯示或隱藏膠卷列"
+            }
             active={film && !trueWide}
             click={() => {
               expand(false);
@@ -1001,17 +1049,21 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           (library.flags.has(it.id) ? " marked" : "")
                         }
                         title={
-                          (library.flags.has(it.id)
-                            ? "取消待複核"
-                            : "標為待複核") + " (P)"
+                          p.batchStrip
+                            ? flagTitle
+                            : (library.flags.has(it.id)
+                                ? "取消待複核"
+                                : "標為待複核") + " (P)"
                         }
                         aria-label={
-                          (library.flags.has(it.id)
-                            ? "取消待複核 "
-                            : "標為待複核 ") + name
+                          p.batchStrip
+                            ? flagTitle
+                            : (library.flags.has(it.id)
+                                ? "取消待複核 "
+                                : "標為待複核 ") + name
                         }
                         aria-pressed={library.flags.has(it.id)}
-                        disabled={busy}
+                        disabled={busy || emptyBasket}
                         onClick={(e) => {
                           e.stopPropagation();
                           flag(it.id);
@@ -1151,8 +1203,15 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           <button
                             key={op}
                             className={op === "delete" ? "danger" : ""}
-                            disabled={busy}
-                            title={actionNames[op]}
+                            disabled={
+                              busy || (!!p.batchStrip && !selected.size)
+                            }
+                            title={
+                              actionNames[op] +
+                              (p.batchStrip
+                                ? " · 作業區 " + selected.size + " 張"
+                                : "")
+                            }
                             aria-label={actionNames[op]}
                             onClick={() => p.onPhotoAction?.(item, op)}
                           >
@@ -1162,11 +1221,15 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         ))}
                       </div>
                     )}
-                    <Rating value={options.stars[item.id] || 0} change={rate} />
+                    <Rating
+                      disabled={emptyBasket}
+                      value={ratingValue}
+                      change={rate}
+                    />
                     <button
                       className="inspector-flag"
                       aria-pressed={flagged}
-                      disabled={busy}
+                      disabled={busy || emptyBasket}
                       onClick={() => flag(item.id)}
                     >
                       <Flag
@@ -1225,62 +1288,67 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           </aside>
         )}
       </div>
-      {film && item && !trueWide && (
-        <div className="filmrow">
-          <button
-            className="filmarrow"
-            disabled={busy || destination(-1) === index}
-            aria-label="膠卷上一張"
-            onClick={() => navigate(destination(-1))}
-          >
-            <ChevronLeft size={17} />
-          </button>
-          <div className="film" ref={strip}>
-            {visible.map((it, k) => (
+      {film &&
+        !trueWide &&
+        (p.batchStrip ??
+          (item && (
+            <div className="filmrow">
               <button
-                title={it.title}
-                key={it.id}
-                aria-label={"膠卷第 " + (start + k + 1) + " 張"}
-                className={
-                  (comparing && start + k === reference ? "reference " : "") +
-                  (start + k === index ? "focus " : "") +
-                  (!ranked && selected.has(it.id) ? "picked" : "")
-                }
-                disabled={busy}
-                onClick={(e) => {
-                  if (e.detail <= 1)
-                    pick(
-                      start + k,
-                      e.ctrlKey || e.metaKey,
-                      e.shiftKey,
-                      reviewing,
-                    );
-                }}
-                onDoubleClick={() => change("view")}
-                onContextMenu={(e) => context(e, start + k)}
+                className="filmarrow"
+                disabled={busy || destination(-1) === index}
+                aria-label="膠卷上一張"
+                onClick={() => navigate(destination(-1))}
               >
-                <Thumb src={p.image(it)} name={it.title} />
-                <small>
-                  {comparing && start + k === reference
-                    ? "A · "
-                    : comparing && start + k === index
-                      ? "B · "
-                      : ""}
-                  {ordinal(start + k)}
-                </small>
+                <ChevronLeft size={17} />
               </button>
-            ))}
-          </div>
-          <button
-            className="filmarrow"
-            disabled={busy || destination(1) === index}
-            aria-label="膠卷下一張"
-            onClick={() => navigate(destination(1))}
-          >
-            <ChevronRight size={17} />
-          </button>
-        </div>
-      )}
+              <div className="film" ref={strip}>
+                {visible.map((it, k) => (
+                  <button
+                    title={it.title}
+                    key={it.id}
+                    aria-label={"膠卷第 " + (start + k + 1) + " 張"}
+                    className={
+                      (comparing && start + k === reference
+                        ? "reference "
+                        : "") +
+                      (start + k === index ? "focus " : "") +
+                      (!ranked && selected.has(it.id) ? "picked" : "")
+                    }
+                    disabled={busy}
+                    onClick={(e) => {
+                      if (e.detail <= 1)
+                        pick(
+                          start + k,
+                          e.ctrlKey || e.metaKey,
+                          e.shiftKey,
+                          reviewing,
+                        );
+                    }}
+                    onDoubleClick={() => change("view")}
+                    onContextMenu={(e) => context(e, start + k)}
+                  >
+                    <Thumb src={p.image(it)} name={it.title} />
+                    <small>
+                      {comparing && start + k === reference
+                        ? "A · "
+                        : comparing && start + k === index
+                          ? "B · "
+                          : ""}
+                      {ordinal(start + k)}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              <button
+                className="filmarrow"
+                disabled={busy || destination(1) === index}
+                aria-label="膠卷下一張"
+                onClick={() => navigate(destination(1))}
+              >
+                <ChevronRight size={17} />
+              </button>
+            </div>
+          )))}
       <footer>{p.footer}</footer>
       {menu && item && (
         <div
@@ -1325,7 +1393,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 )}
               </>
             )}
-            <button onClick={() => flag(item.id)}>
+            <button disabled={emptyBasket} onClick={() => flag(item.id)}>
               {flagTitle}
               <kbd>P</kbd>
             </button>
@@ -1338,11 +1406,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       ? "photo-command"
                       : "photo-item" + (op === "delete" ? " danger" : "")
                   }
+                  disabled={!!p.batchStrip && !selected.size}
                   onClick={() => p.onPhotoAction?.(item, op)}
                 >
                   <span>
                     <Icon size={14} />
-                    {actionNames[op]}…
+                    {actionNames[op]}
+                    {p.batchStrip ? " · " + selected.size + " 張" : ""}…
                   </span>
                   <kbd>{key}</kbd>
                 </button>
@@ -1352,7 +1422,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 {local ? "評分明細" : "在 Flickr 開啟"}
               </button>
             )}
-            <Rating value={options.stars[item.id] || 0} change={rate} />
+            <Rating disabled={emptyBasket} value={ratingValue} change={rate} />
           </div>
         </div>
       )}
@@ -1360,16 +1430,21 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         <Modal title="瀏覽與選片" close={() => tips(false)}>
           <dl className="keylist">
             {[
-              ["單擊 / 雙擊", "單選 / 切換單張檢視"],
+              [
+                "單擊 / 雙擊",
+                p.batchStrip
+                  ? "加入或移出膠片批次作業區 / 切換單張檢視"
+                  : "單選 / 切換單張檢視",
+              ],
               ["⌘ 或 Ctrl 點擊", "加入或取消個別照片"],
               ["Shift 點擊", "從上次位置連續選取，可跨頁"],
               ["⌘ / Ctrl + A、I", "全選篩選結果、反向選取"],
               ...(local ? [["⌘ / Ctrl + S", "儲存此資料夾的挑片進度"]] : []),
               ...(p.onPhotoAction
                 ? [
-                    ["F2", "更改目前照片的 Flickr 標題"],
-                    ["Delete / ⌘ 退格", "開啟單張照片刪除確認"],
-                    ["右鍵", "更名、修改 EXIF 或刪除此張照片"],
+                    ["F2", "更改作業區照片的 Flickr 標題"],
+                    ["Delete / ⌘ 退格", "開啟作業區照片刪除確認"],
+                    ["右鍵", "對作業區更名、處理 EXIF 或刪除照片"],
                   ]
                 : []),
               ["← ↑ ↓ →", "瀏覽相片，按住 Shift 可連選"],

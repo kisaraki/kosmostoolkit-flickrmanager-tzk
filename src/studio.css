@@ -1,6 +1,9 @@
 .shell {
   display: flex;
   flex-direction: column;
+  --selection: #ff0084;
+  --selection-bg: #51243c;
+  --selection-text: #ff9bce;
   --left: clamp(202px, 17vw, 264px);
   --right: clamp(230px, 20vw, 316px);
 }
@@ -151,12 +154,9 @@ aside {
 }
 .nav.current,
 .nav.current:hover:not(:disabled) {
-  background: #394c61;
-  color: #e0efff;
-  box-shadow: inset 2px 0 var(--accent);
-}
-.nav.current svg {
-  color: var(--accent);
+  background: var(--selection-bg);
+  color: var(--selection-text);
+  box-shadow: inset 3px 0 var(--selection);
 }
 .folderroot {
   font-size: 12px;
@@ -165,6 +165,9 @@ aside {
 .folderroot svg,
 .tree .nav svg {
   color: #d2b780;
+}
+.nav.current svg {
+  color: var(--selection-text);
 }
 .find {
   margin: 9px;
@@ -540,6 +543,12 @@ main {
 .subsets button span {
   color: inherit;
 }
+.subsets button:first-child[aria-pressed="true"],
+.subsets button:first-child[aria-pressed="true"] span {
+  color: var(--selection-text);
+  background: var(--selection-bg);
+  border-color: var(--selection);
+}
 .subsets button:nth-child(2) svg,
 .inspector-flag[aria-pressed="true"],
 .result-filters button[aria-pressed="true"] {
@@ -726,17 +735,6 @@ main {
 .grid article:hover {
   background: #3c3d40;
 }
-.grid article.picked {
-  background: #3e5265;
-}
-.grid article.focus,
-.film .focus {
-  border-color: #d1d4d9;
-}
-.grid article.focus.picked,
-.film .focus.picked {
-  border-color: var(--accent);
-}
 .photo {
   width: 100%;
   height: 100%;
@@ -806,8 +804,10 @@ article:hover .tick {
 }
 .picked .tick,
 .picked .tick:hover:not(:disabled) {
-  background: #a2d1ff;
-  color: #172d41;
+  background: var(--selection);
+  border-color: var(--selection);
+  color: #fff;
+  box-shadow: 0 0 0 1px #0006;
 }
 .grid.list {
   display: block;
@@ -829,18 +829,12 @@ article:hover .tick {
 .grid.list article:nth-child(even) {
   background: #2c2d2f;
 }
-.grid.list article.picked {
-  background: #364c61;
-}
 .grid.list .photo {
   height: 45px;
 }
 .grid.list .tick {
   left: 6px;
   top: 5px;
-}
-.grid.list .focus {
-  border-color: var(--accent);
 }
 .grid.list .caption {
   font-size: 12px;
@@ -928,8 +922,29 @@ article:hover .tick {
   background: #303133;
   border: 2px solid transparent;
 }
-.film .picked {
-  background: #445d75;
+/* The current photo has a frame even when it is not part of the selection. */
+.grid article.focus,
+.film button.focus {
+  border-color: var(--selection);
+}
+.grid article.picked,
+.grid.list article.picked,
+.film button.picked,
+.film button.picked:hover:not(:disabled) {
+  background: var(--selection-bg);
+  border-color: var(--selection);
+}
+.grid article.focus.picked,
+.film button.focus.picked {
+  box-shadow: inset 0 0 0 1px var(--selection);
+}
+.film button.picked small {
+  background: var(--selection);
+  color: #220014;
+}
+.film button.focus:focus-visible,
+.grid .focus .photo:focus-visible {
+  outline-color: var(--selection);
 }
 .film small {
   position: absolute;
@@ -990,8 +1005,11 @@ article:hover .tick {
   color: var(--muted);
   white-space: nowrap;
 }
-.viewerlabel .mark {
-  color: var(--accent);
+.viewerlabel .mark,
+.viewerlabel .mark:hover:not(:disabled) {
+  background: var(--selection-bg);
+  border-color: var(--selection);
+  color: var(--selection-text);
 }
 .viewerlabel button {
   min-height: 24px;

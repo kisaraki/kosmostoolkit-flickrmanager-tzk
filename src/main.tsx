@@ -23,12 +23,19 @@ import type { Access, PhotoAction } from "./photoActions";
 import { arrange, initialOptions } from "./browser";
 import { useLibrary, useVisiblePage } from "./useLibrary";
 import { within, batchCost } from "./common";
-type Album = {
-  id: string;
-  title: string;
-  count: number;
-  videos: number | null;
-};
+import { AlbumMenu, type AlbumTarget } from "./albumMenu";
+import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
+import { BatchStrip } from "./batchStrip";
+import {
+  selection,
+  readDrafts,
+  includeAdded,
+  reconcileBasket,
+  sources,
+  type Basket,
+} from "./basket";
+import { BatchPhotos, type BatchResult } from "./batchPhotos";
+import { DraftAlbum } from "./draftAlbum";
 const unfiled = "@unfiled";
 type ScanReport = {
   step: number;
@@ -61,7 +68,10 @@ function Library() {
   const [editor, openEditor] = useState<{
     photo: Photo;
     op: PhotoAction;
+    queue: Photo[];
+    total: number;
   } | null>(null);
+  const [albumMenu, openAlbumMenu] = useState<AlbumTarget | null>(null);
   const [sync, showSync] = useState(false);
   const lastId = useRef("");
   const confirmedDeleted = useRef(new Set<string>());
@@ -80,8 +90,84 @@ function Library() {
     [search, setSearch] = useState(""),
     [kind, setKind] = useState<"date" | "uploaded">("date"),
     [range, setRange] = useState(["", ""]);
-  const [selected, select] = useState<Set<string>>(new Set()),
-    [page, go] = useState(1),
+  const [basket, setBasket] = useState<Basket>(new Map());
+  const [multi, setMulti] = useState<"rename" | "delete" | null>(null);
+  const [drafts, setDrafts] = useState<Album[]>([]);
+  const [draftEditor, editDraft] = useState<Album | null | "new">(null);
+  const draftKey = useRef("");
+  const [publishDraft, publish] = useState("");
+  const selected = useMemo(() => new Set(basket.keys()), [basket]);
+  const groupsBySource = useMemo(() => sources(basket), [basket]);
+  function select(ids: Set<string>) {
+    setBasket((prev) => selection(prev, ids, photos, src));
+  }
+  function drop(id?: string) {
+    setBasket((prev) => {
+      const next = new Map(prev);
+      if (id) next.delete(id);
+      else next.clear();
+      return next;
+    });
+  }
+  function resetAccount() {
+    setBasket(new Map());
+    setDrafts([]);
+    draftKey.current = "";
+    library.load();
+  }
+  function saveDrafts(rows: Album[]) {
+    if (!draftKey.current) throw Error("本機空相簿儲存空間無法使用。");
+    localStorage.setItem(draftKey.current, JSON.stringify(rows));
+    setDrafts(rows);
+  }
+  function batchPhotos(op: PhotoAction) {
+    if (!session || busy) return;
+    const list = [...basket.values()].map((x) => x.photo);
+    if (!list.length) {
+      notify("請先將照片加入膠片批次作業區。");
+      return;
+    }
+    notify("");
+    lastId.current = list[0].id;
+    if (list.length > 1 && op !== "exif") setMulti(op);
+    else
+      openEditor({
+        op,
+        photo: list[0],
+        queue: list.slice(1),
+        total: list.length,
+      });
+  }
+  function nextEditor() {
+    if (!editor?.queue.length) {
+      openEditor(null);
+      return;
+    }
+    const [photo, ...queue] = editor.queue;
+    openEditor({ ...editor, photo, queue });
+  }
+  async function batchFinished(result: BatchResult) {
+    setMulti(null);
+    for (const id of result.deleted) {
+      confirmedDeleted.current.add(id);
+      waiting.current.delete(id);
+    }
+    for (const [id, title] of result.renamed)
+      waiting.current.set(id, { ...waiting.current.get(id), title });
+    const ids = new Set([...result.deleted, ...result.renamed.keys()]);
+    setBasket((before) =>
+      reconcileBasket(
+        before,
+        [...before.values()].map(({ photo }) => ({
+          ...photo,
+          title: result.renamed.get(photo.id) ?? photo.title,
+        })),
+        confirmedDeleted.current,
+      ),
+    );
+    await refresh({ kind: "batch", ids, ...result });
+  }
+  const [page, go] = useState(1),
     [busy, setBusy] = useState(""),
     [notice, setNotice] = useState<Notice | null>(null);
   const dismiss = useCallback(
@@ -158,11 +244,10 @@ function Library() {
     pickDay(value);
     reset();
   }
-  const library = useLibrary(filtered, selected, select, go);
+  const library = useLibrary(filtered, selected, select, go, undefined, true);
   const shownPage = useVisiblePage(page, library.items.length, go);
   function reset() {
     library.clear();
-    select(new Set());
     go(1);
   }
   function changeRange(v: string[]) {
@@ -192,7 +277,10 @@ function Library() {
       }
       setBusy("核對待處理照片…");
       while (!stop.current) {
-        const result = await invoke<ScanReport>("unfiled_step", { restart });
+        const result = await invoke<ScanReport>("unfiled_step", {
+          restart,
+          kept: restart ? [...selected] : [],
+        });
         restart = false;
         setScan(result);
         if (result.photos !== null) {
@@ -242,7 +330,7 @@ function Library() {
         );
         const [items, count, n] = await invoke<[Photo[], number, number]>(
           "photos",
-          { album: id, page: p },
+          { album: id, page: p, kept: p === 1 ? [...selected] : [] },
         );
         expected ??= count;
         if (
@@ -270,8 +358,10 @@ function Library() {
         shifted.current = false;
         if (p >= n || (!all && p >= first)) break;
       }
+      return !stop.current;
     } catch (e) {
       notify(String(e));
+      return false;
     } finally {
       setBusy("");
     }
@@ -284,8 +374,8 @@ function Library() {
     [primary, cover] = useState("");
   const creating = mode === "create";
   const chosen = useMemo(
-    () => (creating ? photos.filter((p) => selected.has(p.id)) : []),
-    [creating, photos, selected],
+    () => [...basket.values()].map((x) => x.photo),
+    [basket],
   );
   const mainPhoto = chosen.find((p) => p.id === primary);
   async function manageKeys() {
@@ -305,7 +395,7 @@ function Library() {
     setBusy("清除本機金鑰…");
     try {
       await invoke("forget_key");
-      library.load();
+      resetAccount();
       setScan(null);
       setPhotos([]);
       setAlbums([]);
@@ -337,7 +427,14 @@ function Library() {
       confirmedDeleted.current.clear();
       waiting.current.clear();
       setOptions(initialOptions);
-      library.load();
+      resetAccount();
+      try {
+        const key = "tzk.empty." + (await invoke<string>("account_id"));
+        setDrafts(readDrafts(localStorage.getItem(key)));
+        draftKey.current = key;
+      } catch (e) {
+        notify("無法讀取本機空相簿。" + String(e));
+      }
       changeRange(["", ""]);
       await load("");
     } catch (e) {
@@ -345,6 +442,30 @@ function Library() {
     } finally {
       setBusy("");
     }
+  }
+  async function albumFinished(change: CatalogChange) {
+    openAlbumMenu(null);
+    for (const key of change.ids) {
+      confirmedDeleted.current.add(key);
+      waiting.current.delete(key);
+    }
+    setBasket((before) =>
+      reconcileBasket(
+        before,
+        [],
+        confirmedDeleted.current,
+        undefined,
+        change.removed ? change.album.id : undefined,
+      ),
+    );
+    if (change.renamed) setSearch("");
+    setAlbums((old) => applyCatalog(old, change));
+    if (special && (change.rescan || !scan?.photos)) {
+      setNotice({ text: change.message, success: !change.warning });
+      await openUnfiled(false, true);
+      return;
+    }
+    await refresh(change);
   }
   async function finished(photo: Photo, result: Update) {
     openEditor(null);
@@ -362,7 +483,15 @@ function Library() {
         date: result.info.date,
         thumb: result.info.thumb || photo.thumb,
       });
+    setBasket((before) =>
+      reconcileBasket(
+        before,
+        project([photo], { ...result, id: photo.id }),
+        confirmedDeleted.current,
+      ),
+    );
     await refresh({ ...result, id: photo.id });
+    if (editor?.queue.length) nextEditor();
   }
 
   // Every remote mutation ends here, including partial or ambiguous writes.
@@ -391,31 +520,66 @@ function Library() {
       const { ids, automatic, leave } = plan;
       change = retry
         ? { kind: "uncertain", ids, error: check.text }
-        : { kind: "album", ids, automatic, leave };
+        : { kind: "album", ids, automatic, leave, leaving: plan.leaving };
       stop.current = false;
+    }
+    if (change?.kind === "album") {
+      const completedMode = plan?.mode ?? mode;
+      if (completedMode === "move" || completedMode === "remove") {
+        const newSource = completedMode === "move" ? (plan?.to ?? to) : "";
+        const affected = change.ids;
+        setBasket((prev) =>
+          reconcileBasket(prev, [], confirmedDeleted.current, {
+            ids: affected,
+            source: newSource,
+          }),
+        );
+      }
+      if (
+        special &&
+        (completedMode === "remove" ||
+          (completedMode === "move" && change.automatic))
+      ) {
+        setNotice({
+          text: "已核實 " + change.ids.size + " 張的相簿歸屬變更。",
+          success: true,
+        });
+        return openUnfiled(false, true);
+      }
     }
     const current = change && "id" in change ? change.id : undefined;
     const ids = changedIds(change);
-    const local = project(photos, change);
+    const added =
+      change?.kind === "album" && src && !special && (plan?.to ?? to) === src
+        ? chosen.filter((p) => ids.has(p.id))
+        : [];
+    const indexed = includeAdded(photos, added);
+    const local = project(indexed, change);
     const removed = photos.length - local.length;
+    const admin = change?.kind === "catalog" ? change : undefined;
     const partial = change?.kind === "uncertain";
+    const batchWarning = change?.kind === "batch" && !!change.error;
     const message = !change
       ? ""
-      : change.kind === "uncertain"
-        ? change.error
-        : change.kind === "delete"
-          ? "已核實刪除照片 " + change.id + "。"
-          : change.kind === "exif"
-            ? "已核實替換原檔，已保留本機備份。"
-            : change.kind === "rename"
-              ? "已核實新標題「" + change.title + "」。"
-              : (plan ? plan.mode === "create" : creating)
-                ? "已核實新增相簿「" +
-                  (plan?.title ?? albumTitle.trim()) +
-                  "」，共 " +
-                  ids.size +
-                  " 張。"
-                : "已核實 " + ids.size + " 張的相簿歸屬變更。";
+      : change.kind === "batch"
+        ? "已核實 " + ids.size + " 張照片的變更。" + change.error
+        : change.kind === "catalog"
+          ? change.message
+          : change.kind === "uncertain"
+            ? change.error
+            : change.kind === "delete"
+              ? "已核實刪除照片 " + change.id + "。"
+              : change.kind === "exif"
+                ? "已核實替換原檔，已保留本機備份。"
+                : change.kind === "rename"
+                  ? "已核實新標題「" + change.title + "」。"
+                  : (plan ? plan.mode === "create" : creating)
+                    ? "已核實新增相簿「" +
+                      (plan?.title ?? albumTitle.trim()) +
+                      "」，共 " +
+                      ids.size +
+                      " 張。"
+                    : "已核實 " + ids.size + " 張的相簿歸屬變更。";
     function loading(text: string) {
       setBusy(
         (partial
@@ -430,15 +594,16 @@ function Library() {
     let pending = "";
     let delayed = "";
     // Scope is derived from the original index, even when this change empties a day.
-    const days = change
-      ? affectedDays(photos, change)
-      : day && day !== ALL
-        ? new Set([day])
-        : new Set(
-            library.items
-              .slice((shownPage - 1) * 40, shownPage * 40)
-              .map((p) => cameraDay(p.date)),
-          );
+    const days =
+      change && !(admin && !ids.size)
+        ? affectedDays(indexed, change)
+        : day && day !== ALL
+          ? new Set([day])
+          : new Set(
+              library.items
+                .slice((shownPage - 1) * 40, shownPage * 40)
+                .map((p) => cameraDay(p.date)),
+            );
     const byDay = grouped || special || incomplete;
     const scope =
       byDay && days.size
@@ -451,23 +616,8 @@ function Library() {
       setTotal(special ? items.length : count);
       if (special && scan)
         setScan({ ...scan, photos: items, ...virtualCounts(items) });
-      const visible = arrange(
-        items.filter(
-          (p) =>
-            within(p[kind], range[0], range[1]) &&
-            (!day || day === ALL || cameraDay(p.date) === day),
-        ),
-        options,
-      );
-      const available = new Set(visible.map((p) => p.id));
-      select(
-        (prev) =>
-          new Set(
-            [...prev].filter(
-              (id) =>
-                available.has(id) && !(change?.kind === "album" && ids.has(id)),
-            ),
-          ),
+      setBasket((prev) =>
+        reconcileBasket(prev, items, confirmedDeleted.current),
       );
     }
     if (removed && incomplete) shifted.current = true;
@@ -475,33 +625,39 @@ function Library() {
     loading("同步相簿清單…");
     if (change) commit(local);
     try {
-      let catalog = albums;
+      let catalog = admin ? applyCatalog(albums, admin) : albums;
       try {
         catalog = await invoke<Album[]>("refresh");
+        if (admin) catalog = applyCatalog(catalog, admin);
         setAlbums(catalog);
       } catch (e) {
         pending += "相簿清單未更新。" + String(e);
       }
       if (src && !special && !catalog.some((a) => a.id === src)) {
-        await load("");
-        setNotice({
-          text: message + "來源相簿已不存在，已回到所有照片。",
-          success: !partial,
-        });
+        const loaded = await load("");
+        setNotice((prev) => ({
+          text:
+            message +
+            pending +
+            "已回到所有照片。" +
+            (!loaded && prev ? prev.text : ""),
+          success:
+            !partial && !admin?.warning && !batchWarning && !pending && loaded,
+        }));
         return;
       }
       if (!byDay) {
         loading("重新載入相簿…");
         const [items, n, maximum] = await invoke<[Photo[], number, number]>(
           "photos",
-          { album: src, page: 1 },
+          { album: src, page: 1, kept: [...selected] },
         );
         count = n;
         const fresh = await guard(
           items.filter((p) => !confirmedDeleted.current.has(p.id)),
           current,
         );
-        next = project(fresh, change);
+        next = project(includeAdded(fresh, added), change);
         if (next.length !== items.length) {
           delayed = "Flickr 清單更新較慢，已依核實結果顯示。";
           count = Math.max(0, n - (items.length - next.length));
@@ -612,8 +768,12 @@ function Library() {
       setNotice({
         text:
           message +
-          (pending || delayed || (partial ? "" : scope + "已同步並重新載入。")),
-        success: !partial && !pending,
+          (pending ||
+            delayed ||
+            (partial || admin?.warning || batchWarning
+              ? ""
+              : scope + "已同步並重新載入。")),
+        success: !partial && !admin?.warning && !batchWarning && !pending,
         retry,
       });
     } catch (e) {
@@ -627,17 +787,32 @@ function Library() {
       setBusy("");
     }
   }
-  function begin(m: string) {
+  function begin(m: string, draft?: Album) {
+    publish(draft?.id ?? "");
     notify("");
     action(m);
-    nameAlbum("");
+    nameAlbum(draft?.title ?? "");
     describe("");
     cover([...selected][0] ?? "");
-    origin(m === "create" || m === "add" || special ? "" : src);
+    origin(
+      m === "create" || m === "add" || !allKnown
+        ? ""
+        : groupsBySource.size === 1
+          ? [...groupsBySource.keys()][0]
+          : "@origins",
+    );
     target("");
     confirm(false);
     setFind("");
   }
+  const allKnown =
+    groupsBySource.size > 0 &&
+    [...groupsBySource.keys()].every((id) => !!match(id));
+  const origins: [string, string[]][] = !from
+    ? []
+    : from === "@origins"
+      ? [...groupsBySource]
+      : [[from, [...selected]]];
   const applying = useRef(false);
   async function apply() {
     if (applying.current || busy) return;
@@ -650,12 +825,20 @@ function Library() {
     const title = albumTitle.trim();
     const automatic =
       special && (creating ? title : match(to)?.title.trim()) === "自動上傳";
-    const leave = special
-      ? !automatic
-      : (mode === "remove" || mode === "move") && src === from;
+    const fromById = new Map(
+      origins.flatMap(([source, keys]) =>
+        keys.map((key) => [key, source] as const),
+      ),
+    );
+    const leaving = special
+      ? undefined
+      : new Set(origins.find(([source]) => source === src)?.[1] ?? []);
+    const leave = special ? !automatic && mode !== "remove" : !!leaving?.size;
     const plan = {
       mode,
       from,
+      fromById,
+      leaving,
       to,
       ids,
       remaining: [...ids],
@@ -678,7 +861,7 @@ function Library() {
       let error: string | undefined;
       try {
         if (creating) {
-          await invoke<string>("create_album", {
+          plan.to = await invoke<string>("create_album", {
             title,
             description,
             ids: [primary, ...[...ids].filter((id) => id !== primary)],
@@ -688,7 +871,7 @@ function Library() {
         } else
           await invoke<number>("apply_batch", {
             mode,
-            from,
+            origins,
             to,
             ids: [...ids],
             onProgress,
@@ -698,9 +881,18 @@ function Library() {
       } finally {
         // Ignore late channel events once verification or reload has taken over.
         onProgress.onmessage = () => {};
+        if (creating && publishDraft && plan.to) {
+          const remaining = drafts.filter((a) => a.id !== publishDraft);
+          try {
+            saveDrafts(remaining);
+          } catch {
+            setDrafts(remaining);
+            draftKey.current = "";
+          }
+        }
       }
       if (error === undefined)
-        await refresh({ kind: "album", ids, automatic, leave });
+        await refresh({ kind: "album", ids, automatic, leave, leaving });
       else if (!writing) {
         setBusy("");
         notify(error);
@@ -722,13 +914,17 @@ function Library() {
     ? !mainPhoto || !albumTitle.trim() || selected.size > 2900
     : (mode !== "remove" && !to) ||
       (mode !== "add" && !from) ||
-      from === to ||
+      origins.some(([source]) => source === to) ||
       selected.size > 2900;
-  const calls = creating ? selected.size : batchCost(mode, selected.size);
+  const calls =
+    (mode === "remove" ? 0 : selected.size) +
+    origins.reduce(
+      (sum, [, keys]) => sum + batchCost("remove", keys.length),
+      0,
+    );
   const minReads =
-    mode === "remove"
-      ? 1
-      : Math.ceil(selected.size / 500) + Number(mode === "move");
+    (mode === "remove" ? 0 : Math.ceil(selected.size / 500)) +
+    origins.length * 2;
   const link = (p: Photo) =>
     void invoke("view_photo", { id: p.id }).catch((e) => notify(String(e)));
   return (
@@ -749,13 +945,18 @@ function Library() {
           day,
           library.subset,
         ])}
-        onPhotoAction={(photo, op) => {
-          if (session && !busy) {
-            notify("");
-            lastId.current = photo.id;
-            openEditor({ photo, op });
-          }
-        }}
+        batchStrip={
+          session ? (
+            <BatchStrip
+              basket={basket}
+              label={label}
+              busy={!!busy}
+              run={batchPhotos}
+              drop={drop}
+            />
+          ) : undefined
+        }
+        onPhotoAction={(_, op) => batchPhotos(op)}
         title={label(src)}
         hideCount={special && !scan?.photos}
         page={shownPage}
@@ -832,11 +1033,55 @@ function Library() {
                 {special && scan?.photos ? total.toLocaleString() : ""}
               </small>
             </button>
-            <div className="sidehead">
-              我的相簿 <small>{albums.length.toLocaleString()}</small>
+            <div
+              className="sidehead"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (session && !busy) editDraft("new");
+              }}
+            >
+              我的相簿{" "}
+              <small>{(albums.length + drafts.length).toLocaleString()}</small>
+              <button
+                className="plain"
+                title="新增空相簿"
+                aria-label="新增空相簿"
+                disabled={!session || !!busy}
+                onClick={() => editDraft("new")}
+              >
+                ＋
+              </button>
             </div>
             <Find value={search} change={setSearch} hint="尋找相簿" />
-            <nav>
+            <nav
+              onContextMenu={(e) => {
+                if (e.target === e.currentTarget && session && !busy) {
+                  e.preventDefault();
+                  editDraft("new");
+                }
+              }}
+            >
+              {drafts
+                .filter((a) =>
+                  a.title.toLowerCase().includes(search.toLowerCase()),
+                )
+                .map((a) => (
+                  <button
+                    key={a.id}
+                    className="nav"
+                    disabled={!!busy}
+                    onClick={() => editDraft(a)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      editDraft(a);
+                    }}
+                    title="本機空相簿 · 加入作業區照片後可同步"
+                  >
+                    <Folder size={15} />
+                    <span>{a.title}</span>
+                    <small>本機 · 0 張</small>
+                  </button>
+                ))}
               {albums
                 .filter((a) =>
                   a.title.toLowerCase().includes(search.toLowerCase()),
@@ -853,6 +1098,18 @@ function Library() {
                     key={a.id}
                     disabled={!!busy}
                     className={"nav " + (src === a.id ? "current" : "")}
+                    aria-haspopup="menu"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (busy || !session) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      notify("");
+                      openAlbumMenu({
+                        album: a,
+                        x: e.clientX || rect.left + 18,
+                        y: e.clientY || rect.bottom,
+                      });
+                    }}
                     onClick={() => {
                       notify("");
                       if (src === a.id && photos.length) void refresh();
@@ -867,7 +1124,7 @@ function Library() {
               {!session ? (
                 <p>連線後顯示您的 Flickr 相簿</p>
               ) : (
-                !albums.some((a) =>
+                ![...drafts, ...albums].some((a) =>
                   a.title.toLowerCase().includes(search.toLowerCase()),
                 ) && <p>沒有符合的相簿</p>
               )}
@@ -905,7 +1162,7 @@ function Library() {
                   disabled={!!busy}
                   onClick={async () => {
                     await invoke("logout");
-                    library.load();
+                    resetAccount();
                     setScan(null);
                     setPhotos([]);
                     setAlbums([]);
@@ -1134,7 +1391,9 @@ function Library() {
               <div className="inside">
                 <p>
                   {canWrite
-                    ? "選取後可批次改變相簿歸屬。"
+                    ? "以膠片批次作業區全部 " +
+                      selected.size +
+                      " 張為操作對象。"
                     : session
                       ? "切換至管理模式後即可編輯相簿。"
                       : "管理模式可批次調整相簿歸屬，保留原始相片。"}
@@ -1152,7 +1411,7 @@ function Library() {
                         !canWrite ||
                         !selected.size ||
                         !!busy ||
-                        (special && m !== "add" && m !== "create")
+                        (special && !scan?.photos)
                       }
                       style={
                         m === "create"
@@ -1246,6 +1505,49 @@ function Library() {
           )}
         </Modal>
       )}
+      {session && draftEditor && (
+        <DraftAlbum
+          draft={draftEditor}
+          close={() => editDraft(null)}
+          canWrite={canWrite}
+          count={basket.size}
+          save={(row) => {
+            const kept =
+              draftEditor === "new"
+                ? drafts
+                : drafts.filter((a) => a.id !== draftEditor.id);
+            saveDrafts(row ? [row, ...kept] : kept);
+            editDraft(null);
+            setSearch("");
+            setNotice({
+              text: row
+                ? "已儲存本機空相簿「" + row.title + "」。"
+                : "已移除本機空相簿。",
+              success: true,
+            });
+          }}
+          publish={() => {
+            if (draftEditor !== "new") {
+              editDraft(null);
+              begin("create", draftEditor);
+            }
+          }}
+        />
+      )}
+      {session && albumMenu && (
+        <AlbumMenu
+          target={albumMenu}
+          create={() => {
+            openAlbumMenu(null);
+            editDraft("new");
+          }}
+          albums={albums}
+          access={session}
+          changeAccess={changeAccess}
+          close={() => openAlbumMenu(null)}
+          finish={(change) => void albumFinished(change)}
+        />
+      )}
       {session && sync && (
         <SyncDialog
           initial={
@@ -1268,8 +1570,26 @@ function Library() {
           }}
         />
       )}
+      {multi && session && (
+        <BatchPhotos
+          photos={chosen}
+          op={multi}
+          access={session}
+          changeAccess={changeAccess}
+          close={() => setMulti(null)}
+          finish={(result) => void batchFinished(result)}
+          used={used}
+        />
+      )}
       {editor && session && (
         <PhotoEditor
+          key={editor.photo.id}
+          position={
+            editor.total > 1
+              ? editor.total - editor.queue.length + " / " + editor.total
+              : undefined
+          }
+          skip={editor.queue.length ? nextEditor : undefined}
           photo={editor.photo}
           op={editor.op}
           access={session}
@@ -1291,6 +1611,17 @@ function Library() {
           title={actions[mode] + " · " + selected.size + " 張"}
           close={() => action("")}
         >
+          <details className="manifest">
+            <summary>膠片批次作業區 · 全部 {chosen.length} 張</summary>
+            <div>
+              {chosen.map((p) => (
+                <span key={p.id}>
+                  {p.title || "未命名"} · {p.id}　來源{" "}
+                  {label(basket.get(p.id)?.source ?? "")}
+                </span>
+              ))}
+            </div>
+          </details>
           {step ? (
             <>
               <p>
@@ -1305,13 +1636,19 @@ function Library() {
                 )}
                 {from && (
                   <>
-                    來源　{label(from)}
+                    來源　
+                    {origins
+                      .map(
+                        ([id, keys]) =>
+                          label(id) + "（" + id + "）" + keys.length + " 張",
+                      )
+                      .join("、")}
                     <br />
                   </>
                 )}
                 {to && (
                   <>
-                    目標　{label(to)}
+                    目標　{label(to)}（{to}）
                     <br />
                   </>
                 )}
@@ -1347,6 +1684,7 @@ function Library() {
                     相簿名稱
                     <input
                       value={albumTitle}
+                      disabled={!!publishDraft}
                       maxLength={255}
                       onChange={(e) => nameAlbum(e.target.value)}
                     />
@@ -1391,11 +1729,18 @@ function Library() {
                 <label>
                   來源相簿
                   <select
-                    disabled={!!src}
                     value={from}
-                    onChange={(e) => origin(e.target.value)}
+                    onChange={(e) => {
+                      origin(e.target.value);
+                      target("");
+                    }}
                   >
-                    <option value="">請選擇</option>
+                    <option value="">請選擇所有照片共同的來源相簿</option>
+                    {allKnown && groupsBySource.size > 1 && (
+                      <option value="@origins">
+                        依作業區各自來源 · {groupsBySource.size} 本相簿
+                      </option>
+                    )}
                     {albums.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.title} · {a.count}
@@ -1419,12 +1764,31 @@ function Library() {
                   </label>
                   <label>
                     目標相簿
-                    <select value={to} onChange={(e) => target(e.target.value)}>
+                    <select
+                      value={to}
+                      onChange={(e) => {
+                        const draft = drafts.find(
+                          (a) => a.id === e.target.value,
+                        );
+                        if (draft) begin("create", draft);
+                        else target(e.target.value);
+                      }}
+                    >
                       <option value="">請選擇</option>
+                      {mode === "add" &&
+                        drafts
+                          .filter((a) =>
+                            a.title.toLowerCase().includes(find.toLowerCase()),
+                          )
+                          .map((a) => (
+                            <option value={a.id} key={a.id}>
+                              {a.title} · 本機空相簿
+                            </option>
+                          ))}
                       {albums
                         .filter(
                           (a) =>
-                            a.id !== (from || src) &&
+                            !origins.some(([id]) => id === a.id) &&
                             a.title.toLowerCase().includes(find.toLowerCase()),
                         )
                         .map((a) => (

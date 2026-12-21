@@ -1,3 +1,4 @@
+pub mod album_admin;
 pub mod auth;
 pub mod edits;
 pub mod metadata;
@@ -65,6 +66,8 @@ impl Access {
             "flickr.photosets.addPhoto"
             | "flickr.photosets.removePhotos"
             | "flickr.photosets.create"
+            | "flickr.photosets.editMeta"
+            | "flickr.photosets.delete"
             | "flickr.photos.setMeta" => self.can_write(),
             _ => false,
         }
@@ -143,6 +146,7 @@ impl Api {
                 false,
                 "flickr.auth.oauth.checkToken"
                 | "flickr.photosets.getList"
+                | "flickr.photosets.getInfo"
                 | "flickr.photosets.getPhotos"
                 | "flickr.photos.getNotInSet"
                 | "flickr.photos.search"
@@ -169,7 +173,9 @@ impl Api {
     }
     fn parse_reply(m: &str, v: Value) -> Result<Option<Value>> {
         match (v["stat"].as_str(), m, num(&v["code"])) {
-            (Some("fail"), "flickr.photos.getInfo", Some(1)) => Ok(None),
+            (Some("fail"), "flickr.photos.getInfo" | "flickr.photosets.getInfo", Some(1)) => {
+                Ok(None)
+            }
             (Some("ok"), _, _) | (Some("fail"), "flickr.photosets.addPhoto", Some(3)) => {
                 Ok(Some(v))
             }

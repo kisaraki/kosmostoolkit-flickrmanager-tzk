@@ -68,9 +68,14 @@
   padding: 3px;
   min-height: 22px;
 }
-.half-heading > span,
+.half-heading > span {
+  color: var(--selection-text);
+}
 .half-heading > b {
   color: var(--accent);
+}
+.half-heading > span,
+.half-heading > b {
   font-size: 11px;
   gap: 3px;
   white-space: nowrap;
@@ -120,7 +125,7 @@
   border-color: #363f49;
   color: #c0defa;
 }
-.film button.reference {
+.film button.reference:not(.picked) {
   border-color: #889eb2;
 }
 .film button.reference small {
