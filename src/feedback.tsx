@@ -1,7 +1,13 @@
+import { Problem } from "./problem";
 import { useEffect, useState } from "react";
 import { CheckCircle2, LoaderCircle, X } from "lucide-react";
 
-export type Notice = { text: string; success?: boolean; running?: boolean };
+export type Notice = {
+  text: string;
+  problem?: boolean;
+  success?: boolean;
+  running?: boolean;
+};
 
 export function Progress({ text }: { text: string }) {
   const [compact, collapse] = useState(false);
@@ -44,7 +50,9 @@ export function Result({
     >
       {notice.success && <CheckCircle2 size={15} />}
       {notice.running && <LoaderCircle className="spin" size={15} />}
-      <span role="status">{notice.text}</span>
+      <span role="status">
+        {notice.problem ? <Problem reason={notice.text} /> : notice.text}
+      </span>
       <button
         className="plain"
         title={notice.running ? "關閉提示，核實仍會在背景繼續" : "關閉提示"}

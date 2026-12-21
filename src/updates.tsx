@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,6 +16,7 @@ export function Updates({
   const [mode, setMode] = useState(() => modeFrom(localStorage.getItem(key)));
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState<string | null>(null);
+  const [about, showAbout] = useState(false);
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<"idle" | "check" | "install">("idle");
   const [message, setMessage] = useState("");
@@ -78,13 +80,30 @@ export function Updates({
         <ArrowDownToLine size={15} />
         {next ? "有新版" : "更新"}
       </button>
+      <button
+        disabled={disabled}
+        title="關於 tzKflickrmanager"
+        onClick={() => showAbout(true)}
+      >
+        關於
+      </button>
+      {about && (
+        <Modal title="關於 tzKflickrmanager" close={() => showAbout(false)}>
+          <h3>tzKflickrmanager</h3>
+          <p>作者　KOSMOS TOOLKIT TZK</p>
+          <p>版本　v{current || "…"}</p>
+          <div className="buttons">
+            <button onClick={() => showAbout(false)}>關閉</button>
+          </div>
+        </Modal>
+      )}
       {open && (
         <Modal title="版本與更新" close={() => setOpen(false)} locked={locked}>
           <h3>tzKflickrmanager　v{current || "…"}</h3>
           <p role="status">{message || "按「檢查更新」查詢最新版本。"}</p>
           {error && (
             <p className="bad" role="alert">
-              {error}
+              <Problem reason={error} />
             </p>
           )}
           <label>

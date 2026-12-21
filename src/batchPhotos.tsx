@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
@@ -188,7 +189,7 @@ export function BatchPhotos({
         {busy && <p role="status">{busy}</p>}
         {error && (
           <p role="alert" className="bad">
-            {error}
+            <Problem reason={error} />
           </p>
         )}
         <div className="buttons">

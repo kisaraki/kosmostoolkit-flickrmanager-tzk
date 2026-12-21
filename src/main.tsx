@@ -1,3 +1,6 @@
+import { RemoveDialog } from "./removeDialog";
+import { Problem } from "./problem";
+import { groupPicks, withoutPicks, type Origins } from "./removal";
 import { useCallback, useState, useRef, useMemo, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -72,6 +75,7 @@ function Library() {
   const confirmedDeleted = useRef(new Set<string>());
   const waiting = useRef(new Map<string, VerifiedFields>());
   const canWrite = session === "write" || session === "delete";
+  const [maintenance, manageIndex] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [frame, setFrame] = useState(emptyFrame);
   const { photos, src, loaded, pages, total, scan } = frame;
@@ -168,8 +172,8 @@ function Library() {
       setNotice((current) => (current === shown ? null : current)),
     [],
   );
-  function notify(text: string) {
-    setNotice(text ? { text } : null);
+  function notify(text: string, problem = false) {
+    setNotice(text ? { text, problem } : null);
   }
   const [mode, action] = useState(""),
     [from, origin] = useState(""),
@@ -200,6 +204,7 @@ function Library() {
     label = (id: string) =>
       id === unfiled ? "待處理照片" : match(id)?.title || "所有照片";
   const activeAlbum = match(src);
+  const autoAlbums = albums.filter((a) => a.title.trim() === "自動上傳");
   const [preferredDay, pickDay] = useState("");
   const grouped = needsGroups(
     activeAlbum?.count ?? (!src && incomplete ? total : 0),
@@ -213,6 +218,13 @@ function Library() {
     kind,
     range,
     options,
+  );
+  const retained = useMemo(
+    () =>
+      day && day !== ALL && basket.size
+        ? groupPicks(basket, photos, day)
+        : null,
+    [basket, photos, day],
   );
   const available = useMemo(
     () => new Map(filtered.map((p) => [p.id, p])),
@@ -260,8 +272,9 @@ function Library() {
       }),
   );
   function commitAlbum(plan: AlbumIntent, ids: Set<string>) {
-    if (plan.mode === "move" || plan.mode === "remove") {
-      const source = plan.mode === "move" ? plan.to : "";
+    if (plan.mode === "remove") setBasket((prev) => withoutPicks(prev, ids));
+    else if (plan.mode === "move") {
+      const source = plan.to;
       setBasket((prev) =>
         reconcileBasket(prev, [], confirmedDeleted.current, { ids, source }),
       );
@@ -363,7 +376,7 @@ function Library() {
       keyStatus(null);
       askForget(false);
       keysOpen(true);
-      notify(String(e));
+      notify(String(e), true);
     }
   }
   async function clearKeys() {
@@ -379,7 +392,7 @@ function Library() {
       setSearch("");
       notify("已移除這台電腦上的 Flickr 金鑰並中斷連線。");
     } catch (e) {
-      notify(String(e));
+      notify(String(e), true);
     } finally {
       setBusy("");
     }
@@ -414,7 +427,7 @@ function Library() {
       pickDay("");
       index.start(list);
     } catch (e) {
-      notify(String(e));
+      notify(String(e), true);
     } finally {
       setBusy("");
     }
@@ -498,6 +511,7 @@ function Library() {
     setBusy("");
     setNotice({
       text: message,
+      problem: partial || !!admin?.warning || batchWarning,
       success: !partial && !admin?.warning && !batchWarning,
     });
   }
@@ -527,24 +541,28 @@ function Library() {
       ? [...groupsBySource]
       : [[from, [...selected]]];
   const applying = useRef(false);
-  async function apply() {
-    if (applying.current || busy) return;
+  async function apply(removal?: Origins) {
+    if (applying.current || busy || (mode === "remove" && !removal?.length))
+      return;
+    const batchOrigins = removal ?? origins;
     applying.current = true;
     action("");
     showVerification((current) => (current?.running ? current : null));
-    const ids = new Set(selected);
+    const ids = new Set(
+      removal ? removal.flatMap(([, keys]) => keys) : selected,
+    );
     lastId.current = [...ids][0] ?? "";
     setBusy("批次處理並核對 " + ids.size + " 張，請勿關閉程式");
     notify("");
     const fromById = new Map(
-      origins.flatMap(([source, keys]) =>
+      batchOrigins.flatMap(([source, keys]) =>
         keys.map((key) => [key, source] as const),
       ),
     );
     const plan: AlbumIntent = {
-      photos: chosen,
+      photos: chosen.filter((p) => ids.has(p.id)),
       mode,
-      from,
+      from: removal ? removal[0][0] : from,
       fromById,
       to: creating ? "" : to,
       ids,
@@ -568,7 +586,7 @@ function Library() {
         type Receipt = { created: string | null; error: string | null };
         const receipt = await invoke<Receipt>("apply_batch", {
           mode: mode === "create" ? "add" : mode,
-          origins,
+          origins: batchOrigins,
           target: creating
             ? { kind: "create", title, description }
             : mode === "remove"
@@ -605,15 +623,25 @@ function Library() {
         verifier.supersede(ids);
         commitAlbum(plan, ids);
         setNotice({
-          text: creating
-            ? mode === "move"
-              ? "已核實轉移 " + ids.size + " 張照片至新相簿「" + title + "」。"
-              : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
-            : "已核實 " + ids.size + " 張的相簿歸屬變更。",
+          text: removal
+            ? "已核實解除 " +
+              ids.size +
+              " 張，作業區保留 " +
+              (selected.size - ids.size) +
+              " 張。"
+            : creating
+              ? mode === "move"
+                ? "已核實轉移 " +
+                  ids.size +
+                  " 張照片至新相簿「" +
+                  title +
+                  "」。"
+                : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
+              : "已核實 " + ids.size + " 張的相簿歸屬變更。",
           success: true,
         });
       } else if (!writing) {
-        notify(error);
+        notify(error, true);
       } else if (creating && !plan.to) {
         // A name cannot identify the created album. Only reload the catalogue.
         await refresh({ kind: "uncertain", ids: new Set(), error });
@@ -633,7 +661,8 @@ function Library() {
     mode ||
     sync ||
     keys ||
-    draftEditor
+    draftEditor ||
+    maintenance
   );
   const actions: Record<string, string> = {
     add: "加入相簿",
@@ -658,7 +687,9 @@ function Library() {
     (mode === "remove" ? 0 : Math.ceil(selected.size / 500)) +
     origins.length * 2;
   const link = (p: Photo) =>
-    void invoke("view_photo", { id: p.id }).catch((e) => notify(String(e)));
+    void invoke("view_photo", { id: p.id }).catch((e) =>
+      notify(String(e), true),
+    );
   return (
     <>
       <Studio<Photo>
@@ -763,6 +794,30 @@ function Library() {
                 {special && scan?.photos ? total.toLocaleString() : ""}
               </small>
             </button>
+            {autoAlbums.length ? (
+              autoAlbums.map((a) => (
+                <button
+                  key={a.id}
+                  className={"nav " + (src === a.id ? "current" : "")}
+                  disabled={!!busy}
+                  title={"自動上傳 · " + a.id}
+                  onClick={() => load(a.id)}
+                >
+                  <Folder size={16} />
+                  自動上傳{autoAlbums.length > 1 ? " · " + a.id : ""}
+                  <small>{a.count} 張</small>
+                </button>
+              ))
+            ) : (
+              <button
+                className="nav"
+                disabled
+                title="連線後會自動尋找名稱為「自動上傳」的相簿"
+              >
+                <Folder size={16} />
+                自動上傳<small>{session ? "未找到" : ""}</small>
+              </button>
+            )}
             <div
               className="sidehead"
               onContextMenu={(e) => {
@@ -885,7 +940,7 @@ function Library() {
                     try {
                       await invoke("logout");
                     } catch (e) {
-                      notify(String(e));
+                      notify(String(e), true);
                       return;
                     } finally {
                       setBusy("");
@@ -949,7 +1004,36 @@ function Library() {
                   {incomplete ? "已載入 " : ""}
                   {groups.length} 群
                 </span>
-                <button disabled={!!busy} onClick={() => void refresh()}>
+                {retained && (
+                  <button
+                    disabled={
+                      !!busy ||
+                      pending ||
+                      !retained.size ||
+                      retained.size === basket.size
+                    }
+                    title="從作業區移出本相簿本拍攝日以外的選片，不刪除照片"
+                    onClick={() => {
+                      setBasket(retained);
+                      setNotice({
+                        success: true,
+                        text:
+                          "作業區僅保留 " +
+                          day +
+                          " 已選的 " +
+                          retained.size +
+                          " 張，照片原檔不變。",
+                      });
+                    }}
+                  >
+                    僅保留本群選片{retained.size ? " · " + retained.size : ""}
+                  </button>
+                )}
+                <button
+                  title="立即檢查 Flickr 上的變動，平時自動同步"
+                  disabled={!!busy}
+                  onClick={() => void refresh()}
+                >
                   {day === ALL ? "同步本頁日期" : "同步此群"}
                 </button>
               </div>
@@ -1045,7 +1129,14 @@ function Library() {
               )}
               {activity && (
                 <span role="status" className={activity.error ? "bad" : ""}>
-                  {activity.text}
+                  {activity.error ? (
+                    <Problem
+                      reason={activity.text}
+                      summary="同步未完成。請確認連線與可用額度，再重試同步。"
+                    />
+                  ) : (
+                    activity.text
+                  )}
                 </span>
               )}
               {activity && !activity.error && (
@@ -1056,10 +1147,14 @@ function Library() {
               {(!activity || activity.error) && (
                 <button
                   disabled={!!busy}
-                  title="背景讀取完整清單，保留現有照片及選片"
-                  onClick={() => index.sync(scope.current, true)}
+                  title="查看手動重建選項。平時程式會自動更新索引。"
+                  onClick={() =>
+                    activity?.error
+                      ? index.sync(scope.current, true)
+                      : manageIndex(true)
+                  }
                 >
-                  {activity?.error ? "重試同步" : "完整重建索引"}
+                  {activity?.error ? "重試同步" : "索引維護"}
                 </button>
               )}
             </div>
@@ -1072,9 +1167,9 @@ function Library() {
               <div className="inside">
                 <p>
                   {canWrite
-                    ? "以膠片批次作業區全部 " +
+                    ? "膠片批次作業區共 " +
                       selected.size +
-                      " 張為操作對象。"
+                      " 張。解除相簿時只處理符合來源的選片。"
                     : session
                       ? "切換至管理模式後即可編輯相簿。"
                       : "管理模式可批次調整相簿歸屬，保留原始相片。"}
@@ -1273,7 +1368,35 @@ function Library() {
           }}
         />
       )}
-      {mode && (
+      {maintenance && (
+        <Modal title="索引維護" close={() => manageIndex(false)}>
+          <p>
+            程式會自動同步並在需要時重建索引。若同步後仍缺少照片或數量不一致，可重新讀取目前圖庫或相簿的所有分頁，會增加
+            Flickr 請求用量。選片會保留。
+          </p>
+          <div className="buttons">
+            <button onClick={() => manageIndex(false)}>取消</button>
+            <button
+              onClick={() => {
+                manageIndex(false);
+                index.sync(scope.current, true);
+              }}
+            >
+              完整重建索引
+            </button>
+          </div>
+        </Modal>
+      )}
+      {mode === "remove" && (
+        <RemoveDialog
+          basket={basket}
+          albums={albums}
+          src={src}
+          close={() => action("")}
+          submit={(groups) => void apply(groups)}
+        />
+      )}
+      {mode && mode !== "remove" && (
         <Modal
           title={actions[mode] + " · " + selected.size + " 張"}
           close={() => action("")}
@@ -1337,7 +1460,7 @@ function Library() {
                 <button
                   className="cta"
                   disabled={calls + minReads + used > 3000}
-                  onClick={apply}
+                  onClick={() => void apply()}
                 >
                   確認變更
                 </button>
@@ -1371,7 +1494,7 @@ function Library() {
                   </select>
                 </label>
               )}
-              {mode !== "create" && mode !== "remove" && (
+              {mode !== "create" && (
                 <>
                   <label>
                     搜尋目標

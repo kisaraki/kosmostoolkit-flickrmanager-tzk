@@ -318,7 +318,12 @@ async fn apply_batch(
                 for (from, part) in &origins {
                     lib.api()?
                         .check_members(from, part, true, &index, "正在檢查來源相簿", report)
-                        .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
+                        .map_err(|e| {
+                            format!(
+                                "來源未核實，尚未變更。來源相簿 {from} · {}",
+                                e.replace("目標仍有", "來源仍有")
+                            )
+                        })?;
                 }
                 if flickr_core::used()? + adds + removes > 3000 {
                     return Err("本小時剩餘額度不足，尚未變更。".into());
@@ -379,6 +384,15 @@ struct SyncStatus {
 }
 // Read-only check also works for IDs which no longer appear in the library.
 // Do not grant write access by adding the queried ID to lib.ids.
+#[tauri::command]
+async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<String>> {
+    work(state, move |lib| {
+        lib.loaded(&id)?
+            .sets(&id)
+            .map_err(|e| format!("flickr.photos.getAllContexts · 照片 {id} · {e}"))
+    })
+    .await
+}
 #[tauri::command]
 async fn check_sync(state: tauri::State<'_, Store>, id: String) -> Result<SyncStatus> {
     work(state, move |lib| {
@@ -532,6 +546,7 @@ fn main() {
             unfiled_step,
             reload_day,
             apply_batch,
+            photo_albums,
             check_sync,
             photo_info,
             rename_photo,

@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { albumLabels } from "./albumAdmin";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -118,7 +119,7 @@ export function SyncDialog({
         )}
         {error && (
           <p role="alert" className="bad">
-            {error}
+            <Problem reason={error} />
           </p>
         )}
         <div className="buttons">

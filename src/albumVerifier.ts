@@ -3,6 +3,7 @@ import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
 export type Verification = {
   text: string;
   running?: boolean;
+  problem?: boolean;
   success?: boolean;
 };
 type Host = {
@@ -89,6 +90,7 @@ export class AlbumVerifier {
       } catch (e) {
         if (!job.controller.signal.aborted && job.live.size)
           this.host.status({
+            problem: true,
             text: "背景核實未完成。" + String(e) + " 未重送變更。",
           });
       } finally {
@@ -200,6 +202,7 @@ export class AlbumVerifier {
     host.finish(plan, ok, missing);
     if (missing.size) {
       host.status({
+        problem: true,
         text:
           "已核實 " +
           ok.size +

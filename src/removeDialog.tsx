@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Modal } from "./shared";
+import { albumList, type Album } from "./albumAdmin";
+import type { Basket } from "./basket";
+import { memberships, matchingSources, type Origins } from "./removal";
+import { Problem } from "./problem";
+
+export function RemoveDialog({
+  basket,
+  albums,
+  src,
+  close,
+  submit,
+}: {
+  basket: Basket;
+  albums: Album[];
+  src: string;
+  close: () => void;
+  submit: (groups: Origins) => void;
+}) {
+  const [snapshot] = useState(() => new Map(basket));
+  const rows = useRef(new Map<string, string[]>());
+  const [done, progress] = useState(0);
+  const [error, fail] = useState("");
+  const [attempt, retry] = useState(0);
+  const [source, choose] = useState("");
+  const [preview, confirm] = useState(false);
+  const [left, budget] = useState(0);
+  const [ready, finish] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    async function run() {
+      const count = await invoke<number>("usage");
+      const needed = snapshot.size - rows.current.size;
+      if (needed + count >= 3000)
+        throw Error(
+          "本機每小時剩餘 " +
+            Math.max(0, 3000 - count) +
+            " 次，尚需 " +
+            needed +
+            " 次比對。請縮小選片範圍或稍後再試。",
+        );
+      for (const id of snapshot.keys()) {
+        if (stopped) return;
+        if (rows.current.has(id)) continue;
+        const sets = await invoke<string[]>("photo_albums", { id });
+        if (stopped) return;
+        rows.current.set(id, sets);
+        progress(rows.current.size);
+      }
+      const used = await invoke<number>("usage");
+      if (stopped) return;
+      budget(Math.max(0, 3000 - used));
+      const union = memberships(rows.current);
+      if (union.has(src) && albums.some((a) => a.id === src)) choose(src);
+      else if (union.size === 1) choose([...union.keys()][0]);
+      finish(true);
+    }
+    void run().catch((e) => {
+      if (!stopped) fail(String(e));
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [snapshot, attempt]);
+  const union = ready ? memberships(rows.current) : new Map<string, string[]>();
+  const options = ready
+    ? albumList(
+        albums.filter((a) => union.has(a.id)),
+        [],
+      )
+    : [];
+  const names = new Map(options.map((a) => [a.id, a.title]));
+  const groups = ready ? matchingSources(rows.current, source, snapshot) : [];
+  const multiple =
+    ready &&
+    new Set([...snapshot.values()].map((x) => x.source)).size > 1 &&
+    [...snapshot].every(
+      ([id, x]) =>
+        names.has(x.source) && rows.current.get(id)?.includes(x.source),
+    );
+  const matched = new Set(groups.flatMap(([, ids]) => ids));
+  const min = groups.reduce(
+    (n, [, ids]) => n + Math.ceil(ids.length / 50) + 2,
+    0,
+  );
+  const valid =
+    ready &&
+    matched.size > 0 &&
+    matched.size <= 2900 &&
+    left >= min &&
+    groups.every(([id]) => names.has(id));
+  return (
+    <Modal title={"解除相簿 · 作業區 " + snapshot.size + " 張"} close={close}>
+      {!ready ? (
+        <>
+          <p role="status">
+            比對 Flickr 相簿歸屬　{done} / {snapshot.size} 張
+          </p>
+          <progress max={snapshot.size} value={done} />
+          <p>
+            預計使用 {snapshot.size} 次 Flickr
+            查詢，約每秒一張。關閉視窗可停止，不會變更照片。
+          </p>
+          {error && (
+            <Problem
+              reason={error}
+              summary="來源比對未完成，尚未解除任何照片。請排除原因後繼續比對。"
+            />
+          )}
+        </>
+      ) : !options.length ? (
+        <p>
+          {union.size
+            ? "相簿清單已變動，請關閉並同步後再試。"
+            : "這些照片都沒有相簿歸屬，無需解除。"}
+        </p>
+      ) : (
+        <>
+          {!preview && (
+            <label>
+              來源相簿
+              <select value={source} onChange={(e) => choose(e.target.value)}>
+                <option value="">選擇要解除的相簿</option>
+                {multiple && <option value="@origins">依作業區各自來源</option>}
+                {options.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} · {union.get(a.id)?.length} 張
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {union.size > options.length && (
+            <p>部分相簿不在目前帳號的清單中，請同步後再查看。</p>
+          )}
+          {source && (
+            <>
+              <p role="status">
+                <strong>
+                  符合來源 {matched.size} 張，不符合來源{" "}
+                  {snapshot.size - matched.size} 張
+                </strong>
+              </p>
+              {preview &&
+                groups.map(([id, ids]) => (
+                  <p key={id}>
+                    「{names.get(id)}」（{id}）解除 {ids.length} 張
+                  </p>
+                ))}
+              <p>
+                只解除符合來源的照片。核實成功後移出作業區，其餘選片保留。照片原檔與其他相簿歸屬不變。
+              </p>
+              {[true, false].map((hit) => (
+                <details key={String(hit)} className="manifest">
+                  <summary>
+                    {hit ? "將解除" : "保留在作業區"} ·{" "}
+                    {hit ? matched.size : snapshot.size - matched.size} 張
+                  </summary>
+                  <div>
+                    {[...snapshot]
+                      .filter(([id]) => matched.has(id) === hit)
+                      .map(([id, { photo }]) => (
+                        <span key={id}>
+                          {photo.title || "未命名"} · {id}
+                        </span>
+                      ))}
+                  </div>
+                </details>
+              ))}
+              <p>
+                至少還需 {min} 次請求，依相簿頁數增加。近一小時尚餘 {left} 次。
+              </p>
+              {matched.size > 2900 || min > left ? (
+                <p className="bad">
+                  超過單批上限或剩餘額度，請減少選片或稍後再試。
+                </p>
+              ) : null}
+            </>
+          )}
+        </>
+      )}
+      <div className="buttons">
+        <button onClick={close}>取消</button>
+        {error && (
+          <button
+            onClick={() => {
+              fail("");
+              retry((n) => n + 1);
+            }}
+          >
+            繼續比對
+          </button>
+        )}
+        {preview && <button onClick={() => confirm(false)}>返回</button>}
+        {ready && options.length > 0 && (
+          <button
+            className="cta"
+            disabled={!valid}
+            onClick={() => (preview ? submit(groups) : confirm(true))}
+          >
+            {preview ? "確認解除 " + matched.size + " 張" : "預覽變更"}
+          </button>
+        )}
+      </div>
+    </Modal>
+  );
+}

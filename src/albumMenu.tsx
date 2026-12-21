@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
@@ -312,7 +313,7 @@ export function AlbumMenu({
         )}
         {error && (
           <p className="bad" role="alert">
-            {error}
+            <Problem reason={error} />
           </p>
         )}
         {busy && (

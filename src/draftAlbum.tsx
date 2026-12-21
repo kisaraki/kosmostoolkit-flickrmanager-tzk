@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { useState } from "react";
 import { Modal } from "./shared";
 import { validName, type Album } from "./albumAdmin";
@@ -79,7 +80,11 @@ export function DraftAlbum({
           )}
         </>
       )}
-      {error && <p className="bad">{error}</p>}
+      {error && (
+        <p className="bad">
+          <Problem reason={error} />
+        </p>
+      )}
       <div className="buttons">
         {!creating && !removing && (
           <button className="danger" onClick={() => remove(true)}>

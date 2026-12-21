@@ -1,3 +1,4 @@
+import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -401,7 +402,7 @@ export function PhotoEditor({
         )}
         {error && (
           <p role="alert" className="bad">
-            {error}
+            <Problem reason={error} />
             {uncertain ? " 請關閉後使用「核對同步」，勿重送變更。" : ""}
           </p>
         )}

@@ -1233,6 +1233,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     />
                     <button
                       className="inspector-flag"
+                      title="手動標記本次選片，按 P 切換。與 Flickr 同步核實無關。"
                       aria-pressed={flagged}
                       disabled={busy || emptyBasket}
                       onClick={() => flag(item.id)}
