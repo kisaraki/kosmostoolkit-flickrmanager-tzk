@@ -10,7 +10,9 @@ on:
         description: SHA-256 of SHA256SUMS.txt
         required: true
 permissions:
-  contents: read
+  # GitHub restricts reading draft releases to collaborators with push access.
+  # Only the download step receives the token. No checkout or external actions.
+  contents: write
 jobs:
   installer:
     strategy:
