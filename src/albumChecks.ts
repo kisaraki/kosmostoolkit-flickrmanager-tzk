@@ -35,41 +35,41 @@ function mismatch(plan: AlbumIntent, row: Membership, id: string) {
 // single delayed ID cannot starve the rest of a large selection.
 export async function recheck(
   plan: AlbumIntent,
-  read: (id: string) => Promise<Membership>,
-  progress: (text: string, confirmed: number) => void,
+  read: (id: string, position: number) => Promise<Membership>,
+  onVerified: (id: string) => void,
   stopped: () => boolean,
   checked?: Membership,
 ) {
   const rows = new Map<string, Membership>();
   const retry: string[] = [];
   const limit = Math.min(checked ? 1 : 20, plan.remaining.length);
+  let attempted = 0;
   let problem = "";
   let failure = "";
   for (const id of plan.remaining.slice(0, limit)) {
     if (stopped()) break;
-    progress(
-      "本批第 " + (rows.size + 1) + " / " + limit + " 張",
-      rows.size - retry.length,
-    );
+    // A thrown read is an attempt too. Keep it behind every unread ID.
+    attempted++;
     try {
-      const row = checked ?? (await read(id));
+      const row = checked ?? (await read(id, attempted));
       rows.set(id, row);
       const reason = mismatch(plan, row, id);
       if (reason) {
         retry.push(id);
         problem ||= "照片 " + id + " " + reason + "。";
-      }
+      } else onVerified(id);
       if (row.warning) {
         failure = row.warning;
         break;
       }
     } catch (error) {
+      retry.push(id);
       failure = String(error);
       problem = "讀取失敗。" + failure;
       break;
     }
   }
-  const remaining = [...plan.remaining.slice(rows.size), ...retry];
+  const remaining = [...plan.remaining.slice(attempted), ...retry];
   const text = remaining.length
     ? "已核實 " +
       (plan.ids.size - remaining.length) +
@@ -80,6 +80,7 @@ export async function recheck(
       "正在自動核實，不會重送變更。"
     : "";
   return {
+    attempted,
     rows,
     text,
     problem,

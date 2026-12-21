@@ -20,6 +20,7 @@ type Host = {
 type Job = {
   plan: AlbumIntent;
   live: Set<string>;
+  verified: Set<string>;
   controller: AbortController;
   rateLimited: boolean;
 };
@@ -60,7 +61,11 @@ export class AlbumVerifier {
   // A newer change to the same ID takes precedence over late responses.
   supersede(ids: Iterable<string>) {
     const active = this.jobs[0];
-    for (const id of ids) for (const job of this.jobs) job.live.delete(id);
+    for (const id of ids)
+      for (const job of this.jobs) {
+        job.live.delete(id);
+        job.verified.delete(id);
+      }
     for (const job of this.jobs) if (!job.live.size) job.controller.abort();
     this.jobs = this.jobs.filter((j) => j.live.size);
     if (active && !active.live.size) this.host.status(null);
@@ -70,6 +75,7 @@ export class AlbumVerifier {
     const job = {
       plan,
       live: new Set(plan.ids),
+      verified: new Set<string>(),
       controller: new AbortController(),
       rateLimited: limited(error),
     };
@@ -102,10 +108,10 @@ export class AlbumVerifier {
       plan,
       controller: { signal },
       live,
+      verified,
     } = job;
     const stop = () => signal.aborted || !live.size;
     const sleep = (ms: number) => (host.wait ?? wait)(ms, signal);
-    const verified = new Set<string>();
     const report = (suffix: string) =>
       this.show(
         job,
@@ -114,21 +120,22 @@ export class AlbumVerifier {
     const ready = async () => {
       while (!stop() && host.blocked()) await sleep(250);
     };
-    let pending = [...plan.remaining];
+    let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
     let reason = "";
     let failures = 0;
     let round = 0;
     // Every round drains all unread pages before revisiting mismatches.
     // Consecutive service errors have their own limit, independent of batch size.
     rounds: while (pending.length && !stop()) {
+      // A round has a fixed order and a forward-only cursor. Only the next
+      // round may revisit a failed read, even when it produced no row.
       const retry: string[] = [];
-      while (pending.length && !stop()) {
-        pending = pending.filter((id) => live.has(id));
-        if (!pending.length) break;
-        const batch = pending.splice(0, 20);
+      let cursor = 0;
+      while (cursor < pending.length && !stop()) {
+        const batch = pending.slice(cursor, cursor + 20);
         const result = await recheck(
           { ...plan, remaining: batch },
-          async (id) => {
+          async (id, position) => {
             await ready();
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
             if (job.rateLimited) {
@@ -136,42 +143,33 @@ export class AlbumVerifier {
               await sleep(60000);
               job.rateLimited = false;
             }
-            while (!stop() && (await host.usage()) >= 2899) {
+            if (!stop() && (await host.usage()) >= 2899) {
               report("保留操作額度，稍後自動繼續");
-              await sleep(60000);
+              do {
+                await sleep(60000);
+              } while (!stop() && (await host.usage()) >= 2899);
             }
             await ready();
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
+            this.show(
+              job,
+              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 張 · 已確認 ${verified.size} / ${live.size} 張`,
+            );
             const row = await host.read(id);
             await ready();
             return row;
           },
-          (stage, n) =>
-            this.show(
-              job,
-              "背景核實 · " +
-                (verified.size + n) +
-                " / " +
-                live.size +
-                " 張　" +
-                stage +
-                " · 第 " +
-                (round + 1) +
-                " 輪",
-            ),
+          (id) => {
+            if (live.has(id)) verified.add(id);
+          },
           stop,
         );
         if (stop()) return;
-        const remaining = new Set(result.pending?.remaining);
-        for (const id of batch) {
-          if (!live.has(id)) continue;
-          if (!remaining.has(id)) verified.add(id);
-          else if (result.rows.has(id)) retry.push(id);
+        for (const id of batch.slice(0, result.attempted)) {
+          if (live.has(id) && !verified.has(id)) retry.push(id);
         }
-        const unread = batch
-          .slice(result.rows.size)
-          .filter((id) => live.has(id));
-        pending.unshift(...unread);
+        cursor += result.attempted;
+        if (result.attempted > 1) failures = 0;
         if (result.problem) reason = result.problem;
         if (result.failure && result.failure !== "已由新操作取代") {
           if (
@@ -180,21 +178,24 @@ export class AlbumVerifier {
           )
             break rounds;
           job.rateLimited = limited(result.failure);
-          if (!job.rateLimited && pending.length) {
+          if (!job.rateLimited && cursor < pending.length) {
             report("讀取暫時失敗，稍後自動繼續");
             await sleep(retryDelay[failures - 1]);
           }
         } else failures = 0;
       }
       if (stop()) return;
-      if (pending.length || !retry.length || round >= retryDelay.length) break;
-      pending = retry;
-      report("等候 Flickr 更新，將自動核實剩餘照片");
-      await sleep(retryDelay[round++]);
+      pending = retry.filter((id) => live.has(id));
+      if (!pending.length || round >= retryDelay.length) break;
+      round++;
+      if (!job.rateLimited) {
+        report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 張`);
+        await sleep(retryDelay[round - 1]);
+      }
     }
     await ready();
     if (stop()) return;
-    const ok = new Set([...verified].filter((id) => live.has(id)));
+    const ok = verified;
     const missing = new Set([...live].filter((id) => !ok.has(id)));
     host.finish(plan, ok, missing);
     if (missing.size) {

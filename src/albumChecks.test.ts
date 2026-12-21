@@ -47,15 +47,21 @@ test("missing photo or missing membership never proves removal", async () => {
     assert.ok((await read(plan("remove"), row)).pending);
 });
 test("only unresolved IDs are retried and an early mismatch cannot block the queue", async () => {
-  const progress: string[] = [];
+  const progress: number[] = [];
+  const confirmed: string[] = [];
   const batch = await recheck(
     plan("move", 22),
-    async (id) => (id === "2" ? photo("11", "22") : photo("22")),
-    (s) => progress.push(s),
+    async (id, position) => {
+      progress.push(position);
+      return id === "2" ? photo("11", "22") : photo("22");
+    },
+    (id) => confirmed.push(id),
     idle,
   );
   assert.equal(batch.rows.size, 20);
-  assert.match(progress.at(-1)!, /20 \/ 20/);
+  assert.equal(progress.at(-1), 20);
+  assert.equal(confirmed.length, 19);
+  assert.ok(!confirmed.includes("2"));
   assert.deepEqual(batch.pending?.remaining, ["21", "22", "2"]);
   assert.match(batch.text, /19 \/ 22/);
   const next = await read(batch.pending!, photo("22"));
@@ -84,7 +90,8 @@ test("stop and network failure preserve unread IDs and avoid a retry loop", asyn
     idle,
   );
   assert.match(err.text, /offline/);
-  assert.deepEqual(err.pending?.remaining, ["2", "3", "4"]);
+  assert.equal(err.attempted, 1);
+  assert.deepEqual(err.pending?.remaining, ["3", "4", "2"]);
   assert.equal(n, 2);
 });
 test("a manual check updates only the checked photo without reading twice", async () => {
