@@ -84,3 +84,40 @@ export function applyCatalog(list: Album[], change: CatalogChange) {
     return [{ ...a, title: change.renamed ?? a.title }];
   });
 }
+
+// Only sort the displayed catalogue. The background index compares Flickr's
+// snapshots in their original order.
+const byName = new Intl.Collator("zh-Hant-TW", {
+  numeric: true,
+  sensitivity: "base",
+});
+export function compareAlbums(
+  a: Pick<Album, "title" | "id">,
+  b: Pick<Album, "title" | "id">,
+) {
+  return (
+    byName.compare(a.title.trim(), b.title.trim()) || byName.compare(a.id, b.id)
+  );
+}
+export function isDraft(album: Album) {
+  return album.id.startsWith("@local-");
+}
+export function albumList(albums: Album[], drafts: Album[]) {
+  return [...albums, ...drafts].sort(compareAlbums);
+}
+export function filterAlbums(
+  list: Album[],
+  query: string,
+  origins: [string, string[]][] = [],
+) {
+  const excluded = new Set(origins.map(([id]) => id));
+  const needle = query.trim().toLowerCase();
+  return list.filter(
+    (a) => !excluded.has(a.id) && a.title.toLowerCase().includes(needle),
+  );
+}
+export function albumLabels(ids: string[], names: Map<string, string>) {
+  return ids
+    .map((id) => ({ id, title: names.get(id) || "相簿" }))
+    .sort(compareAlbums);
+}

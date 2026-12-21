@@ -26,7 +26,13 @@ import { initialOptions } from "./browser";
 import { useLibrary, useVisiblePage } from "./useLibrary";
 import { batchCost } from "./common";
 import { AlbumMenu, type AlbumTarget } from "./albumMenu";
-import { type Album, type CatalogChange } from "./albumAdmin";
+import {
+  albumList,
+  filterAlbums,
+  isDraft,
+  type Album,
+  type CatalogChange,
+} from "./albumAdmin";
 import { BatchStrip } from "./batchStrip";
 import {
   selection,
@@ -79,7 +85,7 @@ function Library() {
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
-  const [publishDraft, publish] = useState("");
+  const catalogue = useMemo(() => albumList(albums, drafts), [albums, drafts]);
   const selected = useMemo(() => new Set(basket.keys()), [basket]);
   const groupsBySource = useMemo(() => sources(basket), [basket]);
   function select(ids: Set<string>) {
@@ -336,7 +342,13 @@ function Library() {
   const [albumTitle, nameAlbum] = useState(""),
     [description, describe] = useState(""),
     [primary, cover] = useState("");
-  const creating = mode === "create";
+  const draftTarget = drafts.find((a) => a.id === to);
+  const creating = mode === "create" || !!draftTarget;
+  const title = draftTarget?.title ?? albumTitle.trim();
+  const visibleAlbums = useMemo(
+    () => filterAlbums(catalogue, search),
+    [catalogue, search],
+  );
   const chosen = useMemo(
     () => [...basket.values()].map((x) => x.photo),
     [basket],
@@ -490,7 +502,6 @@ function Library() {
     });
   }
   function begin(m: string, draft?: Album) {
-    publish(draft?.id ?? "");
     notify("");
     action(m);
     nameAlbum(draft?.title ?? "");
@@ -503,7 +514,7 @@ function Library() {
           ? [...groupsBySource.keys()][0]
           : "@origins",
     );
-    target("");
+    target(draft?.id ?? "");
     confirm(false);
     setFind("");
   }
@@ -525,7 +536,6 @@ function Library() {
     lastId.current = [...ids][0] ?? "";
     setBusy("批次處理並核對 " + ids.size + " 張，請勿關閉程式");
     notify("");
-    const title = albumTitle.trim();
     const fromById = new Map(
       origins.flatMap(([source, keys]) =>
         keys.map((key) => [key, source] as const),
@@ -536,10 +546,10 @@ function Library() {
       mode,
       from,
       fromById,
-      to,
+      to: creating ? "" : to,
       ids,
       remaining: [...ids],
-      title,
+      title: creating ? title : "",
     };
     const onProgress = new Channel<{
       text: string;
@@ -556,20 +566,19 @@ function Library() {
       let error: string | undefined;
       try {
         type Receipt = { created: string | null; error: string | null };
-        const receipt = creating
-          ? await invoke<Receipt>("create_album", {
-              title,
-              description,
-              ids: [primary, ...[...ids].filter((id) => id !== primary)],
-              onProgress,
-            })
-          : await invoke<Receipt>("apply_batch", {
-              mode,
-              origins,
-              to,
-              ids: [...ids],
-              onProgress,
-            });
+        const receipt = await invoke<Receipt>("apply_batch", {
+          mode: mode === "create" ? "add" : mode,
+          origins,
+          target: creating
+            ? { kind: "create", title, description }
+            : mode === "remove"
+              ? null
+              : { kind: "existing", id: to },
+          ids: creating
+            ? [primary, ...[...ids].filter((id) => id !== primary)]
+            : [...ids],
+          onProgress,
+        });
         writing = true;
         if (receipt.created) {
           plan.to = receipt.created;
@@ -581,8 +590,8 @@ function Library() {
       } finally {
         // Ignore late channel events once verification or reload has taken over.
         onProgress.onmessage = () => {};
-        if (creating && publishDraft && plan.to) {
-          const remaining = drafts.filter((a) => a.id !== publishDraft);
+        if (draftTarget && plan.to) {
+          const remaining = drafts.filter((a) => a.id !== draftTarget.id);
           try {
             saveDrafts(remaining);
           } catch {
@@ -597,7 +606,9 @@ function Library() {
         commitAlbum(plan, ids);
         setNotice({
           text: creating
-            ? "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
+            ? mode === "move"
+              ? "已核實轉移 " + ids.size + " 張照片至新相簿「" + title + "」。"
+              : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
             : "已核實 " + ids.size + " 張的相簿歸屬變更。",
           success: true,
         });
@@ -630,12 +641,13 @@ function Library() {
     move: "轉移相簿",
     create: "新增相簿",
   };
-  const invalid = creating
-    ? !mainPhoto || !albumTitle.trim() || selected.size > 2900
-    : (mode !== "remove" && !to) ||
-      (mode !== "add" && !from) ||
-      origins.some(([source]) => source === to) ||
-      selected.size > 2900;
+  const invalid =
+    !selected.size ||
+    selected.size > 2900 ||
+    (creating && (!mainPhoto || !title)) ||
+    (!creating && mode !== "remove" && !match(to)) ||
+    ((mode === "move" || mode === "remove") && !from) ||
+    origins.some(([source]) => source === to);
   const calls =
     (mode === "remove" ? 0 : selected.size) +
     origins.reduce(
@@ -779,11 +791,8 @@ function Library() {
                 }
               }}
             >
-              {drafts
-                .filter((a) =>
-                  a.title.toLowerCase().includes(search.toLowerCase()),
-                )
-                .map((a) => (
+              {visibleAlbums.map((a) =>
+                isDraft(a) ? (
                   <button
                     key={a.id}
                     className="nav"
@@ -799,12 +808,7 @@ function Library() {
                     <span>{a.title}</span>
                     <small>本機 · 0 張</small>
                   </button>
-                ))}
-              {albums
-                .filter((a) =>
-                  a.title.toLowerCase().includes(search.toLowerCase()),
-                )
-                .map((a) => (
+                ) : (
                   <button
                     title={
                       a.title +
@@ -837,13 +841,12 @@ function Library() {
                     <span>{a.title}</span>
                     <small>{a.count} 張</small>
                   </button>
-                ))}
+                ),
+              )}
               {!session ? (
                 <p>連線後顯示您的 Flickr 相簿</p>
               ) : (
-                ![...drafts, ...albums].some((a) =>
-                  a.title.toLowerCase().includes(search.toLowerCase()),
-                ) && <p>沒有符合的相簿</p>
+                !visibleAlbums.length && <p>沒有符合的相簿</p>
               )}
             </nav>
             <details className="fold" open={!!session}>
@@ -1291,7 +1294,7 @@ function Library() {
               <p>
                 {creating && (
                   <>
-                    新相簿　<strong>{albumTitle.trim()}</strong>
+                    新相簿　<strong>{title}</strong>
                     <br />
                     封面　{mainPhoto?.title || "未命名"}（{primary}）<br />
                     說明　{description || "未填寫"}
@@ -1310,7 +1313,7 @@ function Library() {
                     <br />
                   </>
                 )}
-                {to && (
+                {to && !creating && (
                   <>
                     目標　{label(to)}（{to}）
                     <br />
@@ -1342,13 +1345,71 @@ function Library() {
             </>
           ) : (
             <>
+              {mode !== "create" && mode !== "add" && (
+                <label>
+                  來源相簿
+                  <select
+                    value={from}
+                    onChange={(e) => {
+                      origin(e.target.value);
+                      if (!draftTarget) target("");
+                    }}
+                  >
+                    <option value="">請選擇所有照片共同的來源相簿</option>
+                    {allKnown && groupsBySource.size > 1 && (
+                      <option value="@origins">
+                        依作業區各自來源 · {groupsBySource.size} 本相簿
+                      </option>
+                    )}
+                    {catalogue
+                      .filter((a) => !isDraft(a))
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title} · {a.count}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              {mode !== "create" && mode !== "remove" && (
+                <>
+                  <label>
+                    搜尋目標
+                    <input
+                      value={find}
+                      onChange={(e) => {
+                        setFind(e.target.value);
+                        target("");
+                      }}
+                      placeholder="相簿名稱"
+                    />
+                  </label>
+                  <label>
+                    目標相簿
+                    <select
+                      value={to}
+                      onChange={(e) => {
+                        target(e.target.value);
+                        describe("");
+                      }}
+                    >
+                      <option value="">請選擇</option>
+                      {filterAlbums(catalogue, find, origins).map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title} · {isDraft(a) ? "本機空相簿" : a.count}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               {creating && (
                 <>
                   <label>
                     相簿名稱
                     <input
-                      value={albumTitle}
-                      disabled={!!publishDraft}
+                      value={draftTarget?.title ?? albumTitle}
+                      disabled={!!draftTarget}
                       maxLength={255}
                       onChange={(e) => nameAlbum(e.target.value)}
                     />
@@ -1382,86 +1443,17 @@ function Library() {
                     />
                   )}
                   <p>
-                    將加入全部 {selected.size} 張已選照片，保留原有相簿歸屬。
+                    {mode === "move"
+                      ? "將建立 Flickr 相簿並加入全部 " +
+                        selected.size +
+                        " 張照片。核實全數加入後才解除來源。"
+                      : "將加入全部 " +
+                        selected.size +
+                        " 張已選照片，保留原有相簿歸屬。"}
                   </p>
-                  {albums.some((a) => a.title === albumTitle.trim()) && (
+                  {albums.some((a) => a.title === title) && (
                     <p className="risk">已有同名相簿，會另外建立一本。</p>
                   )}
-                </>
-              )}
-              {!creating && mode !== "add" && (
-                <label>
-                  來源相簿
-                  <select
-                    value={from}
-                    onChange={(e) => {
-                      origin(e.target.value);
-                      target("");
-                    }}
-                  >
-                    <option value="">請選擇所有照片共同的來源相簿</option>
-                    {allKnown && groupsBySource.size > 1 && (
-                      <option value="@origins">
-                        依作業區各自來源 · {groupsBySource.size} 本相簿
-                      </option>
-                    )}
-                    {albums.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.title} · {a.count}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!creating && mode !== "remove" && (
-                <>
-                  <label>
-                    搜尋目標
-                    <input
-                      value={find}
-                      onChange={(e) => {
-                        setFind(e.target.value);
-                        target("");
-                      }}
-                      placeholder="相簿名稱"
-                    />
-                  </label>
-                  <label>
-                    目標相簿
-                    <select
-                      value={to}
-                      onChange={(e) => {
-                        const draft = drafts.find(
-                          (a) => a.id === e.target.value,
-                        );
-                        if (draft) begin("create", draft);
-                        else target(e.target.value);
-                      }}
-                    >
-                      <option value="">請選擇</option>
-                      {mode === "add" &&
-                        drafts
-                          .filter((a) =>
-                            a.title.toLowerCase().includes(find.toLowerCase()),
-                          )
-                          .map((a) => (
-                            <option value={a.id} key={a.id}>
-                              {a.title} · 本機空相簿
-                            </option>
-                          ))}
-                      {albums
-                        .filter(
-                          (a) =>
-                            !origins.some(([id]) => id === a.id) &&
-                            a.title.toLowerCase().includes(find.toLowerCase()),
-                        )
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.title} · {a.count}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
                 </>
               )}
               {selected.size > 2900 && (

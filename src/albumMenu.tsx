@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
 import { Modal } from "./shared";
 import {
+  albumLabels,
   catalogChange,
   confirmationFor,
   validName,
@@ -283,14 +284,10 @@ export function AlbumMenu({
                         {p.others.length > 0 && (
                           <small>
                             同時從{" "}
-                            {p.others
+                            {albumLabels(p.others, names)
                               .map(
-                                (id) =>
-                                  "「" +
-                                  (names.get(id) || "相簿") +
-                                  "」(" +
-                                  id +
-                                  ")",
+                                ({ id, title }) =>
+                                  "「" + title + "」(" + id + ")",
                               )
                               .join("、")}{" "}
                             刪除

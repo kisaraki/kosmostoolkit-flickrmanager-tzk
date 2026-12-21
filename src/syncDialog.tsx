@@ -1,3 +1,4 @@
+import { albumLabels } from "./albumAdmin";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
@@ -100,14 +101,11 @@ export function SyncDialog({
               <>
                 <h3>Flickr 相簿歸屬 · {result.albums.length}</h3>
                 <p>
-                  {result.albums
-                    .map(
-                      (key) =>
-                        (albums.find((a) => a.id === key)?.title || "相簿") +
-                        "（" +
-                        key +
-                        "）",
-                    )
+                  {albumLabels(
+                    result.albums,
+                    new Map(albums.map((a) => [a.id, a.title])),
+                  )
+                    .map(({ id, title }) => title + "（" + id + "）")
                     .join("\n") || "未加入相簿"}
                 </p>
                 <small>相簿名稱取自桌面清單，請以相簿 ID 為準。</small>

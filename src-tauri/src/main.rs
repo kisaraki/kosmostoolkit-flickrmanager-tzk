@@ -122,41 +122,6 @@ fn record_album(
     })
 }
 #[tauri::command]
-async fn create_album(
-    state: tauri::State<'_, Store>,
-    title: String,
-    description: String,
-    ids: Vec<String>,
-    on_progress: tauri::ipc::Channel<AlbumProgress>,
-) -> Result<AlbumReceipt> {
-    work(state, move |lib| {
-        if !ids.iter().all(|id| lib.knows(id)) {
-            return Err("請重新選取目前圖庫中的照片。".into());
-        }
-        lib.basket.extend(ids.iter().cloned());
-        let receipt = record_album(
-            |event| {
-                let _ = on_progress.send(event);
-            },
-            |report| {
-                lib.api()?
-                    .create_album(&title, &description, &ids, report)
-                    .map(|_| ())
-            },
-        )?;
-        if receipt.error.is_some() {
-            return Ok(receipt);
-        }
-        if lib.source == SOURCE && title.trim() != "自動上傳" {
-            for id in ids {
-                lib.ids.remove(&id);
-            }
-        }
-        Ok(receipt)
-    })
-    .await
-}
-#[tauri::command]
 async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> Result<Vec<Album>> {
     work(state, move |lib| {
         let api = flickr_core::auth::desktop_login(access, change, lib.api.as_ref(), |url| {
@@ -278,29 +243,35 @@ async fn unfiled_step(
     })
     .await
 }
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Destination {
+    Existing { id: String },
+    Create { title: String, description: String },
+}
+
 // Each photo has exactly one explicit removal source. The complete set of
 // targets is verified before the first source is detached.
 fn validate_sources(
     mode: &str,
-    to: &str,
+    target: Option<&Destination>,
     ids: &[String],
     groups: &[(String, Vec<String>)],
     albums: &HashSet<String>,
 ) -> Result<()> {
+    let to = match (mode, target) {
+        ("remove", None) | ("add" | "move", Some(Destination::Create { .. })) => None,
+        ("add" | "move", Some(Destination::Existing { id })) if albums.contains(id) => Some(id),
+        _ => return Err("請確認目標相簿。".into()),
+    };
     let unique: HashSet<_> = ids.iter().collect();
     let mut assigned = HashSet::new();
     let mut sources = HashSet::new();
-    if ids.is_empty()
-        || unique.len() != ids.len()
-        || ids.len() > 2900
-        || !matches!(mode, "add" | "remove" | "move")
-        || (mode == "remove" && !to.is_empty())
-        || (mode != "remove" && !albums.contains(to))
-    {
+    if ids.is_empty() || unique.len() != ids.len() || ids.len() > 2900 {
         return Err("請確認目標相簿與作業區照片。".into());
     }
     for (from, part) in groups {
-        if from == to
+        if Some(from) == to
             || !albums.contains(from)
             || !sources.insert(from)
             || part.is_empty()
@@ -319,12 +290,12 @@ async fn apply_batch(
     state: tauri::State<'_, Store>,
     mode: String,
     origins: Vec<(String, Vec<String>)>,
-    to: String,
+    target: Option<Destination>,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<AlbumReceipt> {
     work(state, move |lib| {
-        validate_sources(&mode, &to, &ids, &origins, &lib.albums)?;
+        validate_sources(&mode, target.as_ref(), &ids, &origins, &lib.albums)?;
         if !ids.iter().all(|id| lib.knows(id)) || !lib.api()?.access().can_write() {
             return Err("請核對相片來源及編輯權限。".into());
         }
@@ -352,13 +323,25 @@ async fn apply_batch(
                 if flickr_core::used()? + adds + removes > 3000 {
                     return Err("本小時剩餘額度不足，尚未變更。".into());
                 }
-                if mode != "remove" {
-                    lib.api()?.change("add", "", &to, &ids, &index, report)?;
-                    if lib.source == SOURCE
-                        && index
-                            .iter()
-                            .any(|a| a.id == to && !flickr_core::unfiled::automatic(a))
-                    {
+                // Both paths read back every selected ID (including the cover)
+                // before any source membership can be removed.
+                if let Some(destination) = target {
+                    let (to, regular) = match destination {
+                        Destination::Create { title, description } => {
+                            let id = lib
+                                .api()?
+                                .create_album(&title, &description, &ids, report)?;
+                            (id, title.trim() != "自動上傳")
+                        }
+                        Destination::Existing { id } => {
+                            lib.api()?.change("add", "", &id, &ids, &index, report)?;
+                            let regular = index
+                                .iter()
+                                .any(|a| a.id == id && !flickr_core::unfiled::automatic(a));
+                            (id, regular)
+                        }
+                    };
+                    if lib.source == SOURCE && regular {
                         for id in &ids {
                             lib.ids.remove(id);
                         }
@@ -538,7 +521,6 @@ fn main() {
             updates::open_download_page,
             key_saved,
             forget_key,
-            create_album,
             album_admin::preview_album_removal,
             album_admin::manage_album,
             album_admin::stop_album_work,
@@ -604,11 +586,39 @@ mod basket_tests {
         assert!(!lib.knows("1"));
     }
     #[test]
+    fn draft_move_checks_sources_before_creating_the_destination() {
+        let albums = HashSet::from(["11".into(), "22".into()]);
+        let target = Destination::Create {
+            title: "新相簿".into(),
+            description: String::new(),
+        };
+        let ids = ["2".into(), "1".into()]; // second photo chosen as cover
+        let groups = [
+            ("11".into(), vec!["1".into()]),
+            ("22".into(), vec!["2".into()]),
+        ];
+        let validate =
+            |mode, dest, sources: &[_]| validate_sources(mode, dest, &ids, sources, &albums);
+        assert!(validate("move", Some(&target), &groups).is_ok());
+        assert!(validate("move", Some(&target), &groups[..1]).is_err());
+        assert!(validate("move", None, &groups).is_err());
+        assert!(validate("remove", Some(&target), &groups).is_err());
+        assert!(validate("remove", None, &groups).is_ok());
+        assert!(validate("add", Some(&target), &[]).is_ok());
+        assert!(validate("add", Some(&target), &groups).is_err());
+        let local = Destination::Existing {
+            id: "@local-3".into(),
+        };
+        assert!(validate("move", Some(&local), &groups).is_err());
+    }
+    #[test]
     fn move_requires_an_exact_partition_of_known_sources() {
         let albums = HashSet::from(["11".into(), "22".into(), "33".into()]);
         let ids = ["1".into(), "2".into()];
         let part = |a: &str, p: &str| (a.to_owned(), vec![p.to_owned()]);
-        let check = |groups: &[_]| validate_sources("move", "33", &ids, groups, &albums);
+        let existing = Some(Destination::Existing { id: "33".into() });
+        let check =
+            |groups: &[_]| validate_sources("move", existing.as_ref(), &ids, groups, &albums);
         assert!(check(&[part("11", "1"), part("22", "2")]).is_ok());
         assert!(check(&[part("11", "1")]).is_err());
         for (a, p) in [
@@ -620,7 +630,14 @@ mod basket_tests {
         ] {
             assert!(check(&[part("11", "1"), part(a, p)]).is_err());
         }
-        assert!(validate_sources("add", "33", &ids, &[], &albums).is_ok());
-        assert!(validate_sources("add", "33", &["1".into(), "1".into()], &[], &albums).is_err());
+        assert!(validate_sources("add", existing.as_ref(), &ids, &[], &albums).is_ok());
+        assert!(validate_sources(
+            "add",
+            existing.as_ref(),
+            &["1".into(), "1".into()],
+            &[],
+            &albums
+        )
+        .is_err());
     }
 }

@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyCatalog,
+  albumList,
+  albumLabels,
+  filterAlbums,
+  isDraft,
   catalogChange,
   confirmationFor,
   validName,
@@ -91,4 +95,51 @@ test("a quota-limited batch requires its own count and retains the album", () =>
   const change = catalogChange(a, purge, { ...initial, deleted: ["1"] });
   assert.ok(change.warning && !change.removed);
   assert.match(change.message, /本批完成/);
+});
+
+test("local and cloud albums share one natural order without reordering the index", () => {
+  const cloud = [
+    { ...a, title: "Trip 10" },
+    { ...duplicate, title: "trip 1" },
+  ];
+  const local = [{ ...a, title: "Trip 2", id: "@local-4", count: 0 }];
+  const sorted = albumList(cloud, local);
+  assert.deepEqual(
+    sorted.map((a) => a.title),
+    ["trip 1", "Trip 2", "Trip 10"],
+  );
+  assert.equal(cloud[0].id, "11");
+  assert.deepEqual(
+    sorted.filter((a) => !isDraft(a)),
+    [cloud[1], cloud[0]],
+  );
+  assert.deepEqual(
+    filterAlbums(sorted, " TRIP ", [
+      ["11", ["1"]],
+      ["22", ["2"]],
+    ]),
+    local,
+  );
+  assert.deepEqual(filterAlbums(sorted, "2"), local);
+});
+
+test("same-name draft remains selectable when its namesake is a move source", () => {
+  const local = { ...a, id: "@local-1", count: 0 };
+  const sorted = albumList(list, [local]);
+  const targets = filterAlbums(sorted, "旅行", [[a.id, ["1"]]]);
+  assert.ok(targets.includes(local));
+  assert.ok(targets.includes(duplicate));
+  assert.ok(!targets.includes(a));
+  const renamed = { ...local, title: "旅行 20" };
+  const next = albumList([{ ...a, title: "旅行 100" }, duplicate], [renamed]);
+  assert.deepEqual(
+    next.map((a) => a.id),
+    ["22", local.id, "11"],
+  );
+  assert.deepEqual(
+    albumLabels(["11", "22"], new Map(next.map((a) => [a.id, a.title]))).map(
+      (a) => a.id,
+    ),
+    ["22", "11"],
+  );
 });
