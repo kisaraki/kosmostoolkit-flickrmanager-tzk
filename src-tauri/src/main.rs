@@ -41,7 +41,7 @@ impl Library {
         self.ids.contains(id) || self.basket.contains(id)
     }
     // Only carry forward IDs issued by this signed-in library. No photo
-    // obtained solely through manual sync checks can enter the basket.
+    // obtained solely through manual sync checks can enter the basket or cache.
     fn remember(&mut self, ids: &[String]) {
         self.basket = ids.iter().filter(|id| self.knows(id)).cloned().collect();
     }
@@ -102,7 +102,7 @@ async fn create_album(
         if !ids.iter().all(|id| lib.knows(id)) {
             return Err("請重新選取目前圖庫中的照片。".into());
         }
-        lib.remember(&ids);
+        lib.basket.extend(ids.iter().cloned());
         let created = lib
             .api()?
             .create_album(&title, &description, &ids, &|event| {
@@ -157,13 +157,23 @@ async fn logout(state: tauri::State<'_, Store>) -> Result<()> {
 async fn refresh(state: tauri::State<'_, Store>) -> Result<Vec<Album>> {
     work(state, |lib| lib.list()).await
 }
+// A small comparison of the account's first page detects new uploads
+// without replacing the active view or authorizing new IDs for edits.
+#[tauri::command]
+async fn index_head(state: tauri::State<'_, Store>) -> Result<(u64, Vec<String>)> {
+    work(state, |lib| {
+        let head = lib.api()?.inventory_page(1)?;
+        Ok((head.total, head.photos.into_iter().map(|p| p.id).collect()))
+    })
+    .await
+}
 #[tauri::command]
 async fn photos(
     state: tauri::State<'_, Store>,
     album: String,
     page: u64,
     kept: Vec<String>,
-) -> Result<(Vec<Photo>, u64, u64)> {
+) -> Result<(Vec<Photo>, u64, u64, Vec<String>)> {
     work(state, move |lib| {
         if page == 0
             || (!album.is_empty() && !lib.albums.contains(&album))
@@ -171,16 +181,15 @@ async fn photos(
         {
             return Err("請重新載入相簿".into());
         }
-        let result = lib.api()?.photos(&album, page)?;
+        let result = lib.api()?.index_page(&album, page)?;
         if page == 1 {
             lib.remember(&kept);
             lib.scan = None;
-            lib.draft = None;
             lib.source = album;
             lib.ids.clear()
         }
-        lib.ids.extend(result.0.iter().map(|p| p.id.clone()));
-        Ok(result)
+        lib.ids.extend(result.photos.iter().map(|p| p.id.clone()));
+        Ok((result.photos, result.total, result.pages, result.videos))
     })
     .await
 }
@@ -189,17 +198,19 @@ async fn photos(
 #[tauri::command]
 async fn reload_day(
     state: tauri::State<'_, Store>,
-    album: String,
+    scope: HashSet<String>,
     day: String,
     page: u64,
 ) -> Result<(Vec<Photo>, u64, u64, u64)> {
     work(state, move |lib| {
-        if album != lib.source {
-            return Err("相簿已切換，停止讀取。".into());
+        // Cached albums may be reopened without another page-one request.
+        // Intersect the requested date group with IDs issued in this session.
+        if scope.is_empty() || !scope.iter().all(|id| lib.knows(id)) {
+            return Err("日期索引已變動，請重新載入相簿。".into());
         }
         let mut p = lib.api()?.taken_page(&day, page)?;
         let count = (p.photos.len() + p.videos.len()) as u64;
-        p.photos.retain(|x| lib.ids.contains(&x.id));
+        p.photos.retain(|x| scope.contains(&x.id));
         Ok((p.photos, p.total, p.pages, count))
     })
     .await
@@ -213,7 +224,6 @@ async fn unfiled_step(
     work(state, move |lib| {
         if restart {
             lib.remember(&kept);
-            lib.draft = None;
             lib.ids.clear();
             lib.source = SOURCE.into();
             lib.scan = Some(Scan::new(&lib.index));
@@ -279,7 +289,7 @@ async fn apply_batch(
         if !ids.iter().all(|id| lib.knows(id)) || !lib.api()?.access().can_write() {
             return Err("請核對相片來源及編輯權限。".into());
         }
-        lib.remember(&ids);
+        lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
         let report = |event| {
             let _ = on_progress.send(event);
@@ -493,6 +503,7 @@ fn main() {
             logout,
             refresh,
             photos,
+            index_head,
             unfiled_step,
             reload_day,
             apply_batch,

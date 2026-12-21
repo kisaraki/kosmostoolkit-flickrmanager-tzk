@@ -226,8 +226,11 @@ impl Api {
         Ok(out)
     }
     pub fn photos(&mut self, album: &str, page: u64) -> Result<(Vec<Photo>, u64, u64)> {
-        let p = self.read_page(album, page, false, false)?;
+        let p = self.index_page(album, page)?;
         Ok((p.photos, p.total, p.pages))
+    }
+    pub fn index_page(&mut self, album: &str, page: u64) -> Result<unfiled::Page> {
+        self.read_page(album, page, false, false)
     }
     pub fn inventory_page(&mut self, page: u64) -> Result<unfiled::Page> {
         self.read_page("", page, false, true)

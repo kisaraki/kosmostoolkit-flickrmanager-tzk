@@ -179,6 +179,7 @@ export async function reconcile(
   waiting: Map<string, VerifiedFields>,
   read: (id: string) => Promise<VerifiedFields>,
   current?: string,
+  defer: () => boolean = () => false,
 ) {
   if (!waiting.size) return incoming;
   const out: Photo[] = [];
@@ -197,7 +198,7 @@ export async function reconcile(
       out.push(item);
       continue;
     }
-    if (item.id !== current) {
+    if (item.id !== current && !defer()) {
       const latest = await read(item.id);
       fields = {
         title: latest.title ?? item.title,

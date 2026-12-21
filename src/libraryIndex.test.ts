@@ -1,0 +1,296 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  LibraryIndex,
+  emptyFrame,
+  unfiled,
+  type Activity,
+} from "./libraryIndex";
+import type { Photo, VerifiedFields } from "./reload";
+const photo = (id: string, date = "2026-01-02"): Photo => ({
+  id,
+  date,
+  title: id,
+  uploaded: "",
+  thumb: "",
+});
+const album = { id: "11", title: "trip", count: 1, videos: 0 };
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+async function until(done: () => boolean, timeout = 6000) {
+  const limit = Date.now() + timeout;
+  while (!done()) {
+    assert.ok(Date.now() < limit, "timeout");
+    await sleep(10);
+  }
+}
+type Params = Record<string, unknown>;
+function setup(respond: (command: string, args: Params) => unknown) {
+  const h = {
+    view: emptyFrame(),
+    activity: null as Activity | null,
+    calls: [] as string[],
+    blocked: false,
+    usage: 0,
+    deleted: new Set<string>(),
+    waiting: new Map<string, VerifiedFields>(),
+    selected: new Set<string>(),
+  };
+  const index = new LibraryIndex({
+    blocked: () => h.blocked,
+    selection: () => h.selected,
+    deleted: h.deleted,
+    waiting: h.waiting,
+    read: async <T>(cmd: string, args: Params = {}) => {
+      if (cmd === "usage") return h.usage as T;
+      h.calls.push(cmd);
+      return (await respond(cmd, args)) as T;
+    },
+    publish: (v) => (h.view = v),
+    catalog: () => {},
+    status: (a) => (h.activity = a),
+  });
+  const idle = async () => {
+    await until(() => !h.activity || !!h.activity.error);
+    assert.equal(h.activity, null);
+  };
+  return { h, index, idle };
+}
+test("first page is usable before the final page, video counts validate, stale responses cannot overwrite navigation", async () => {
+  let complete!: (v: unknown) => void;
+  const { h, index, idle } = setup((cmd, a) => {
+    if (a.album === "11") return [[photo("3")], 2, 1, ["4"]];
+    return a.page === 1
+      ? [[photo("1")], 2, 2, []]
+      : new Promise((r) => (complete = r));
+  });
+  index.start([album]);
+  await until(() => !!complete);
+  assert.equal(h.view.loaded, 1);
+  h.selected.add("1");
+  index.open("11");
+  complete([[photo("2")], 2, 2, []]);
+  await idle();
+  assert.deepEqual(h.view.photos, [photo("3")]);
+  assert.equal(h.view.total, 2);
+  assert.equal(h.view.src, "11");
+  index.close();
+});
+test("warm navigation needs no network, selected IDs survive, logout clears all cache", async () => {
+  let kept: unknown;
+  const { index, h, idle } = setup((cmd, a) => {
+    if (a.album === "11") kept = a.kept;
+    return [[photo(a.album ? "3" : "1")], 1, 1, []];
+  });
+  index.start([album]);
+  await idle();
+  h.selected.add("1");
+  index.open("11");
+  await idle();
+  assert.deepEqual(kept, ["1"]);
+  index.open("");
+  await idle();
+  index.open("11");
+  await idle();
+  assert.equal(h.calls.length, 2);
+  index.close();
+  index.start([album]);
+  await idle();
+  assert.equal(h.calls.length, 3);
+  index.close();
+});
+test("two nearby verified renames project immediately, coalesce into one read, and resist stale search data", async () => {
+  const { index, h, idle } = setup(() => [[photo("1")], 1, 1, []]);
+  index.start([]);
+  await idle();
+  for (const title of ["old", "final"]) {
+    h.waiting.set("1", { title });
+    index.changed({ kind: "rename", title, id: "1" });
+    assert.equal(h.view.photos[0].title, title);
+  }
+  await idle();
+  assert.deepEqual(h.calls, ["photos", "photos"]);
+  assert.equal(h.view.photos[0].title, "final");
+  index.close();
+});
+test("background rebuild leaves previous content on screen until the final page", async () => {
+  let count = 0,
+    resolve!: (v: unknown) => void;
+  const { index, h, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [];
+    if (!count++) return [[photo("1")], 1, 1, []];
+    if (a.page === 1) return [[photo("2")], 2, 2, []];
+    return new Promise((r) => (resolve = r));
+  });
+  index.start([]);
+  await idle();
+  index.sync([], true);
+  await until(() => !!resolve);
+  assert.deepEqual(h.view.photos, [photo("1")]);
+  resolve([[photo("3")], 2, 2, []]);
+  await idle();
+  assert.deepEqual(h.view.photos, [photo("2"), photo("3")]);
+  index.close();
+});
+test("duplicate page auto-repairs without requiring a button or resubmitting a write", async () => {
+  let pass = 0;
+  const { index, h, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [];
+    if (a.page === 1) pass++;
+    return [[photo(pass === 1 ? "1" : String(a.page))], 2, 2, []];
+  });
+  index.start([]);
+  await idle();
+  assert.equal(pass, 2);
+  assert.equal(h.view.photos.length, 2);
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "photos",
+    "photos",
+  ]);
+  index.close();
+});
+test("a group refresh only asks for that day, album count drift schedules full rebuild", async () => {
+  let count = 2;
+  const { index, h, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [{ ...album, count }];
+    if (cmd === "reload_day") {
+      assert.deepEqual(a.scope, ["1"]);
+      return [[photo("1")], 1, 1, 1];
+    }
+    return a.page === 1
+      ? [[photo("1")], count, 2, []]
+      : [
+          [photo("2", "2026-01-03"), ...(count === 3 ? [photo("3")] : [])],
+          count,
+          2,
+          [],
+        ];
+  });
+  index.open("11");
+  await idle();
+  index.sync(["2026-01-02"]);
+  await idle();
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh", "reload_day"]);
+  count = 3;
+  index.sync(["2026-01-02"]);
+  await idle();
+  assert.equal(h.view.photos.length, 3);
+  assert.equal(h.calls.length, 7);
+  index.close();
+});
+test("foreground work and pause suspend virtual steps, resume reuses same scan", async () => {
+  const { index, h, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [album];
+    if (a.restart) {
+      h.blocked = true;
+      return { photos: null, status: "scan", step: 1 };
+    }
+    return { photos: [photo("5")], step: 2 };
+  });
+  index.open(unfiled);
+  await until(() => h.blocked);
+  index.pause();
+  h.blocked = false;
+  await sleep(240);
+  assert.equal(h.calls.length, 2);
+  index.pause();
+  await idle();
+  assert.equal(h.view.scan?.plain, 1);
+  assert.deepEqual(h.calls, ["refresh", "unfiled_step", "unfiled_step"]);
+  index.close();
+});
+test("a failed background read keeps the existing frame and is recoverable", async () => {
+  let fail = false;
+  const { index, h, idle } = setup((cmd) => {
+    if (fail) throw Error("offline");
+    return cmd === "refresh" ? [] : [[photo("1")], 1, 1, []];
+  });
+  index.start([]);
+  await idle();
+  fail = true;
+  index.sync([], true);
+  await until(() => !!h.activity?.error);
+  assert.equal(h.view.photos[0].id, "1");
+  fail = false;
+  index.sync([], true);
+  await idle();
+  index.close();
+});
+test("API reserve pauses automatic reads without blocking cached viewing", async () => {
+  const { index, h } = setup(() => {
+    throw Error("no remote calls expected");
+  });
+  h.usage = 2900;
+  index.start([]);
+  await until(() => !!h.activity?.text.includes("額度"));
+  assert.equal(h.calls.length, 0);
+  index.close();
+});
+test("editing metadata while paging preserves completed pages and does not restart the scan", async () => {
+  let finish!: (rows: unknown) => void;
+  const { index, h, idle } = setup((cmd, a) =>
+    a.page === 1 ? [[photo("1")], 2, 2, []] : new Promise((r) => (finish = r)),
+  );
+  index.start([]);
+  await until(() => !!finish);
+  h.waiting.set("1", { title: "verified" });
+  index.changed({ kind: "rename", id: "1", title: "verified" });
+  finish([[photo("2")], 2, 2, []]);
+  await idle();
+  assert.equal(h.view.photos[0].title, "verified");
+  assert.deepEqual(h.calls, ["photos", "photos"]);
+  index.close();
+});
+test("a new upload in all photos automatically replaces the index after a lightweight head check", async () => {
+  let uploaded = false;
+  const { index, h, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [];
+    if (cmd === "index_head") return [3, ["3", "1"]];
+    if (a.page === 1)
+      return [
+        uploaded ? [photo("3"), photo("1")] : [photo("1")],
+        uploaded ? 3 : 2,
+        2,
+        [],
+      ];
+    return [[photo("2")], uploaded ? 3 : 2, 2, []];
+  });
+  index.start([]);
+  await idle();
+  uploaded = true;
+  index.sync(["2026-01-02"]);
+  await idle();
+  assert.equal(h.view.photos[0].id, "3");
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "index_head",
+    "photos",
+    "photos",
+  ]);
+  index.close();
+});
+test("a confirmed removal stays removed during a delayed server listing and a shared selection survives", async () => {
+  const { index, h, idle } = setup((cmd) =>
+    cmd === "refresh" ? [album] : [[photo("1"), photo("2")], 2, 1, []],
+  );
+  index.open("11");
+  await idle();
+  h.selected.add("1");
+  index.changed({
+    kind: "album",
+    ids: new Set(["1", "2"]),
+    leave: true,
+    leaving: new Set(["1"]),
+    automatic: false,
+  });
+  assert.deepEqual(h.view.photos, [photo("2")]);
+  await idle();
+  assert.deepEqual(h.view.photos, [photo("2")]);
+  assert.deepEqual([...h.selected], ["1"]);
+  index.close();
+});

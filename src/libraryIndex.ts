@@ -1,0 +1,522 @@
+import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
+import { includeAdded } from "./basket";
+import {
+  affectedDays,
+  cameraDay,
+  mergeDays,
+  project,
+  readDays,
+  reconcile,
+  UNKNOWN,
+  virtualCounts,
+  type DayPage,
+  type Mutation,
+  type Photo,
+  type VerifiedFields,
+} from "./reload";
+
+export const unfiled = "@unfiled";
+type ScanReport = {
+  step: number;
+  status: string;
+  photos: Photo[] | null;
+  plain: number;
+  automatic: number;
+};
+export type Frame = {
+  src: string;
+  photos: Photo[];
+  total: number;
+  loaded: number;
+  pages: number;
+  scan: ScanReport | null;
+};
+export const emptyFrame = (src = ""): Frame => ({
+  src,
+  photos: [],
+  total: 0,
+  loaded: 0,
+  pages: 0,
+  scan: null,
+});
+export type Activity = { text: string; error?: boolean; paused?: boolean };
+type Host = {
+  read: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+  blocked: () => boolean;
+  selection: () => Iterable<string>;
+  publish: (view: Frame) => void;
+  catalog: (albums: Album[]) => void;
+  status: (activity: Activity | null) => void;
+  deleted: Set<string>;
+  waiting: Map<string, VerifiedFields>;
+};
+type PhotoPage = [Photo[], number, number, string[]];
+const obsolete = Symbol("obsolete");
+const drift = Symbol("pagination changed");
+const age = 120_000;
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// One worker per account. Every await is a cancellation boundary, including
+// the last page: a slow response must never paint a different album.
+export class LibraryIndex {
+  private epoch = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private tail = Promise.resolve();
+  private paused = false;
+  private cache = new Map<string, { view: Frame; time: number }>();
+  private current = emptyFrame();
+  private albums: Album[] = [];
+  private needList = false;
+  private full = false;
+  private days = new Set<string>();
+  private pendingCatalog = new Map<string, CatalogChange>();
+  private overlays = new Map<string, Photo | null>();
+  private synced = 0;
+  private changedAt = 0;
+  private lastWrite = 0;
+  private retryAt = 0;
+  private stopped = false;
+  constructor(private host: Host) {}
+  private cancel() {
+    clearTimeout(this.timer);
+    this.epoch++;
+    this.paused = false;
+  }
+  close() {
+    this.cancel();
+    this.cache.clear();
+    this.current = emptyFrame();
+    this.albums = [];
+    this.days.clear();
+    this.pendingCatalog.clear();
+    this.overlays.clear();
+    this.needList = this.full = this.stopped = false;
+    this.synced = this.changedAt = this.lastWrite = 0;
+    this.host.status(null);
+  }
+  start(albums: Album[]) {
+    this.close();
+    this.albums = albums;
+    this.host.catalog(albums);
+    this.open("");
+  }
+  private display(frame: Frame, complete = false) {
+    this.current = frame;
+    this.host.publish(frame);
+    if (!complete) return;
+    this.synced = Date.now();
+    this.cache.delete(frame.src);
+    this.cache.set(frame.src, { view: frame, time: this.synced });
+    let size = 0;
+    for (const [id, { view }] of [...this.cache].reverse()) {
+      size += view.photos.length;
+      if (
+        size > 25000 ||
+        (this.cache.size > 5 && id === this.cache.keys().next().value)
+      )
+        this.cache.delete(id);
+    }
+  }
+  private kept() {
+    const ids = new Set(this.host.selection());
+    for (const { view } of this.cache.values())
+      for (const p of view.photos) ids.add(p.id);
+    for (const p of this.current.photos) ids.add(p.id);
+    return [...ids];
+  }
+  open(src: string) {
+    this.cancel();
+    this.stopped = false;
+    this.changedAt = 0;
+    this.days.clear();
+    this.overlays.clear();
+    const hit = this.cache.get(src);
+    this.synced = hit?.time ?? 0;
+    if (hit) {
+      this.cache.delete(src);
+      this.cache.set(src, hit);
+    }
+    this.display(hit?.view ?? emptyFrame(src));
+    this.full = !hit || Date.now() - hit.time >= age;
+    if (src === unfiled && this.full) this.needList = true;
+    if (this.full || this.needList) this.schedule(80);
+    else this.host.status(null);
+  }
+  // Recheck a stale view on return to the window, never on each click.
+  onFocus(days: string[]) {
+    if (
+      !this.stopped &&
+      !this.paused &&
+      !this.timer &&
+      Date.now() - this.synced >= age
+    )
+      this.sync(days);
+  }
+  sync(days: string[], full = false) {
+    if (this.timer && !this.stopped && !this.paused) return;
+    this.needList = true;
+    this.full ||=
+      full || !this.synced || (!this.current.scan && this.current.pages <= 1);
+    for (const d of days) this.days.add(d);
+    this.schedule(100);
+  }
+  pause() {
+    this.paused = !this.paused;
+    if (this.paused) this.host.status({ text: "背景索引已暫停", paused: true });
+    else this.host.status({ text: "繼續背景同步…" });
+  }
+  // Only verified local changes are projected. Coalesce their readbacks, never
+  // replay writes. Keep a dirty catalogue across navigation and new edits.
+  changed(change: Mutation, added: Photo[] = [], rescan = false) {
+    this.lastWrite = this.changedAt = Date.now();
+    const before = this.current;
+    const metadata =
+      change.kind === "rename" ||
+      change.kind === "exif" ||
+      (change.kind === "batch" && !change.deleted.size && !change.error);
+    if (metadata) {
+      for (const entry of this.cache.values()) {
+        const photos = project(entry.view.photos, change);
+        entry.view = {
+          ...entry.view,
+          photos,
+          scan: entry.view.scan && { ...entry.view.scan, photos },
+        };
+      }
+    } else this.cache.clear();
+    const indexed = includeAdded(before.photos, added);
+    const photos = project(indexed, change);
+    const special = before.src === unfiled;
+    if (change.kind === "catalog") {
+      this.pendingCatalog.set(change.album.id, change);
+      this.albums = applyCatalog(this.albums, change);
+      this.host.catalog(this.albums);
+    }
+    this.needList ||= !metadata;
+    if (
+      change.kind === "catalog" &&
+      change.removed &&
+      before.src === change.album.id
+    ) {
+      this.open("");
+      return;
+    }
+    if (change.kind === "album") {
+      for (const p of added) this.overlays.set(p.id, p);
+      if (change.leave)
+        for (const id of change.leaving ?? change.ids)
+          this.overlays.set(id, null);
+    }
+    const total = Math.max(
+      0,
+      before.total + photos.length - before.photos.length,
+    );
+    this.display({
+      ...before,
+      photos,
+      total,
+      scan: before.scan && { ...before.scan, photos, ...virtualCounts(photos) },
+    });
+    // A rename or EXIF edit does not change the album's pagination. Let
+    // a running full read finish and overlay verified values on older pages.
+    if (metadata && this.full && this.timer && !this.stopped) return;
+    const days = affectedDays(indexed, change);
+    for (const d of days) this.days.add(d);
+    this.full ||=
+      !this.synced ||
+      before.loaded < before.pages ||
+      change.kind === "uncertain" ||
+      (special && rescan) ||
+      (!special && !!days.size && before.pages <= 1);
+    this.schedule(750);
+  }
+  private schedule(ms: number, retry = false) {
+    this.cancel();
+    const ticket = this.epoch;
+    this.stopped = false;
+    this.host.status({
+      text: retry
+        ? "清單有變動，稍後自動重試…"
+        : this.full
+          ? "背景建立索引…"
+          : "背景同步…",
+    });
+    this.timer = setTimeout(() => {
+      this.tail = this.tail.then(async () => {
+        if (ticket !== this.epoch) return;
+        try {
+          await this.run(ticket);
+          if (ticket !== this.epoch) return;
+          this.days.clear();
+          this.full = false;
+          this.timer = undefined;
+          this.host.status(null);
+        } catch (e) {
+          if (ticket !== this.epoch || e === obsolete) return;
+          if (
+            (e === drift || /分頁|日期不符|總數變動/.test(String(e))) &&
+            !retry
+          ) {
+            this.full = this.needList = true;
+            this.schedule(2500, true);
+            return;
+          }
+          this.timer = undefined;
+          this.stopped = true;
+          const message =
+            e === drift ? "Flickr 分頁仍在變動，已保留現有清單。" : String(e);
+          if (/HTTP 429/.test(message)) this.retryAt = Date.now() + 60_000;
+          this.host.status({
+            text: "背景同步未完成 · " + message,
+            error: true,
+          });
+        }
+      });
+    }, ms);
+  }
+  private async run(ticket: number) {
+    const { host } = this;
+    const src = this.current.src;
+    const special = src === unfiled;
+    const valid = () => {
+      if (ticket !== this.epoch) throw obsolete;
+    };
+    async function wait(self: LibraryIndex) {
+      valid();
+      while (self.paused || host.blocked()) {
+        await delay(150);
+        valid();
+      }
+    }
+    const read = async <T>(
+      command: string,
+      args?: Record<string, unknown>,
+    ): Promise<T> => {
+      await wait(this);
+      while (
+        Date.now() < this.retryAt ||
+        (await host.read<number>("usage")) >= 2900
+      ) {
+        valid();
+        host.status({ text: "接近請求上限，保留操作額度，稍後自動繼續" });
+        for (let i = 0; i < 60; i++) {
+          await delay(1000);
+          valid();
+        }
+        await wait(this);
+      }
+      await wait(this);
+      const result = await host.read<T>(command, args);
+      await wait(this);
+      return result;
+    };
+    if (this.needList) {
+      let list = await read<Album[]>("refresh");
+      valid();
+      for (const edit of this.pendingCatalog.values())
+        list = applyCatalog(list, edit);
+      this.pendingCatalog.clear();
+      const changed =
+        list.length !== this.albums.length ||
+        list.some((a, i) => {
+          const b = this.albums[i];
+          return (
+            !b ||
+            a.id !== b.id ||
+            a.count !== b.count ||
+            a.videos !== b.videos ||
+            (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
+          );
+        });
+      if (changed) this.cache.clear();
+      this.albums = list;
+      this.needList = false;
+      host.catalog(list);
+      const album = list.find((a) => a.id === src);
+      if (src && !special && !album) {
+        this.open("");
+        return;
+      }
+      if (
+        album &&
+        album.count !== this.current.photos.length &&
+        !this.overlays.size
+      )
+        this.full = true;
+      if (special && changed && !this.changedAt) this.full = true;
+      if (!src && !this.full && !this.changedAt) {
+        const [count, top] = await read<[number, string[]]>("index_head");
+        valid();
+        if (
+          count !== this.current.total ||
+          top.some((id, i) => id !== this.current.photos[i]?.id)
+        )
+          this.full = true;
+      }
+    }
+    // The server may still be serving pre-write search results. Avoid a
+    // getInfo request for every item in a large rename just to confirm it twice.
+    let verifiedReads = 0;
+    const clean = (items: Photo[]) =>
+      reconcile(
+        items.filter((p) => !host.deleted.has(p.id)),
+        host.waiting,
+        (id) => read<VerifiedFields>("photo_info", { id }),
+        undefined,
+        () => Date.now() - this.lastWrite < 30_000 || verifiedReads++ >= 10,
+      );
+    if (!this.full && this.days.size) {
+      const days = new Set(this.days);
+      const scope = new Map<string, string[]>();
+      for (const p of this.current.photos) {
+        const key = cameraDay(p.date);
+        if (!days.has(key)) continue;
+        if (!scope.has(key)) scope.set(key, []);
+        scope.get(key)!.push(p.id);
+      }
+      // A search covers the entire account. Bound the number of searches
+      // when an edit spans many days or a day contains many unrelated photos.
+      const limit = special ? Infinity : Math.max(1, this.current.pages);
+      if (
+        !special &&
+        (scope.size >= limit || (scope.has(UNKNOWN) && !this.changedAt))
+      )
+        this.full = true;
+      else {
+        let calls = 0;
+        const fresh = await readDays(
+          new Set(scope.keys()),
+          async (day, page) => {
+            if (++calls > limit) throw drift;
+            return read<DayPage>("reload_day", {
+              day,
+              page,
+              scope: scope.get(day),
+            });
+          },
+        );
+        valid();
+        if (days.has(UNKNOWN)) {
+          for (const p of this.current.photos)
+            if (cameraDay(p.date) === UNKNOWN) fresh.set(p.id, p);
+        }
+        const checked = await clean([...fresh.values()]);
+        valid();
+        const merged = mergeDays(
+          this.current.photos,
+          days,
+          new Map(checked.map((p) => [p.id, p])),
+        );
+        if (merged.missing && !this.changedAt) this.full = true;
+        else
+          this.display(
+            {
+              ...this.current,
+              photos: merged.items,
+              scan: this.current.scan && {
+                ...this.current.scan,
+                photos: merged.items,
+              },
+            },
+            true,
+          );
+      }
+    }
+    if (this.full && special) {
+      let restart = true;
+      for (;;) {
+        const report: ScanReport = await read<ScanReport>("unfiled_step", {
+          restart,
+          kept: restart ? this.kept() : [],
+        });
+        valid();
+        restart = false;
+        if (report.photos) {
+          const photos = await clean(report.photos);
+          valid();
+          this.display(
+            {
+              src,
+              photos,
+              loaded: 1,
+              pages: 1,
+              total: photos.length,
+              scan: { ...report, photos, ...virtualCounts(photos) },
+            },
+            true,
+          );
+          break;
+        }
+        host.status({
+          text: report.status + " · 已核對 " + report.step + " 次",
+        });
+      }
+    } else if (this.full) {
+      const seen = new Set<string>();
+      const rows: Photo[] = [];
+      const progressive = !this.current.loaded;
+      let videoCount = 0;
+      let expected: number | undefined,
+        pages = 1;
+      for (let page = 1; page <= pages; page++) {
+        const [part, total, n, videos] = await read<PhotoPage>("photos", {
+          album: src,
+          page,
+          kept: page === 1 ? this.kept() : [],
+        });
+        valid();
+        if (expected !== undefined && (expected !== total || pages !== n))
+          throw drift;
+        expected = total;
+        pages = Math.max(1, n);
+        for (const p of part) {
+          if (seen.has(p.id)) throw drift;
+          seen.add(p.id);
+        }
+        videoCount += videos.length;
+        for (const id of videos) {
+          if (seen.has(id)) throw drift;
+          seen.add(id);
+        }
+        if (seen.size > total || (page === pages && seen.size !== total))
+          throw drift;
+        rows.push(...(await clean(part)));
+        valid();
+        const done = page === pages;
+        if (done || (progressive && (page === 1 || page % 4 === 0))) {
+          let photos = host.waiting.size
+            ? rows.map((p) => {
+                const fields = host.waiting.get(p.id);
+                return fields ? { ...p, ...fields } : p;
+              })
+            : rows.slice();
+          if (done && this.overlays.size) {
+            photos = includeAdded(
+              photos.filter((p) => this.overlays.get(p.id) !== null),
+              [...this.overlays.values()].filter((p): p is Photo => !!p),
+            );
+          }
+          this.display(
+            {
+              src,
+              photos,
+              loaded: page,
+              pages,
+              total: Math.max(
+                0,
+                total + photos.length - (seen.size - videoCount),
+              ),
+              scan: null,
+            },
+            done,
+          );
+        }
+        if (!done)
+          host.status({ text: "背景索引 " + page + " / " + pages + " 頁" });
+      }
+    } else if (!this.full && !this.days.size) this.display(this.current, true);
+    this.changedAt = 0;
+    this.overlays.clear();
+  }
+}

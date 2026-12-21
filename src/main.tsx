@@ -24,41 +24,30 @@ import { arrange, initialOptions } from "./browser";
 import { useLibrary, useVisiblePage } from "./useLibrary";
 import { within, batchCost } from "./common";
 import { AlbumMenu, type AlbumTarget } from "./albumMenu";
-import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
+import { type Album, type CatalogChange } from "./albumAdmin";
 import { BatchStrip } from "./batchStrip";
 import {
   selection,
   readDrafts,
-  includeAdded,
   reconcileBasket,
   sources,
   type Basket,
 } from "./basket";
 import { BatchPhotos, type BatchResult } from "./batchPhotos";
 import { DraftAlbum } from "./draftAlbum";
-const unfiled = "@unfiled";
-type ScanReport = {
-  step: number;
-  status: string;
-  photos: Photo[] | null;
-  plain: number;
-  automatic: number;
-};
+import {
+  LibraryIndex,
+  unfiled,
+  emptyFrame,
+  type Activity,
+} from "./libraryIndex";
 import {
   ALL,
-  UNKNOWN,
-  affectedDays,
-  cameraDay,
-  changedIds,
-  groupDays,
-  mergeDays,
-  needsGroups,
   project,
-  readDays,
+  cameraDay,
+  groupDays,
+  needsGroups,
   selectDay,
-  virtualCounts,
-  type DayPage,
-  reconcile,
   type VerifiedFields,
   type Photo,
   type Mutation,
@@ -76,18 +65,13 @@ function Library() {
   const lastId = useRef("");
   const confirmedDeleted = useRef(new Set<string>());
   const waiting = useRef(new Map<string, VerifiedFields>());
-  const guard = (items: Photo[], current?: string) =>
-    reconcile(
-      items,
-      waiting.current,
-      (id) => invoke<VerifiedFields>("photo_info", { id }),
-      current,
-    );
   const canWrite = session === "write" || session === "delete";
-  const [albums, setAlbums] = useState<Album[]>([]),
-    [photos, setPhotos] = useState<Photo[]>([]);
-  const [src, setSrc] = useState(""),
-    [search, setSearch] = useState(""),
+  const [albums, setAlbums] = useState<Album[]>([]);
+  const [frame, setFrame] = useState(emptyFrame);
+  const { photos, src, loaded, pages, total, scan } = frame;
+  const [activity, status] = useState<Activity | null>(null);
+  const scanning = !!activity && !activity.error;
+  const [search, setSearch] = useState(""),
     [kind, setKind] = useState<"date" | "uploaded">("date"),
     [range, setRange] = useState(["", ""]);
   const [basket, setBasket] = useState<Basket>(new Map());
@@ -110,6 +94,8 @@ function Library() {
     });
   }
   function resetAccount() {
+    index.close();
+    setFrame(emptyFrame());
     setBasket(new Map());
     setDrafts([]);
     draftKey.current = "";
@@ -178,9 +164,6 @@ function Library() {
   function notify(text: string) {
     setNotice(text ? { text } : null);
   }
-  const [total, setTotal] = useState(0),
-    [loaded, setLoaded] = useState(0),
-    [pages, setPages] = useState(0);
   const [mode, action] = useState(""),
     [from, origin] = useState(""),
     [to, target] = useState(""),
@@ -188,8 +171,6 @@ function Library() {
     [step, confirm] = useState(false);
   const stop = useRef(false);
   const [used, setUsed] = useState(0);
-  const [scan, setScan] = useState<ScanReport | null>(null);
-  const [scanning, setScanning] = useState(false);
   const special = src === unfiled;
   useEffect(() => {
     let disposed = false;
@@ -213,7 +194,6 @@ function Library() {
       id === unfiled ? "待處理照片" : match(id)?.title || "所有照片";
   const activeAlbum = match(src);
   const [preferredDay, pickDay] = useState("");
-  const shifted = useRef(false);
   const grouped = needsGroups(
     activeAlbum?.count ?? (!src && incomplete ? total : 0),
     photos.length,
@@ -255,116 +235,66 @@ function Library() {
     setRange(v);
     reset();
   }
-  async function openUnfiled(resume = false, preserveNotice = false) {
-    stop.current = false;
-    setScanning(true);
-    let restart = !resume;
-    try {
-      if (restart) {
-        setBusy("重新整理相簿，準備核對…");
-        if (!preserveNotice) notify("");
-        reset();
-        pickDay("");
-        shifted.current = false;
-        setSrc(unfiled);
-        setScan(null);
-        setLoaded(0);
-        setPages(0);
-        setTotal(0);
-        setPhotos([]);
-        if (!special) setOptions((o) => ({ ...o, text: "", min: 0 }));
-        setAlbums(await invoke<Album[]>("refresh"));
-      }
-      setBusy("核對待處理照片…");
-      while (!stop.current) {
-        const result = await invoke<ScanReport>("unfiled_step", {
-          restart,
-          kept: restart ? [...selected] : [],
-        });
-        restart = false;
-        setScan(result);
-        if (result.photos !== null) {
-          if (result.photos.some((p) => confirmedDeleted.current.has(p.id))) {
-            throw Error("Flickr 清單仍包含已核實刪除的照片，請稍後重新核對。");
-          }
-          result.photos = await guard(result.photos);
-          setPhotos(result.photos);
-          setTotal(result.photos.length);
-          return;
-        }
-        setBusy(result.status + "　·　已讀取 " + result.step + " 次");
-      }
-    } catch (e) {
-      setScan(null);
-      notify("相簿歸屬尚未核對完成。" + String(e));
-    } finally {
-      setScanning(false);
-      setBusy("");
-    }
-  }
-  async function load(id: string, first = 1, all = false) {
-    stop.current = false;
-    if (first === 1) {
-      setScan(null);
-      reset();
-      pickDay("");
-      setNotice((prev) => (prev?.success || prev?.retry ? null : prev));
-      shifted.current = false;
-      setSrc(id);
-      if (id !== src) setOptions((old) => ({ ...old, text: "", min: 0 }));
-      setLoaded(0);
-      setPages(0);
-      setTotal(0);
-      setPhotos([]);
-    }
-    let temp = first === 1 ? [] : photos,
-      seen = new Set(temp.map((p) => p.id));
-    let expected = first === 1 ? undefined : total;
-    const overlap = first > 1 && shifted.current;
-    const start = overlap ? first - 1 : first;
-    if (first > 1 && day) pickDay(day);
-    try {
-      for (let p = start; !stop.current; p++) {
-        setBusy(
-          "載入 Flickr 第 " + p + " 頁" + (all ? "，建立拍攝日索引…" : ""),
-        );
-        const [items, count, n] = await invoke<[Photo[], number, number]>(
-          "photos",
-          { album: id, page: p, kept: p === 1 ? [...selected] : [] },
-        );
-        expected ??= count;
-        if (
-          expected !== count ||
-          (!(overlap && p === start) && items.some((item) => seen.has(item.id)))
-        )
-          throw Error("Flickr 分頁內容變動，請重新整理。");
-        if (items.some((item) => confirmedDeleted.current.has(item.id))) {
-          notify(
-            "Flickr 清單仍列出已核實刪除的照片，已暫時隱藏。總數可能尚未更新，請稍後重新整理。",
-          );
-        }
-        temp = temp.concat(
-          (await guard(items)).filter(
-            (x) =>
-              !confirmedDeleted.current.has(x.id) &&
-              !seen.has(x.id) &&
-              seen.add(x.id),
+  const lock = useRef(false);
+  const picks = useRef(selected);
+  picks.current = selected;
+  const [index] = useState(
+    () =>
+      new LibraryIndex({
+        read: invoke,
+        blocked: () => lock.current,
+        selection: () => picks.current,
+        publish: (v) => {
+          setFrame(v);
+          if (v.photos.length)
+            setBasket((prev) =>
+              prev.size
+                ? reconcileBasket(prev, v.photos, confirmedDeleted.current)
+                : prev,
+            );
+        },
+        catalog: setAlbums,
+        status,
+        deleted: confirmedDeleted.current,
+        waiting: waiting.current,
+      }),
+  );
+  const scope = useRef<string[]>([]);
+  scope.current =
+    day && day !== ALL
+      ? [day]
+      : [
+          ...new Set(
+            library.items
+              .slice((shownPage - 1) * 40, shownPage * 40)
+              .map((p) => cameraDay(p.date)),
           ),
-        );
-        setPhotos(temp);
-        setTotal(count);
-        setPages(n);
-        setLoaded(p);
-        shifted.current = false;
-        if (p >= n || (!all && p >= first)) break;
-      }
-      return !stop.current;
-    } catch (e) {
-      notify(String(e));
-      return false;
-    } finally {
-      setBusy("");
+        ];
+  useEffect(() => {
+    if (!session) return;
+    const focus = () => {
+      if (!lock.current) index.onFocus(scope.current);
+    };
+    window.addEventListener("focus", focus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") focus();
+    }, 300000);
+    return () => {
+      window.removeEventListener("focus", focus);
+      window.clearInterval(interval);
+    };
+  }, [session, index]);
+  useEffect(() => () => index.close(), [index]);
+  function load(id: string) {
+    if (id === src && (scanning || loaded)) {
+      index.onFocus(scope.current);
+      return;
     }
+    reset();
+    pickDay("");
+    notify("");
+    if (id !== src) setOptions((o) => ({ ...o, text: "", min: 0 }));
+    index.open(id);
   }
   const [keys, keysOpen] = useState(false),
     [forget, askForget] = useState(false),
@@ -396,10 +326,7 @@ function Library() {
     try {
       await invoke("forget_key");
       resetAccount();
-      setScan(null);
-      setPhotos([]);
       setAlbums([]);
-      setSrc("");
       setOptions(initialOptions);
       reset();
       sessionSet("");
@@ -411,7 +338,7 @@ function Library() {
       setBusy("");
     }
   }
-  async function changeAccess(access: Access, change = false) {
+  async function changeAccess(access: Access, change = false): Promise<void> {
     const a = await invoke<Album[]>("login", { access, change });
     setAlbums(a);
     sessionSet(access);
@@ -420,7 +347,9 @@ function Library() {
     setBusy("請在瀏覽器完成 Flickr 授權");
     notify("");
     try {
-      await changeAccess(access, change);
+      const list = await invoke<Album[]>("login", { access, change });
+      setAlbums(list);
+      sessionSet(access);
       if (change) notify("已驗證並儲存 Flickr 金鑰。");
       if (session) return;
       lastId.current = "";
@@ -436,7 +365,8 @@ function Library() {
         notify("無法讀取本機空相簿。" + String(e));
       }
       changeRange(["", ""]);
-      await load("");
+      pickDay("");
+      index.start(list);
     } catch (e) {
       notify(String(e));
     } finally {
@@ -459,12 +389,6 @@ function Library() {
       ),
     );
     if (change.renamed) setSearch("");
-    setAlbums((old) => applyCatalog(old, change));
-    if (special && (change.rescan || !scan?.photos)) {
-      setNotice({ text: change.message, success: !change.warning });
-      await openUnfiled(false, true);
-      return;
-    }
     await refresh(change);
   }
   async function finished(photo: Photo, result: Update) {
@@ -501,11 +425,12 @@ function Library() {
     attempt?: AlbumIntent,
     checked?: Membership,
   ) {
-    if (special && !scan?.photos) return openUnfiled();
-    stop.current = false;
     const plan = attempt ?? (!change ? notice?.retry : undefined);
-    notify("");
-    let rows: Map<string, Membership> | undefined;
+    if (!change && !plan) {
+      index.sync(scope.current);
+      return;
+    }
+    stop.current = false;
     let retry: AlbumIntent | undefined;
     if (plan) {
       const check = await recheck(
@@ -515,7 +440,6 @@ function Library() {
         () => stop.current,
         checked,
       );
-      rows = check.rows;
       retry = check.pending;
       const { ids, automatic, leave } = plan;
       change = retry
@@ -535,33 +459,18 @@ function Library() {
           }),
         );
       }
-      if (
-        special &&
-        (completedMode === "remove" ||
-          (completedMode === "move" && change.automatic))
-      ) {
-        setNotice({
-          text: "已核實 " + change.ids.size + " 張的相簿歸屬變更。",
-          success: true,
-        });
-        return openUnfiled(false, true);
-      }
     }
-    const current = change && "id" in change ? change.id : undefined;
-    const ids = changedIds(change);
+    if (!change) return;
+    const ids = "ids" in change ? change.ids : new Set([change.id]);
     const added =
-      change?.kind === "album" && src && !special && (plan?.to ?? to) === src
+      change.kind === "album" && src && !special && (plan?.to ?? to) === src
         ? chosen.filter((p) => ids.has(p.id))
         : [];
-    const indexed = includeAdded(photos, added);
-    const local = project(indexed, change);
-    const removed = photos.length - local.length;
-    const admin = change?.kind === "catalog" ? change : undefined;
-    const partial = change?.kind === "uncertain";
-    const batchWarning = change?.kind === "batch" && !!change.error;
-    const message = !change
-      ? ""
-      : change.kind === "batch"
+    const admin = change.kind === "catalog" ? change : undefined;
+    const partial = change.kind === "uncertain";
+    const batchWarning = change.kind === "batch" && !!change.error;
+    const message =
+      change.kind === "batch"
         ? "已核實 " + ids.size + " 張照片的變更。" + change.error
         : change.kind === "catalog"
           ? change.message
@@ -580,212 +489,23 @@ function Library() {
                       ids.size +
                       " 張。"
                     : "已核實 " + ids.size + " 張的相簿歸屬變更。";
-    function loading(text: string) {
-      setBusy(
-        (partial
-          ? retry
-            ? "仍有 " + retry.remaining.length + " 張待核對。"
-            : ""
-          : message) + text,
-      );
+    const completedMode = plan?.mode ?? mode;
+    const rescan =
+      !!admin?.rescan ||
+      (change.kind === "album" &&
+        (completedMode === "remove" ||
+          (completedMode === "move" && change.automatic)));
+    if (admin?.removed && src === admin.album.id) {
+      reset();
+      pickDay("");
     }
-    let next = local;
-    let count = Math.max(0, total - removed);
-    let pending = "";
-    let delayed = "";
-    // Scope is derived from the original index, even when this change empties a day.
-    const days =
-      change && !(admin && !ids.size)
-        ? affectedDays(indexed, change)
-        : day && day !== ALL
-          ? new Set([day])
-          : new Set(
-              library.items
-                .slice((shownPage - 1) * 40, shownPage * 40)
-                .map((p) => cameraDay(p.date)),
-            );
-    const byDay = grouped || special || incomplete;
-    const scope =
-      byDay && days.size
-        ? days.size === 1
-          ? [...days][0]
-          : days.size + " 個拍攝日"
-        : "相簿";
-    function commit(items: Photo[]) {
-      setPhotos(items);
-      setTotal(special ? items.length : count);
-      if (special && scan)
-        setScan({ ...scan, photos: items, ...virtualCounts(items) });
-      setBasket((prev) =>
-        reconcileBasket(prev, items, confirmedDeleted.current),
-      );
-    }
-    if (removed && incomplete) shifted.current = true;
-    if (day) pickDay(day);
-    loading("同步相簿清單…");
-    if (change) commit(local);
-    try {
-      let catalog = admin ? applyCatalog(albums, admin) : albums;
-      try {
-        catalog = await invoke<Album[]>("refresh");
-        if (admin) catalog = applyCatalog(catalog, admin);
-        setAlbums(catalog);
-      } catch (e) {
-        pending += "相簿清單未更新。" + String(e);
-      }
-      if (src && !special && !catalog.some((a) => a.id === src)) {
-        const loaded = await load("");
-        setNotice((prev) => ({
-          text:
-            message +
-            pending +
-            "已回到所有照片。" +
-            (!loaded && prev ? prev.text : ""),
-          success:
-            !partial && !admin?.warning && !batchWarning && !pending && loaded,
-        }));
-        return;
-      }
-      if (!byDay) {
-        loading("重新載入相簿…");
-        const [items, n, maximum] = await invoke<[Photo[], number, number]>(
-          "photos",
-          { album: src, page: 1, kept: [...selected] },
-        );
-        count = n;
-        const fresh = await guard(
-          items.filter((p) => !confirmedDeleted.current.has(p.id)),
-          current,
-        );
-        next = project(includeAdded(fresh, added), change);
-        if (next.length !== items.length) {
-          delayed = "Flickr 清單更新較慢，已依核實結果顯示。";
-          count = Math.max(0, n - (items.length - next.length));
-        }
-        setLoaded(1);
-        setPages(maximum);
-      } else {
-        // A successful batch already checked its target and source. On partial
-        // failures recover membership only for affected IDs in this view.
-        if (partial) {
-          const recovered = new Map<string, Photo | null>();
-          const touched = new Map(
-            next.filter((x) => ids.has(x.id)).map((x) => [x.id, x]),
-          );
-          let checks = 0;
-          for (const id of rows?.keys() ?? ids) {
-            if (stop.current || checks++ >= 20) {
-              pending += " 部分批次尚未核實，請重建索引。";
-              break;
-            }
-            const p = touched.get(id);
-            if (!p) continue;
-            if (!rows)
-              loading(
-                "核對可能已變更的照片 " +
-                  (recovered.size + 1) +
-                  " / " +
-                  ids.size,
-              );
-            const r =
-              rows?.get(id) ?? (await invoke<Membership>("check_sync", { id }));
-            if (!r.info) {
-              pending += " 有照片查無資料，請核對其 ID。";
-              continue;
-            }
-            const current = {
-              ...p,
-              title: r.info.title,
-              date: r.info.date,
-              thumb: r.info.thumb || p.thumb,
-            };
-            if (!r.albums && src && !pending)
-              pending += " 部分照片的相簿歸屬尚未核實。";
-            if (r.albums && special) {
-              const auto = catalog
-                .filter((a) => a.title.trim() === "自動上傳")
-                .map((a) => a.id);
-              if (r.albums.some((a) => !auto.includes(a)))
-                recovered.set(id, null);
-              else
-                recovered.set(id, {
-                  ...current,
-                  album: r.albums.length ? "僅自動上傳" : "完全無相簿",
-                });
-            } else if (r.albums && src && !r.albums.includes(src))
-              recovered.set(id, null);
-            else recovered.set(id, current);
-          }
-          next = next.flatMap((p) =>
-            recovered.has(p.id) ? (recovered.get(p.id) ?? []) : [p],
-          );
-          if (next.length !== local.length) {
-            count -= local.length - next.length;
-            if (incomplete) shifted.current = true;
-          }
-        }
-        const fresh = await readDays(days, async (key, p) => {
-          if (stop.current) throw Error("已停止讀取。");
-          loading("重新載入 " + key + " · 第 " + p + " 頁");
-          return invoke<DayPage>("reload_day", {
-            album: src,
-            day: key,
-            page: p,
-          });
-        });
-        if (days.has(UNKNOWN)) {
-          for (const p of next.filter((x) => cameraDay(x.date) === UNKNOWN)) {
-            if (change && !ids.has(p.id)) {
-              fresh.set(p.id, p);
-              continue;
-            }
-            if (stop.current) throw Error("已停止讀取。");
-            loading("核對日期不詳的照片…");
-            const info = await invoke<Pick<Photo, "date" | "title" | "thumb">>(
-              "photo_info",
-              { id: p.id },
-            );
-            fresh.set(p.id, {
-              ...p,
-              title: info.title,
-              date: info.date,
-              thumb: info.thumb || p.thumb,
-            });
-          }
-        }
-        for (const row of await guard([...fresh.values()], current))
-          fresh.set(row.id, row);
-        const merged = mergeDays(next, days, fresh, change);
-        next = merged.items;
-        if (merged.missing)
-          pending +=
-            " 有 " + merged.missing + " 張未出現在日期查詢，已保留原資料。";
-        const index = catalog.find((a) => a.id === src);
-        if (index && !incomplete && index.count !== next.length)
-          pending += " 相簿張數與索引不符，請重建索引。";
-      }
-      commit(next);
-      setNotice({
-        text:
-          message +
-          (pending ||
-            delayed ||
-            (partial || admin?.warning || batchWarning
-              ? ""
-              : scope + "已同步並重新載入。")),
-        success: !partial && !admin?.warning && !batchWarning && !pending,
-        retry,
-      });
-    } catch (e) {
-      commit(next);
-      setNotice({
-        text:
-          message + pending + " 重新載入未完成，未重送任何變更。" + String(e),
-        retry,
-      });
-    } finally {
-      setBusy("");
-    }
+    index.changed(change, added, rescan);
+    setBusy("");
+    setNotice({
+      text: message,
+      success: !partial && !admin?.warning && !batchWarning,
+      retry,
+    });
   }
   function begin(m: string, draft?: Album) {
     publish(draft?.id ?? "");
@@ -904,6 +624,17 @@ function Library() {
       applying.current = false;
     }
   }
+  lock.current = !!(
+    busy ||
+    !session ||
+    editor ||
+    multi ||
+    albumMenu ||
+    mode ||
+    sync ||
+    keys ||
+    draftEditor
+  );
   const actions: Record<string, string> = {
     add: "加入相簿",
     remove: "解除相簿",
@@ -1011,8 +742,7 @@ function Library() {
               className={"nav " + (!src ? "current" : "")}
               onClick={() => {
                 notify("");
-                if (!src && photos.length) void refresh();
-                else void load("");
+                load("");
               }}
               disabled={!session || !!busy}
             >
@@ -1022,9 +752,7 @@ function Library() {
             <button
               className={"nav " + (special ? "current" : "")}
               disabled={!session || !!busy}
-              onClick={() =>
-                special && scan?.photos ? refresh() : openUnfiled()
-              }
+              onClick={() => load(unfiled)}
               title="完全沒有相簿，或只屬於「自動上傳」。僅在本機彙整。"
             >
               <FolderMinus size={16} />
@@ -1112,8 +840,7 @@ function Library() {
                     }}
                     onClick={() => {
                       notify("");
-                      if (src === a.id && photos.length) void refresh();
-                      else void load(a.id, 1, a.count > 500);
+                      load(a.id);
                     }}
                   >
                     <Folder size={15} />
@@ -1161,12 +888,17 @@ function Library() {
                   title="中斷本機連線"
                   disabled={!!busy}
                   onClick={async () => {
-                    await invoke("logout");
+                    setBusy("正在中斷連線…");
+                    try {
+                      await invoke("logout");
+                    } catch (e) {
+                      notify(String(e));
+                      return;
+                    } finally {
+                      setBusy("");
+                    }
                     resetAccount();
-                    setScan(null);
-                    setPhotos([]);
                     setAlbums([]);
-                    setSrc("");
                     setOptions(initialOptions);
                     reset();
                     sessionSet("");
@@ -1236,12 +968,7 @@ function Library() {
               <Progress
                 text={busy}
                 stop={
-                  busy.startsWith("載入") ||
-                  busy.includes("重新載入 ") ||
-                  busy.includes("核對日期不詳") ||
-                  busy.includes("核對可能") ||
-                  busy.startsWith("正在重新核對") ||
-                  scanning
+                  busy.startsWith("正在重新核對")
                     ? () => {
                         stop.current = true;
                       }
@@ -1269,7 +996,7 @@ function Library() {
                   ? "只讀取相片資訊，完成後才顯示縮圖。"
                   : scan?.photos
                     ? "目前沒有符合這兩項條件的照片。"
-                    : "請按上方按鈕繼續或重新核對。"}
+                    : "請查看背景同步狀態。"}
               </p>
             </div>
           ) : (
@@ -1305,83 +1032,48 @@ function Library() {
           )
         }
         summary={
-          session && special ? (
+          session && (
             <div className="summary scan-summary">
-              <span>
-                {scan?.photos
-                  ? "完全無相簿 " +
-                    scan.plain.toLocaleString() +
-                    " 張　·　僅自動上傳 " +
-                    scan.automatic.toLocaleString() +
-                    " 張　·　核對 " +
-                    scan.step +
-                    " 次"
-                  : "完全無相簿 ＋ 僅「自動上傳」　·　核對完成後顯示"}
-                {!busy &&
-                scan &&
-                !albums.some((a) => a.title.trim() === "自動上傳")
-                  ? "　未找到「自動上傳」相簿"
-                  : ""}
-              </span>
-              {scan?.photos && (
-                <button
-                  disabled={!!busy}
-                  title="重新核對所有相簿，可能需要大量 API 請求"
-                  onClick={() => openUnfiled()}
-                >
-                  完整重建索引
-                </button>
-              )}
-              {!busy && !scan?.photos && (
-                <button onClick={() => openUnfiled(!!scan)}>
-                  {scan ? "繼續核對" : "重新核對"}
-                </button>
-              )}
-            </div>
-          ) : (
-            session && (
-              <div className="summary">
+              {special ? (
+                <span>
+                  {scan?.photos
+                    ? "完全無相簿 " +
+                      scan.plain.toLocaleString() +
+                      " 張　·　僅自動上傳 " +
+                      scan.automatic.toLocaleString() +
+                      " 張"
+                    : "完全無相簿 ＋ 僅「自動上傳」"}
+                </span>
+              ) : (
                 <span>
                   已載入 {photos.length.toLocaleString()} 張　／　
                   {total.toLocaleString()} 筆
                   {activeAlbum?.videos != null
-                    ? activeAlbum.count + activeAlbum.videos === total
-                      ? "（" +
-                        activeAlbum.count.toLocaleString() +
-                        " 張照片、" +
-                        activeAlbum.videos.toLocaleString() +
-                        " 部影片）"
-                      : "（相簿總數不一致，請重新整理）"
-                    : "含影片"}
+                    ? "（影片 " + activeAlbum.videos + " 部）"
+                    : "（含影片）"}
                   　·　{loaded} / {pages || 1} 頁
                 </span>
-                {grouped && (
-                  <button
-                    disabled={!!busy}
-                    title="重新讀取相簿中所有頁的中繼資料"
-                    onClick={() => load(src, 1, true)}
-                  >
-                    重建索引
-                  </button>
-                )}
-                {incomplete && (
-                  <div className="buttons">
-                    <button
-                      disabled={!!busy}
-                      onClick={() => load(src, loaded + 1)}
-                    >
-                      下一批
-                    </button>
-                    <button
-                      disabled={!!busy}
-                      onClick={() => load(src, loaded + 1, true)}
-                    >
-                      全部載入 · 約 {pages - loaded} 次
-                    </button>
-                  </div>
-                )}
-              </div>
-            )
+              )}
+              {activity && (
+                <span role="status" className={activity.error ? "bad" : ""}>
+                  {activity.text}
+                </span>
+              )}
+              {activity && !activity.error && (
+                <button onClick={() => index.pause()}>
+                  {activity.paused ? "繼續" : "暫停"}
+                </button>
+              )}
+              {(!activity || activity.error) && (
+                <button
+                  disabled={!!busy}
+                  title="背景讀取完整清單，保留現有照片及選片"
+                  onClick={() => index.sync(scope.current, true)}
+                >
+                  {activity?.error ? "重試同步" : "完整重建索引"}
+                </button>
+              )}
+            </div>
           )
         }
         right={
