@@ -1,0 +1,98 @@
+name: Test packaged installers
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v0.2.0
+      checksums:
+        description: SHA-256 of SHA256SUMS.txt
+        required: true
+permissions:
+  contents: read
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Fetch packages and verify pinned checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          EXPECT: ${{ inputs.checksums }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$EXPECT" =~ ^[a-f0-9]{64}$ ]]
+          gh release download "$TAG" --repo "$REPO"
+          if command -v sha256sum >/dev/null; then
+            echo "$EXPECT  SHA256SUMS.txt" | sha256sum -c -
+            sha256sum -c SHA256SUMS.txt
+          else
+            echo "$EXPECT  SHA256SUMS.txt" | shasum -a 256 -c -
+            shasum -a 256 -c SHA256SUMS.txt
+          fi
+      - name: macOS user install, legacy migration and reinstall
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$HOME/Applications/FlickrManager"
+          app="$base/tzKflickrmanager.app"
+          old="$base/Personal Album Index.app"
+          mkdir -p "$base"
+          tar -xzf tzKflickrmanager-macOS-arm64.app.tar.gz
+          mv tzKflickrmanager.app "$old"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable album-index" "$old/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.1.0" "$old/Contents/Info.plist"
+          touch "$base/keep.jpg"
+          for round in 1 2; do
+            installer -verbose -pkg tzKflickrmanager-macOS-arm64.pkg -target CurrentUserHomeDirectory || { tail -80 /var/log/install.log; exit 1; }
+            test -f "$base/keep.jpg"
+            test ! -e "$old"
+            test -x "$app/Contents/MacOS/tzKflickrmanager"
+            codesign --verify --strict --deep "$app"
+          done
+          "$app/Contents/MacOS/tzKflickrmanager" &
+          pid=$!
+          sleep 8
+          kill -0 "$pid"
+          kill "$pid"
+      - name: Windows install, legacy cleanup, upgrade, launch and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Join-Path $PWD 'Personal Album Index.exe'
+          $stub = @'
+          using System.Reflection;
+          [assembly: AssemblyProduct("Personal Album Index")]
+          [assembly: AssemblyCompany("personal")]
+          [assembly: AssemblyFileVersion("0.1.0.0")]
+          public class Legacy { public static void Main() {} }
+          '@
+          Set-Content legacy.cs $stub
+          & "$env:WinDir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$old" legacy.cs
+          if ($LASTEXITCODE -or !(Test-Path $old)) { throw 'Missing legacy test fixture' }
+          $folder = Join-Path $env:LOCALAPPDATA 'tzKflickrmanager'
+          $exe = Join-Path $folder 'tzKflickrmanager.exe'
+          $setup = Join-Path $PWD 'tzKflickrmanager-Windows-x64-setup.exe'
+          New-Item -ItemType Directory -Path Windows-x64 | Out-Null
+          Set-Content 'Windows-x64\Personal Album Index.exe' 'Unrelated'
+          foreach ($argsList in @('/S','/S /UPDATE')) {
+            $job = Start-Process $setup -ArgumentList $argsList -Wait -PassThru
+            if ($job.ExitCode -or !(Test-Path $exe) -or (Test-Path $old)) { throw "Install or migration failed. Exit $($job.ExitCode). Legacy present $(Test-Path $old). New present $(Test-Path $exe)" }
+            if (!(Test-Path 'Windows-x64\Personal Album Index.exe')) { throw 'Unrelated file removed' }
+          }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { throw "App failed to start $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+          $uninstall = Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path $exe)) { throw 'Uninstall failed' }
