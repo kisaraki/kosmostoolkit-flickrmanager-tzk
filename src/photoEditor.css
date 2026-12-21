@@ -1,0 +1,149 @@
+dialog:has(.photo-editor) {
+  width: min(540px, 92vw);
+}
+.photo-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  background: #1d1e20;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.photo-identity img {
+  width: 76px;
+  height: 64px;
+  object-fit: contain;
+  flex: none;
+}
+.photo-identity strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 3px;
+}
+.photo-editor .buttons {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.photo-editor .delete-final {
+  background: #a63736;
+  color: #fff;
+  border-color: #c44740;
+}
+.photo-editor .delete-final:hover:not(:disabled) {
+  background: #c44642;
+}
+.photo-editor .exif-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 12px 0 16px;
+}
+.photo-editor .exif-fields label {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.photo-editor .exif-fields label.changed {
+  color: var(--accent);
+}
+.photo-editor .exif-fields label.changed input {
+  border-color: #5790b6;
+}
+.photo-editor .exif-fields label:nth-child(4) {
+  grid-column: 1/-1;
+}
+dialog:has(.exif-fields) {
+  width: min(680px, 94vw);
+}
+@media (min-width: 760px) {
+  .photo-editor .exif-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .photo-editor .exif-fields label:nth-child(4) {
+    grid-column: span 2;
+  }
+}
+@media (max-height: 760px) {
+  dialog:has(.exif-fields) {
+    padding: 14px 20px;
+  }
+  .photo-editor .exif-fields {
+    gap: 6px 12px;
+    margin: 8px 0;
+  }
+  .photo-editor .exif-fields label {
+    gap: 3px;
+  }
+  .photo-editor .exif-fields input {
+    height: 28px;
+  }
+  .photo-editor .buttons {
+    margin-top: 10px;
+  }
+  .photo-identity img {
+    height: 54px;
+  }
+}
+.intro .buttons {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.photo-editor .backup-path {
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.exif-review {
+  max-height: 160px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.exif-review > div {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.exif-review dt {
+  color: var(--muted);
+}
+.edit-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+.photo-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.photo-ops button {
+  flex: 1;
+  padding-inline: 3px;
+  font-size: 11px;
+  gap: 3px;
+}
+.context .photo-command {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  margin-top: 3px;
+}
+.context .photo-command span,
+.context .photo-item span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.context {
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}

@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+# Current-user package only. Do not replace unrelated or redirected bundles.
+[ "$(id -u)" -ne 0 ] || exit 1
+base="$HOME/Applications/FlickrManager"
+for folder in "$HOME/Applications" "$base" "$base/tzKflickrmanager.app"; do
+  [ ! -L "$folder" ] || exit 1
+done
+if [ -e "$base/tzKflickrmanager.app" ]; then
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$base/tzKflickrmanager.app/Contents/Info.plist")" = local.personal.albumindex ] || exit 1
+fi
+if /usr/bin/pgrep -u "$(id -u)" -f '/(Personal Album Index|tzKflickrmanager)\.app/Contents/MacOS/(album-index|tzKflickrmanager)( |$)' >/dev/null; then
+  echo "請先退出 Personal Album Index 和 tzKflickrmanager。" >&2
+  exit 1
+fi

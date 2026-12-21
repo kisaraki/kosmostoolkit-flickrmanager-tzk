@@ -1,0 +1,263 @@
+:root {
+  color-scheme: dark;
+  --fg: #f5f7f6;
+  --muted: #b0baba;
+  --mint: #a7f0d8;
+  --rule: #2d393d;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0 auto;
+  width: min(1180px, 90%);
+  font:
+    16px/1.75 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang TC",
+    "Microsoft JhengHei",
+    sans-serif;
+  color: var(--fg);
+  background:
+    radial-gradient(ellipse 55% 50% at 78% 35%, #1c383a70, transparent), #0e1519;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  color: var(--mint);
+}
+header,
+nav,
+.brand,
+.links,
+footer,
+.bar,
+.downloads,
+.downloads a {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+header,
+footer,
+.bar {
+  justify-content: space-between;
+}
+header {
+  height: 82px;
+  border-bottom: 1px solid var(--rule);
+}
+.brand {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+  gap: 10px;
+}
+nav,
+.links,
+footer,
+figcaption {
+  font-size: 14px;
+  color: var(--muted);
+}
+.hero,
+.notes {
+  display: grid;
+  gap: 6%;
+  align-items: center;
+  grid-template-columns: 45fr 55fr;
+}
+.hero {
+  padding: 86px 0 98px;
+}
+.tag,
+article small {
+  color: var(--mint);
+  font: bold 13px/1.45 monospace;
+  letter-spacing: 1px;
+}
+i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 6px 1px 0;
+  border-radius: 50%;
+  background: var(--mint);
+}
+h1 {
+  font-size: clamp(48px, 5.4vw, 76px);
+  margin: 22px 0;
+  letter-spacing: -0.04em;
+  line-height: 1.19;
+}
+h1 span {
+  color: var(--mint);
+}
+p {
+  color: var(--muted);
+  margin: 0;
+}
+.copy p {
+  font-size: 17px;
+  max-width: 435px;
+}
+.downloads {
+  gap: 12px;
+  margin: 33px 0 17px;
+}
+.downloads a {
+  background: #263438;
+  border: 1px solid #3e4f53;
+  border-radius: 10px;
+  padding: 15px 18px;
+  gap: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.downloads .mac {
+  background: var(--mint);
+  color: #112b2a;
+  border-color: transparent;
+}
+.downloads a:hover {
+  box-shadow: 0 0 0 2px var(--fg);
+}
+.downloads small {
+  display: block;
+  opacity: 0.76;
+  font-weight: 500;
+  margin-top: 2px;
+}
+.downloads svg {
+  width: 25px;
+  fill: currentColor;
+}
+figure {
+  margin: 0;
+  border-radius: 14px;
+  position: relative;
+  box-shadow: 0 24px 56px #0005;
+  border: 1px solid #465356;
+  background: #1d282d;
+}
+figure svg {
+  display: block;
+  border-radius: 0 0 14px 14px;
+  width: 100%;
+}
+.bar {
+  height: 44px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.bar span,
+.bar b {
+  font: 11px monospace;
+  letter-spacing: 2px;
+  color: #a6b7bb;
+}
+figcaption {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  font-size: 12px;
+}
+#setup {
+  padding: 42px 0 64px;
+  border-top: 1px solid var(--rule);
+}
+h2 {
+  font-size: 30px;
+  margin: 0 0 29px;
+}
+.notes {
+  grid-template-columns: repeat(3, 1fr);
+  align-items: start;
+}
+h3 {
+  font-size: 20px;
+  margin: 8px 0;
+}
+.notes p {
+  font-size: 15px;
+}
+footer {
+  font-size: 12px;
+  border-top: 1px solid var(--rule);
+  padding: 26px 0 40px;
+}
+footer a {
+  white-space: nowrap;
+}
+@media (max-width: 1020px) {
+  .hero {
+    gap: 4%;
+  }
+  .downloads a {
+    padding: 12px;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .downloads svg {
+    width: 20px;
+  }
+}
+@media (max-width: 850px) {
+  .hero,
+  .notes {
+    grid-template-columns: 1fr;
+    gap: 35px;
+  }
+  .hero {
+    padding: 50px 0 65px;
+  }
+  body {
+    width: min(92%, 610px);
+  }
+  header,
+  nav {
+    gap: 12px;
+  }
+  .copy p {
+    max-width: none;
+  }
+  footer {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 480px) {
+  nav a:first-child {
+    display: none;
+  }
+  .brand {
+    font-size: 17px;
+  }
+  header {
+    height: 70px;
+  }
+  .downloads {
+    gap: 8px;
+  }
+  .downloads a {
+    padding: 11px 7px;
+    flex: 1;
+    justify-content: center;
+    font-size: 13px;
+  }
+  .downloads small {
+    font-size: 10px;
+  }
+  .downloads svg {
+    width: 17px;
+  }
+  .copy p {
+    font-size: 16px;
+  }
+  h1 {
+    font-size: 43px;
+  }
+}

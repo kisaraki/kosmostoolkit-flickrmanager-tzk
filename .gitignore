@@ -1,0 +1,12 @@
+/target/
+/node_modules/
+**/dist/
+**/gen/
+*.local
+.env*
+.DS_Store
+*.log
+*.key
+*.pem
+/private/
+/release/

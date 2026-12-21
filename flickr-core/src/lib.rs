@@ -1,0 +1,639 @@
+pub mod auth;
+pub mod edits;
+pub mod metadata;
+pub mod unfiled;
+use auth::Credentials;
+use reqwest::blocking::Client;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+pub type Result<T> = std::result::Result<T, String>;
+static LIMIT: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+fn recent() -> Result<std::sync::MutexGuard<'static, VecDeque<Instant>>> {
+    let mut q = LIMIT.lock().map_err(|_| "限流器忙碌")?;
+    while q
+        .front()
+        .is_some_and(|t| t.elapsed() >= Duration::from_secs(3600))
+    {
+        q.pop_front();
+    }
+    Ok(q)
+}
+pub fn used() -> Result<usize> {
+    Ok(recent()?.len())
+}
+fn needed(mode: &str, count: usize) -> usize {
+    let adds = if mode == "remove" { 0 } else { count };
+    adds + if mode == "add" { 0 } else { count.div_ceil(50) }
+}
+fn pace() -> Result<()> {
+    let mut q = recent()?;
+    if q.len() >= 3000 {
+        return Err("本機每小時最多 3000 次請求，請稍後再試。".into());
+    }
+    if let Some(t) = q.back() {
+        std::thread::sleep(Duration::from_millis(1050).saturating_sub(t.elapsed()));
+    }
+    q.push_back(Instant::now());
+    Ok(())
+}
+pub struct Api {
+    http: Client,
+    c: Credentials,
+    user: String,
+    access: Access,
+    pub calls: u32,
+}
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    Read,
+    Write,
+    Delete,
+}
+impl Access {
+    pub fn can_write(self) -> bool {
+        self != Self::Read
+    }
+    fn allows(self, name: &str) -> bool {
+        match name {
+            "flickr.photos.delete" => self == Self::Delete,
+            "flickr.photosets.addPhoto"
+            | "flickr.photosets.removePhotos"
+            | "flickr.photosets.create"
+            | "flickr.photos.setMeta" => self.can_write(),
+            _ => false,
+        }
+    }
+}
+#[derive(Serialize, Clone, Debug)]
+pub struct Album {
+    pub id: String,
+    pub title: String,
+    pub count: u64,
+    pub videos: Option<u64>,
+}
+#[derive(Serialize, Clone)]
+pub struct Photo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<&'static str>,
+    pub id: String,
+    pub title: String,
+    pub date: String,
+    pub uploaded: String,
+    pub thumb: String,
+    pub link: String,
+}
+fn txt(x: &Value) -> String {
+    x.as_str()
+        .or_else(|| x["_content"].as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+fn num(x: &Value) -> Option<u64> {
+    x.as_u64().or_else(|| x.as_str()?.parse().ok())
+}
+fn okid(s: &str) -> bool {
+    !s.is_empty() && s.len() < 32 && s.bytes().all(|v| v.is_ascii_digit())
+}
+fn check_id(s: &str) -> Result<()> {
+    if okid(s) {
+        Ok(())
+    } else {
+        Err("識別碼無效".into())
+    }
+}
+fn page_count(v: &Value, page: u64) -> Result<(u64, u64)> {
+    let total = num(&v["total"]).ok_or("Flickr 未提供總數")?;
+    let pages = num(&v["pages"]).ok_or("分頁格式錯誤")?;
+    if pages > 3000
+        || total > 1_500_000
+        || (total > 0 && (num(&v["page"]) != Some(page) || page > pages))
+    {
+        return Err("分頁不完整或超過單次上限".into());
+    }
+    Ok((total, pages))
+}
+impl Api {
+    pub fn account_id(&self) -> &str {
+        &self.user
+    }
+    pub fn access(&self) -> Access {
+        self.access
+    }
+    pub fn same_account(&self, other: &Api) -> bool {
+        self.user == other.user
+    }
+    fn call(&mut self, m: &str, post: bool, params: &[(&str, &str)]) -> Result<Value> {
+        self.request_optional(m, post, params)?
+            .ok_or_else(|| "Flickr 找不到照片或無權讀取，請重新整理。".into())
+    }
+    fn request_optional(
+        &mut self,
+        m: &str,
+        post: bool,
+        params: &[(&str, &str)],
+    ) -> Result<Option<Value>> {
+        match (post, m) {
+            (
+                false,
+                "flickr.auth.oauth.checkToken"
+                | "flickr.photosets.getList"
+                | "flickr.photosets.getPhotos"
+                | "flickr.photos.getNotInSet"
+                | "flickr.photos.getAllContexts"
+                | "flickr.photos.getInfo"
+                | "flickr.photos.getSizes"
+                | "flickr.people.getPhotos",
+            ) => {}
+            (true, method) if self.access.allows(method) => {}
+            _ => return Err("目前的連線權限不允許此操作。".into()),
+        }
+        pace()?;
+        self.calls += 1;
+        let mut args = vec![("method", m), ("format", "json"), ("nojsoncallback", "1")];
+        args.extend_from_slice(params);
+        let response = self.c.request(
+            &self.http,
+            "https://www.flickr.com/services/rest",
+            post,
+            &args,
+        )?;
+        let v: Value = serde_json::from_str(&response).map_err(|_| "Flickr 回應格式有誤")?;
+        Self::parse_reply(m, v)
+    }
+    fn parse_reply(m: &str, v: Value) -> Result<Option<Value>> {
+        match (v["stat"].as_str(), m, num(&v["code"])) {
+            (Some("fail"), "flickr.photos.getInfo", Some(1)) => Ok(None),
+            (Some("ok"), _, _) | (Some("fail"), "flickr.photosets.addPhoto", Some(3)) => {
+                Ok(Some(v))
+            }
+            (_, _, Some(98 | 99)) => Err("請重新連線並確認授權範圍。".into()),
+            (_, _, code) => Err(format!(
+                "Flickr {m} 回應錯誤 {}，已暫停。請重新整理確認結果。",
+                code.unwrap_or_default()
+            )),
+        }
+    }
+    fn get(&mut self, m: &str, p: &[(&str, &str)]) -> Result<Value> {
+        self.call(m, false, p)
+    }
+    pub fn albums(&mut self) -> Result<Vec<Album>> {
+        let mut out = vec![];
+        let mut seen = HashSet::new();
+        let mut page = 1;
+        loop {
+            let response = self.get(
+                "flickr.photosets.getList",
+                &[("page", &page.to_string()), ("per_page", "500")],
+            )?;
+            let root = &response["photosets"];
+            let (n, pages) = page_count(root, page)?;
+            for a in root["photoset"].as_array().into_iter().flatten() {
+                let id = txt(&a["id"]);
+                check_id(&id)?;
+                if !seen.insert(id.clone()) {
+                    return Err("相簿分頁重複，請重新整理".into());
+                }
+                out.push(Album {
+                    id,
+                    title: txt(&a["title"]),
+                    videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
+                    count: num(&a["count_photos"])
+                        .or_else(|| num(&a["photos"]))
+                        .unwrap_or(0),
+                });
+            }
+            if page >= pages {
+                if out.len() as u64 != n {
+                    return Err("相簿總數變動，請重新整理".into());
+                }
+                break;
+            }
+            page += 1;
+        }
+        Ok(out)
+    }
+    pub fn photos(&mut self, album: &str, page: u64) -> Result<(Vec<Photo>, u64, u64)> {
+        let p = self.read_page(album, page, false, false)?;
+        Ok((p.photos, p.total, p.pages))
+    }
+    pub fn inventory_page(&mut self, page: u64) -> Result<unfiled::Page> {
+        self.read_page("", page, false, true)
+    }
+    fn read_page(
+        &mut self,
+        album: &str,
+        page: u64,
+        unfiled: bool,
+        ids_only: bool,
+    ) -> Result<unfiled::Page> {
+        let page_str = page.to_string();
+        let mut params = vec![
+            ("page", page_str.as_str()),
+            ("per_page", "500"),
+            (
+                "extras",
+                if ids_only {
+                    "media"
+                } else {
+                    "date_taken,date_upload,url_n,url_s,media"
+                },
+            ),
+        ];
+        // Fetch mixed media consistently. Verify the server's full page totals
+        // before excluding video IDs from the virtual album.
+        let owner = self.user.clone();
+        let (method, key) = if album.is_empty() && unfiled {
+            ("flickr.photos.getNotInSet", "photos")
+        } else if album.is_empty() {
+            params.push(("user_id", "me"));
+            ("flickr.people.getPhotos", "photos")
+        } else {
+            check_id(album)?;
+            params.push(("user_id", &owner));
+            params.push(("photoset_id", album));
+            ("flickr.photosets.getPhotos", "photoset")
+        };
+        let v = self.get(method, &params)?;
+        let root = &v[key];
+        let (total, pages) = page_count(root, page)?;
+        if !album.is_empty()
+            && (txt(&root["owner"]) != self.user || (unfiled && txt(&root["id"]) != album))
+        {
+            return Err("無法驗證相簿擁有者".into());
+        }
+        let mut out = vec![];
+        let mut videos = vec![];
+        let records = root["photo"].as_array();
+        if total > 0 && records.is_none_or(Vec::is_empty) {
+            return Err("照片分頁不完整，請重新整理。".into());
+        }
+        for a in records.into_iter().flatten() {
+            let id = txt(&a["id"]);
+            check_id(&id)?;
+            if a["media"] == "video" {
+                videos.push(id);
+                continue;
+            }
+            if (unfiled || ids_only) && a["media"] != "photo" {
+                return Err("Flickr 未提供可核對的媒體類型。".into());
+            }
+            let thumb = ["url_n", "url_s"]
+                .iter()
+                .map(|k| txt(&a[k]))
+                .find(|v| {
+                    url::Url::parse(v).is_ok_and(|u| {
+                        u.scheme() == "https"
+                            && u.host_str()
+                                .is_some_and(|h| h.ends_with(".staticflickr.com"))
+                    })
+                })
+                .unwrap_or_default();
+            let uploaded = num(&a["dateupload"])
+                .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+                .map(|dt| {
+                    dt.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let link = format!("https://www.flickr.com/photos/{}/{id}/", self.user);
+            out.push(Photo {
+                album: None,
+                id,
+                title: txt(&a["title"]),
+                date: txt(&a["datetaken"]),
+                uploaded,
+                thumb,
+                link,
+            });
+        }
+        Ok(unfiled::Page {
+            photos: out,
+            videos,
+            total,
+            pages,
+        })
+    }
+    pub fn create_album(
+        &mut self,
+        title: &str,
+        description: &str,
+        ids: &[String],
+    ) -> Result<String> {
+        let title = title.trim();
+        if !self.access.can_write()
+            || title.is_empty()
+            || title.chars().any(char::is_control)
+            || title.chars().count() > 255
+            || description.chars().count() > 2000
+            || ids.is_empty()
+            || ids.len() > 2900
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        {
+            return Err("請確認編輯權限、相簿名稱及所選照片。".into());
+        }
+        for id in ids {
+            check_id(id)?;
+        }
+        if used()? + ids.len() + ids.len().div_ceil(500) > 3000 {
+            return Err("剩餘請求額度不足，尚未新增相簿。".into());
+        }
+        let v = self
+            .call(
+                "flickr.photosets.create",
+                true,
+                &[
+                    ("title", title),
+                    ("description", description),
+                    ("primary_photo_id", &ids[0]),
+                ],
+            )
+            .map_err(|e| format!("{e} 請重新整理確認是否已建立，避免重複新增。"))?;
+        let id = txt(&v["photoset"]["id"]);
+        check_id(&id).map_err(|_| "已建立相簿但無法核對 ID，請重新整理。")?;
+        self.execute("add", "", &id, &ids[1..], ids)
+            .map_err(|e| format!("已建立「{title}」，請勿重複新增。{e}"))?;
+        Ok(id)
+    }
+    pub fn change(&mut self, mode: &str, from: &str, to: &str, ids: &[String]) -> Result<usize> {
+        if !self.access.can_write() {
+            return Err("目前為唯讀權限".into());
+        }
+        validate(mode, from, to, ids)?;
+        let calls = needed(mode, ids.len());
+        let left = 3000usize.saturating_sub(used()?);
+        if calls + minimum_checks(mode, ids.len()) > left {
+            return Err(format!("本批需要 {calls} 次寫入及額外讀回核對，程式本小時剩餘 {left} 次。尚未更動相簿，請減少張數或稍後再試。"));
+        }
+        self.execute(mode, from, to, ids, ids)
+    }
+    fn execute(
+        &mut self,
+        mode: &str,
+        from: &str,
+        to: &str,
+        ids: &[String],
+        verify: &[String],
+    ) -> Result<usize> {
+        perform(mode, ids, |step, chunk| {
+            match step {
+                Step::Target => {
+                    return verify_members(verify, true, |page| {
+                        self.read_page(to, page, true, true)
+                    })
+                }
+                Step::Source => {
+                    return verify_members(verify, false, |page| {
+                        self.read_page(from, page, true, true)
+                    })
+                }
+                Step::Add => {
+                    let joined = chunk.join(",");
+                    self.call(
+                        "flickr.photosets.addPhoto",
+                        true,
+                        &[("photoset_id", to), ("photo_id", &joined)],
+                    )?;
+                }
+                Step::Remove => {
+                    let joined = chunk.join(",");
+                    self.call(
+                        "flickr.photosets.removePhotos",
+                        true,
+                        &[("photoset_id", from), ("photo_ids", &joined)],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+fn minimum_checks(mode: &str, n: usize) -> usize {
+    if mode == "remove" {
+        1
+    } else {
+        n.div_ceil(500) + usize::from(mode == "move")
+    }
+}
+fn verify_members(
+    ids: &[String],
+    present: bool,
+    mut read: impl FnMut(u64) -> Result<unfiled::Page>,
+) -> Result<()> {
+    let mut seen = HashSet::new();
+    let mut expected = None;
+    let mut pending: HashSet<_> = ids.iter().map(String::as_str).collect();
+    for page in 1.. {
+        let p = read(page)?;
+        if expected
+            .replace((p.total, p.pages))
+            .is_some_and(|prev| prev != (p.total, p.pages))
+            || p.videos.into_iter().any(|id| !seen.insert(id))
+        {
+            return Err("相簿分頁變動或重複。".into());
+        }
+        for item in p.photos {
+            if present {
+                pending.remove(item.id.as_str());
+            } else if pending.contains(item.id.as_str()) {
+                return Err(format!("來源仍列出照片 {}。", item.id));
+            }
+            if !seen.insert(item.id) {
+                return Err("相簿分頁有重複項目。".into());
+            }
+        }
+        if seen.len() as u64 > p.total || (page >= p.pages && seen.len() as u64 != p.total) {
+            return Err("相簿分頁筆數不符。".into());
+        }
+        if present && pending.is_empty() {
+            return Ok(());
+        }
+        if page >= p.pages {
+            return if present {
+                Err(format!("目標仍有 {} 張未查到。", pending.len()))
+            } else {
+                Ok(())
+            };
+        }
+    }
+    unreachable!()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    Add,
+    Target,
+    Remove,
+    Source,
+}
+fn validate(mode: &str, from: &str, to: &str, ids: &[String]) -> Result<()> {
+    if !matches!(mode, "add" | "remove" | "move")
+        || ids.is_empty()
+        || ids.len() > 2900
+        || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+    {
+        return Err("操作無效，單批請選 1 至 2900 張不重複的照片。".into());
+    }
+    if mode != "remove" {
+        check_id(to)?;
+    }
+    if mode != "add" {
+        check_id(from)?;
+    }
+    if mode != "remove" && from == to {
+        return Err("請選擇不同的相簿".into());
+    }
+    for id in ids {
+        check_id(id)?;
+    }
+    Ok(())
+}
+fn perform(
+    mode: &str,
+    ids: &[String],
+    mut send: impl FnMut(Step, &[String]) -> Result<()>,
+) -> Result<usize> {
+    if mode != "remove" {
+        for (i, id) in ids.iter().enumerate() {
+            send(Step::Add, std::slice::from_ref(id))
+                .map_err(|e| format!("已收到 {i} 張加入目標的回應，尚未解除來源。{e}"))?;
+        }
+        send(Step::Target, ids)
+            .map_err(|e| format!("目標尚未核實，未解除來源。{e} 請核對，勿重送。"))?;
+    }
+    if mode != "add" {
+        for (i, part) in ids.chunks(50).enumerate() {
+            send(Step::Remove, part).map_err(|e| {
+                format!(
+                    "已收到 {} 張解除的回應，請重新整理核對其餘照片。{e}",
+                    i * 50
+                )
+            })?;
+        }
+        send(Step::Source, ids)
+            .map_err(|e| format!("Flickr 已接受解除，尚未核實。{e} 請核對，勿重送。"))?;
+    }
+    Ok(ids.len())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn batch_limit() {
+        assert_eq!(needed("move", 51), 53);
+        assert_eq!(needed("remove", 100), 2);
+        assert_eq!(needed("add", 79), 79);
+        assert_eq!(needed("move", 2900), 2958);
+    }
+    #[test]
+    fn validation() {
+        let ids = vec!["7".into()];
+        assert!(validate("move", "11", "11", &ids).is_err());
+        assert!(validate("remove", "", "", &ids).is_err());
+        assert!(validate("add", "", "12", &ids).is_ok());
+        assert!(validate("move", "11", "12", &["7".into(), "7".into()]).is_err());
+    }
+    #[test]
+    fn copy_before_detach() {
+        let mut actions = vec![];
+        let ids = vec!["1".into(), "2".into()];
+        perform("move", &ids, |a, _| {
+            actions.push(a);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            actions,
+            [
+                Step::Add,
+                Step::Add,
+                Step::Target,
+                Step::Remove,
+                Step::Source
+            ]
+        );
+    }
+    #[test]
+    fn partial_fail_keeps_source() {
+        let mut actions = vec![];
+        let ids = vec!["1".into(), "2".into()];
+        assert!(perform("move", &ids, |a, v| {
+            actions.push(a);
+            if v[0] == "2" {
+                Err("failure".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(actions, [Step::Add, Step::Add]);
+    }
+    #[test]
+    fn stale_target_stops_move() {
+        let mut actions = vec![];
+        assert!(perform("move", &["7".into()], |a, _| {
+            actions.push(a);
+            if a == Step::Target {
+                Err("stale".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(actions, [Step::Add, Step::Target]);
+    }
+    #[test]
+    fn verify_complete_membership() {
+        let ids = vec!["7".into()];
+        let read = |n: u64| {
+            Ok(unfiled::Page {
+                photos: vec![Photo {
+                    id: (n + 5).to_string(),
+                    album: None,
+                    title: String::new(),
+                    date: String::new(),
+                    uploaded: String::new(),
+                    thumb: String::new(),
+                    link: String::new(),
+                }],
+                videos: vec![],
+                total: 2,
+                pages: 2,
+            })
+        };
+        assert!(verify_members(&ids, true, read).is_ok());
+        assert!(verify_members(&ids, false, read).is_err());
+        assert!(verify_members(&["8".into()], false, read).is_ok());
+        assert!(verify_members(&["8".into()], false, |_| read(1)).is_err());
+        assert!(verify_members(&["8".into()], true, read).is_err());
+    }
+    #[test]
+    fn only_explicit_photo_not_found_means_missing() {
+        let missing = serde_json::json!({"stat":"fail","code":1});
+        assert_eq!(
+            Api::parse_reply("flickr.photos.getInfo", missing.clone()),
+            Ok(None)
+        );
+        assert!(Api::parse_reply("flickr.photos.delete", missing).is_err());
+        for reply in [
+            serde_json::json!({"stat":"fail","code":98}),
+            serde_json::json!({"code":1}),
+            serde_json::json!({}),
+        ] {
+            assert!(Api::parse_reply("flickr.photos.getInfo", reply).is_err());
+        }
+    }
+    #[test]
+    fn page_numbers() {
+        let v = serde_json::json!({"total":"534","pages":2,"page":"2"});
+        assert_eq!(page_count(&v, 2), Ok((534, 2)));
+        assert!(page_count(&v, 1).is_err());
+    }
+}

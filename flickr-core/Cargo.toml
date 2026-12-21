@@ -1,0 +1,21 @@
+[package]
+name = "flickr-core"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+serde.workspace=true
+serde_json.workspace=true
+reqwest={workspace=true,features=["multipart"]}
+tempfile="3"
+sha2="0.11"
+quick-xml={version="0.42",features=["serialize"]}
+chrono.workspace=true
+base64.workspace=true
+uuid={version="1",features=["v4"]}
+hmac="0.12"
+sha1="0.10"
+url="2"
+tiny_http="0.12"
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
+[dev-dependencies]
+image={version="0.25",default-features=false,features=["jpeg","png"]}

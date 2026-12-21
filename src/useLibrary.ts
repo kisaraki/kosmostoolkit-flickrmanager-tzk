@@ -1,0 +1,61 @@
+import { useMemo, useState, useEffect } from "react";
+import {
+  libraryView,
+  toggleId,
+  visibleSelection,
+  type Subset,
+} from "./filters";
+
+export function useVisiblePage(
+  page: number,
+  count: number,
+  go: (page: number) => void,
+) {
+  const visible = Math.min(page, Math.max(1, Math.ceil(count / 40)));
+  useEffect(() => {
+    if (page !== visible) go(visible);
+  }, [page, visible, go]);
+  return visible;
+}
+
+export function useLibrary<T extends { id: string | number }>(
+  base: T[],
+  selected: Set<T["id"]>,
+  select: (ids: Set<T["id"]>) => void,
+  go: (page: number) => void,
+  reviewed?: ReadonlySet<T["id"]>,
+) {
+  type K = T["id"];
+  const [flags, setFlags] = useState<Set<K>>(new Set());
+  const [subset, setSubset] = useState<Subset>("all");
+  const view = useMemo(
+    () => libraryView(base, subset, selected, flags, reviewed),
+    [base, subset, selected, flags, reviewed],
+  );
+  function load(savedFlags = new Set<K>(), savedSubset: Subset = "all") {
+    setFlags(savedFlags);
+    setSubset(savedSubset);
+  }
+  function switchTo(next: Subset) {
+    if (next === subset) next = "all";
+    const target = libraryView(base, next, selected, flags, reviewed);
+    select(visibleSelection(target.items, selected));
+    setSubset(next);
+    go(1);
+  }
+  function flag(id: K) {
+    const updated = toggleId(flags, id);
+    setFlags(updated);
+    if (subset === "flagged" && !updated.has(id) && selected.has(id))
+      select(toggleId(selected, id));
+  }
+  return {
+    ...view,
+    subset,
+    flags,
+    flag,
+    load,
+    switchTo,
+    clear: () => setSubset("all"),
+  };
+}

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "jury/src-tauri", "flickr-core"]
+[workspace.dependencies]
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+chrono = "0.4"
+tauri = { version="2", features=[] }
+tauri-build = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"] }
+base64 = "0.22"
+[profile.dev]
+debug = 0
+incremental = false
+[profile.release]
+strip = true

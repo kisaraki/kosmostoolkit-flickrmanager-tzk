@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" -ne 0 ] || exit 1
+base="$HOME/Applications/FlickrManager"
+app="$base/tzKflickrmanager.app"
+[ -x "$app/Contents/MacOS/tzKflickrmanager" ] && [ ! -L "$app" ] || exit 1
+/usr/bin/codesign --verify --strict --deep "$app"
+for legacy in "$base/Personal Album Index.app" "$HOME/Applications/Personal Album Index.app"; do
+  [ -d "$legacy" ] && [ ! -L "$legacy" ] || continue
+  plist="$legacy/Contents/Info.plist"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null)" = local.personal.albumindex ] || continue
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null)" = album-index ] || continue
+  case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null)" in
+    0.1.*)
+      # Retain a recoverable copy without touching credentials or photo folders.
+      backup="$HOME/Library/Application Support/tzKflickrmanager/Previous"
+      mkdir -p "$backup"
+      dest="$(mktemp -d "$backup/legacy.XXXXXXXX")"
+      mv "$legacy" "$dest/Personal Album Index.app.disabled"
+    ;;
+  esac
+done
