@@ -37,6 +37,7 @@ type Props = {
   changeAccess: (access: Access) => Promise<void>;
   close: () => void;
   finish: (result: Update) => void;
+  uncertainWrite: (error: string) => void;
 };
 function size(bytes: number) {
   return (
@@ -51,6 +52,7 @@ export function PhotoEditor({
   changeAccess,
   close,
   finish,
+  uncertainWrite,
 }: Props) {
   const { id } = photo;
   const [info, setInfo] = useState<Info>();
@@ -100,7 +102,10 @@ export function PhotoEditor({
       await fn();
     } catch (e) {
       setError(String(e));
-      if (remote) lock(true);
+      if (remote) {
+        lock(true);
+        uncertainWrite(String(e));
+      }
     } finally {
       running.current = false;
       setBusy("");

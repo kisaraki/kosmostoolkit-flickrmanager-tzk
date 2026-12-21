@@ -212,7 +212,7 @@ fn authenticate(
         Access::Delete => ("delete", "完整管理（包括替換原檔與永久刪除照片）"),
     };
     let http = Client::builder()
-        .user_agent("tzKflickrmanager/0.2 macOS-Windows")
+        .user_agent("tzKflickrmanager/0.3 macOS-Windows")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(32))
         .build()

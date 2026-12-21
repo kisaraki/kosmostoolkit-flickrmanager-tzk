@@ -145,6 +145,7 @@ impl Api {
                 | "flickr.photosets.getList"
                 | "flickr.photosets.getPhotos"
                 | "flickr.photos.getNotInSet"
+                | "flickr.photos.search"
                 | "flickr.photos.getAllContexts"
                 | "flickr.photos.getInfo"
                 | "flickr.photos.getSizes"
@@ -267,6 +268,41 @@ impl Api {
         {
             return Err("無法驗證相簿擁有者".into());
         }
+        self.decode_page(root, total, pages, unfiled || ids_only, None)
+    }
+
+    /// Read only the owner's camera-day metadata, without retrieving image bytes.
+    pub fn taken_page(&mut self, day: &str, page: u64) -> Result<unfiled::Page> {
+        let (start, end) = day_limits(day)?;
+        if !(1..=3000).contains(&page) {
+            return Err("頁碼無效".into());
+        }
+        let v = self.get(
+            "flickr.photos.search",
+            &[
+                ("user_id", "me"),
+                ("media", "photos"),
+                ("min_taken_date", &start),
+                ("max_taken_date", &end),
+                ("sort", "date-taken-desc"),
+                ("per_page", "500"),
+                ("page", &page.to_string()),
+                ("extras", "date_taken,date_upload,url_n,url_s,media"),
+            ],
+        )?;
+        let root = &v["photos"];
+        let (total, pages) = page_count(root, page)?;
+        self.decode_page(root, total, pages, true, Some(day))
+    }
+
+    fn decode_page(
+        &self,
+        root: &Value,
+        total: u64,
+        pages: u64,
+        strict: bool,
+        day: Option<&str>,
+    ) -> Result<unfiled::Page> {
         let mut out = vec![];
         let mut videos = vec![];
         let records = root["photo"].as_array();
@@ -280,7 +316,11 @@ impl Api {
                 videos.push(id);
                 continue;
             }
-            if (unfiled || ids_only) && a["media"] != "photo" {
+            if day.is_some_and(|d| a["owner"] != self.user || !txt(&a["datetaken"]).starts_with(d))
+            {
+                return Err("日期查詢回傳了其他帳號或日期的資料，已保留原索引。".into());
+            }
+            if strict && a["media"] != "photo" {
                 return Err("Flickr 未提供可核對的媒體類型。".into());
             }
             let thumb = ["url_n", "url_s"]
@@ -357,11 +397,18 @@ impl Api {
             .map_err(|e| format!("{e} 請重新整理確認是否已建立，避免重複新增。"))?;
         let id = txt(&v["photoset"]["id"]);
         check_id(&id).map_err(|_| "已建立相簿但無法核對 ID，請重新整理。")?;
-        self.execute("add", "", &id, &ids[1..], ids)
+        self.execute("add", "", &id, &ids[1..], ids, &[])
             .map_err(|e| format!("已建立「{title}」，請勿重複新增。{e}"))?;
         Ok(id)
     }
-    pub fn change(&mut self, mode: &str, from: &str, to: &str, ids: &[String]) -> Result<usize> {
+    pub fn change(
+        &mut self,
+        mode: &str,
+        from: &str,
+        to: &str,
+        ids: &[String],
+        albums: &[Album],
+    ) -> Result<usize> {
         if !self.access.can_write() {
             return Err("目前為唯讀權限".into());
         }
@@ -371,7 +418,31 @@ impl Api {
         if calls + minimum_checks(mode, ids.len()) > left {
             return Err(format!("本批需要 {calls} 次寫入及額外讀回核對，程式本小時剩餘 {left} 次。尚未更動相簿，請減少張數或稍後再試。"));
         }
-        self.execute(mode, from, to, ids, ids)
+        self.execute(mode, from, to, ids, ids, albums)
+    }
+    pub fn check_members(
+        &mut self,
+        album: &str,
+        ids: &[String],
+        present: bool,
+        albums: &[Album],
+    ) -> Result<()> {
+        use unfiled::Reader;
+        check_id(album)?;
+        if albums
+            .iter()
+            .find(|a| a.id == album)
+            .is_some_and(|a| prefer_contexts(a, ids.len()))
+        {
+            for id in ids {
+                let sets = self.sets(id)?;
+                if sets.iter().any(|s| s == album) != present {
+                    return Err(format!("照片 {id} 的相簿歸屬與預期不符。"));
+                }
+            }
+            return Ok(());
+        }
+        verify_members(ids, present, |page| self.read_page(album, page, true, true))
     }
     fn execute(
         &mut self,
@@ -380,19 +451,12 @@ impl Api {
         to: &str,
         ids: &[String],
         verify: &[String],
+        albums: &[Album],
     ) -> Result<usize> {
         perform(mode, ids, |step, chunk| {
             match step {
-                Step::Target => {
-                    return verify_members(verify, true, |page| {
-                        self.read_page(to, page, true, true)
-                    })
-                }
-                Step::Source => {
-                    return verify_members(verify, false, |page| {
-                        self.read_page(from, page, true, true)
-                    })
-                }
+                Step::Target => return self.check_members(to, verify, true, albums),
+                Step::Source => return self.check_members(from, verify, false, albums),
                 Step::Add => {
                     let joined = chunk.join(",");
                     self.call(
@@ -415,6 +479,23 @@ impl Api {
     }
 }
 
+fn prefer_contexts(album: &Album, n: usize) -> bool {
+    album
+        .count
+        .saturating_add(album.videos.unwrap_or(0))
+        .div_ceil(500)
+        > n as u64
+}
+fn day_limits(day: &str) -> Result<(String, String)> {
+    if day.len() != 10
+        || !day.is_ascii()
+        || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err()
+        || day.starts_with("0000")
+    {
+        return Err("拍攝日期無效。".into());
+    }
+    Ok((format!("{day} 00:00:00"), format!("{day} 23:59:59")))
+}
 fn minimum_checks(mode: &str, n: usize) -> usize {
     if mode == "remove" {
         1
@@ -525,6 +606,28 @@ fn perform(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn small_changes_in_large_albums_only_check_touched_ids() {
+        let a = Album {
+            id: "1".into(),
+            title: "a".into(),
+            count: 9074,
+            videos: Some(47),
+        };
+        assert!(prefer_contexts(&a, 1));
+        assert!(prefer_contexts(&a, 18));
+        assert!(!prefer_contexts(&a, 19));
+    }
+    #[test]
+    fn camera_day_keeps_local_boundaries() {
+        assert_eq!(
+            day_limits("2024-02-29").unwrap(),
+            ("2024-02-29 00:00:00".into(), "2024-02-29 23:59:59".into())
+        );
+        for day in ["2026-02-29", "0000-00-00", "", "2023-04-30T00:00:00"] {
+            assert!(day_limits(day).is_err())
+        }
+    }
     #[test]
     fn batch_limit() {
         assert_eq!(needed("move", 51), 53);

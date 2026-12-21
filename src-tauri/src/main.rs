@@ -89,7 +89,13 @@ async fn create_album(
         if !ids.iter().all(|id| lib.ids.contains(id)) {
             return Err("請重新選取目前圖庫中的照片。".into());
         }
-        lib.api()?.create_album(&title, &description, &ids)
+        let created = lib.api()?.create_album(&title, &description, &ids)?;
+        if lib.source == SOURCE && title.trim() != "自動上傳" {
+            for id in ids {
+                lib.ids.remove(&id);
+            }
+        }
+        Ok(created)
     })
     .await
 }
@@ -153,6 +159,26 @@ async fn photos(
     })
     .await
 }
+// Date search cannot establish album membership. Only return IDs in the active
+// server index, and never authorize a write solely because a date search found it.
+#[tauri::command]
+async fn reload_day(
+    state: tauri::State<'_, Store>,
+    album: String,
+    day: String,
+    page: u64,
+) -> Result<(Vec<Photo>, u64, u64, u64)> {
+    work(state, move |lib| {
+        if album != lib.source {
+            return Err("相簿已切換，停止讀取。".into());
+        }
+        let mut p = lib.api()?.taken_page(&day, page)?;
+        let count = (p.photos.len() + p.videos.len()) as u64;
+        p.photos.retain(|x| lib.ids.contains(&x.id));
+        Ok((p.photos, p.total, p.pages, count))
+    })
+    .await
+}
 #[tauri::command]
 async fn unfiled_step(state: tauri::State<'_, Store>, restart: bool) -> Result<Report> {
     work(state, move |lib| {
@@ -189,25 +215,24 @@ async fn apply_batch(
         {
             return Err("相片或相簿已變動，請重新整理".into());
         }
+        let index = lib.index.clone();
         if mode != "add" && from != lib.source {
-            let mut found = HashSet::new();
-            let mut page = 1;
-            loop {
-                let (members, _, pages) = lib.api()?.photos(&from, page)?;
-                found.extend(members.into_iter().map(|p| p.id));
-                if page >= pages {
-                    break;
-                }
-                page += 1;
-            }
-            let skipped = ids.iter().filter(|id| !found.contains(*id)).count();
-            if skipped > 0 {
-                return Err(format!(
-                    "有 {skipped} 張不在指定來源，尚未變更。請改在來源相簿選取。"
-                ));
+            lib.api()?
+                .check_members(&from, &ids, true, &index)
+                .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
+        }
+        let n = lib.api()?.change(&mode, &from, &to, &ids, &index)?;
+        let leaves = (mode != "add" && from == lib.source)
+            || (lib.source == SOURCE
+                && index
+                    .iter()
+                    .any(|a| a.id == to && !flickr_core::unfiled::automatic(a)));
+        if leaves {
+            for id in ids {
+                lib.ids.remove(&id);
             }
         }
-        lib.api()?.change(&mode, &from, &to, &ids)
+        Ok(n)
     })
     .await
 }
@@ -364,6 +389,7 @@ fn main() {
             refresh,
             photos,
             unfiled_step,
+            reload_day,
             apply_batch,
             check_sync,
             photo_info,

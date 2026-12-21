@@ -192,6 +192,49 @@ fn main() -> Result<()> {
     }
     let pages = api.calls - 1;
     let (photos, total, _) = api.photos("", 1)?;
+    if std::env::args().nth(1).as_deref() == Some("--day-check") {
+        let album = albums
+            .iter()
+            .find(|a| automatic(a) && a.count > 500)
+            .or_else(|| albums.iter().find(|a| a.count > 500))
+            .ok_or("找不到大型相簿。")?;
+        let sample = api.page(&album.id, 1, false)?;
+        let day = sample
+            .photos
+            .iter()
+            .find_map(|p| p.date.get(..10).filter(|d| !d.starts_with("0000")))
+            .ok_or("找不到有效日期。")?;
+        let group: HashSet<_> = sample
+            .photos
+            .iter()
+            .filter(|p| p.date.starts_with(day))
+            .map(|p| p.id.as_str())
+            .collect();
+        let mut matches = HashSet::new();
+        let mut found = HashSet::new();
+        let start = api.calls;
+        for n in 1..=8 {
+            let result = api.taken_page(day, n)?;
+            for p in result.photos {
+                if group.contains(p.id.as_str()) {
+                    matches.insert(p.id.clone());
+                }
+                if !found.insert(p.id) {
+                    return Err("重複 ID".into());
+                }
+            }
+            if n >= result.pages {
+                break;
+            }
+        }
+        println!("read_only={} album_photos={} first_page_day_group={} matched={} day_reads={} downloads=0 writes=0",api.access()==flickr_core::Access::Read,album.count,group.len(),matches.len(),api.calls-start);
+        if matches.len() != group.len() {
+            return Err("日期結果不完整".into());
+        }
+        api.check_members(&album.id, &[sample.photos[0].id.clone()], true, &albums)?;
+        println!("membership_verified=true");
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--sync-check") {
         let mut titles = 0;
         let mut dates = 0;

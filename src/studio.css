@@ -1118,3 +1118,34 @@ kbd {
     gap: 6px;
   }
 }
+.summary.date-groups {
+  justify-content: flex-start;
+  gap: 7px;
+  min-height: 36px;
+  padding-block: 4px;
+}
+.date-groups label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.date-groups select {
+  height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.date-groups button {
+  min-width: 25px;
+}
+.date-groups button[aria-label] {
+  font-size: 16px;
+  line-height: 16px;
+}
+.date-groups button:last-child {
+  margin-left: auto;
+  color: var(--accent);
+}
+.summary.sync-note {
+  color: #b6cccf;
+  min-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
