@@ -6,7 +6,7 @@ import { photoId, comparison } from "./sync";
 type Photo = { id: string; title: string; date: string };
 type Result = {
   account: string;
-  info: Photo | null;
+  info: (Photo & { thumb: string }) | null;
   albums: string[] | null;
   warning: string | null;
 };
@@ -19,7 +19,7 @@ export function SyncDialog({
   initial: string;
   photos: Photo[];
   albums: { id: string; title: string }[];
-  close: () => void;
+  close: (checked?: Result) => void;
 }) {
   const [value, setValue] = useState(initial);
   const id = photoId(value);
@@ -42,7 +42,11 @@ export function SyncDialog({
     }
   }
   return (
-    <Modal title="核對同步" close={close} locked={busy}>
+    <Modal
+      title="核對同步"
+      close={() => close(result ?? undefined)}
+      locked={busy}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();

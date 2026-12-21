@@ -231,7 +231,14 @@ fn main() -> Result<()> {
         if matches.len() != group.len() {
             return Err("日期結果不完整".into());
         }
-        api.check_members(&album.id, &[sample.photos[0].id.clone()], true, &albums)?;
+        api.check_members(
+            &album.id,
+            &[sample.photos[0].id.clone()],
+            true,
+            &albums,
+            "核對相簿",
+            &|_| {},
+        )?;
         println!("membership_verified=true");
         return Ok(());
     }

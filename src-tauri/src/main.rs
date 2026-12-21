@@ -4,7 +4,7 @@ use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
     edits::Info,
     metadata::{Draft, Fields, Preview, Saved},
-    Access, Album, Api, Photo, Result,
+    Access, Album, AlbumProgress, Api, Photo, Result,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -84,12 +84,17 @@ async fn create_album(
     title: String,
     description: String,
     ids: Vec<String>,
+    on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<String> {
     work(state, move |lib| {
         if !ids.iter().all(|id| lib.ids.contains(id)) {
             return Err("請重新選取目前圖庫中的照片。".into());
         }
-        let created = lib.api()?.create_album(&title, &description, &ids)?;
+        let created = lib
+            .api()?
+            .create_album(&title, &description, &ids, &|event| {
+                let _ = on_progress.send(event);
+            })?;
         if lib.source == SOURCE && title.trim() != "自動上傳" {
             for id in ids {
                 lib.ids.remove(&id);
@@ -206,6 +211,7 @@ async fn apply_batch(
     from: String,
     to: String,
     ids: Vec<String>,
+    on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<usize> {
     work(state, move |lib| {
         if (lib.source == SOURCE && (mode != "add" || !from.is_empty()))
@@ -216,12 +222,17 @@ async fn apply_batch(
             return Err("相片或相簿已變動，請重新整理".into());
         }
         let index = lib.index.clone();
+        let report = |event| {
+            let _ = on_progress.send(event);
+        };
         if mode != "add" && from != lib.source {
             lib.api()?
-                .check_members(&from, &ids, true, &index)
+                .check_members(&from, &ids, true, &index, "正在檢查來源相簿", &report)
                 .map_err(|e| format!("來源未核實，尚未變更。{e}"))?;
         }
-        let n = lib.api()?.change(&mode, &from, &to, &ids, &index)?;
+        let n = lib
+            .api()?
+            .change(&mode, &from, &to, &ids, &index, &report)?;
         let leaves = (mode != "add" && from == lib.source)
             || (lib.source == SOURCE
                 && index

@@ -365,6 +365,7 @@ impl Api {
         title: &str,
         description: &str,
         ids: &[String],
+        report: &dyn Fn(AlbumProgress),
     ) -> Result<String> {
         let title = title.trim();
         if !self.access.can_write()
@@ -384,6 +385,7 @@ impl Api {
         if used()? + ids.len() + ids.len().div_ceil(500) > 3000 {
             return Err("剩餘請求額度不足，尚未新增相簿。".into());
         }
+        report(AlbumProgress::write("正在建立相簿並設定封面…"));
         let v = self
             .call(
                 "flickr.photosets.create",
@@ -397,7 +399,12 @@ impl Api {
             .map_err(|e| format!("{e} 請重新整理確認是否已建立，避免重複新增。"))?;
         let id = txt(&v["photoset"]["id"]);
         check_id(&id).map_err(|_| "已建立相簿但無法核對 ID，請重新整理。")?;
-        self.execute("add", "", &id, &ids[1..], ids, &[])
+        report(AlbumProgress {
+            text: "已建立相簿，正在核對封面及相片…".into(),
+            created: Some(id.clone()),
+            writing: false,
+        });
+        self.execute("create", "", &id, ids, &[], report)
             .map_err(|e| format!("已建立「{title}」，請勿重複新增。{e}"))?;
         Ok(id)
     }
@@ -408,6 +415,7 @@ impl Api {
         to: &str,
         ids: &[String],
         albums: &[Album],
+        report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
         if !self.access.can_write() {
             return Err("目前為唯讀權限".into());
@@ -418,7 +426,7 @@ impl Api {
         if calls + minimum_checks(mode, ids.len()) > left {
             return Err(format!("本批需要 {calls} 次寫入及額外讀回核對，程式本小時剩餘 {left} 次。尚未更動相簿，請減少張數或稍後再試。"));
         }
-        self.execute(mode, from, to, ids, ids, albums)
+        self.execute(mode, from, to, ids, albums, report)
     }
     pub fn check_members(
         &mut self,
@@ -426,6 +434,8 @@ impl Api {
         ids: &[String],
         present: bool,
         albums: &[Album],
+        stage: &str,
+        report: &dyn Fn(AlbumProgress),
     ) -> Result<()> {
         use unfiled::Reader;
         check_id(album)?;
@@ -434,7 +444,12 @@ impl Api {
             .find(|a| a.id == album)
             .is_some_and(|a| prefer_contexts(a, ids.len()))
         {
-            for id in ids {
+            for (i, id) in ids.iter().enumerate() {
+                report(AlbumProgress::step(format!(
+                    "{stage} · 第 {} / {} 張",
+                    i + 1,
+                    ids.len()
+                )));
                 let sets = self.sets(id)?;
                 if sets.iter().any(|s| s == album) != present {
                     return Err(format!("照片 {id} 的相簿歸屬與預期不符。"));
@@ -442,40 +457,119 @@ impl Api {
             }
             return Ok(());
         }
-        verify_members(ids, present, |page| self.read_page(album, page, true, true))
+        let mut pages = albums
+            .iter()
+            .find(|a| a.id == album)
+            .map(|a| a.count.saturating_add(a.videos.unwrap_or(0)).div_ceil(500))
+            .unwrap_or(0);
+        verify_members(ids, present, |page| {
+            let suffix = if pages >= page {
+                format!(" / {pages}")
+            } else {
+                String::new()
+            };
+            report(AlbumProgress::step(format!(
+                "{stage} · 第 {page}{suffix} 頁"
+            )));
+            let result = self.read_page(album, page, true, true)?;
+            pages = result.pages;
+            Ok(result)
+        })
     }
     fn execute(
         &mut self,
         mode: &str,
         from: &str,
         to: &str,
-        ids: &[String],
         verify: &[String],
         albums: &[Album],
+        report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
-        perform(mode, ids, |step, chunk| {
-            match step {
-                Step::Target => return self.check_members(to, verify, true, albums),
-                Step::Source => return self.check_members(from, verify, false, albums),
-                Step::Add => {
-                    let joined = chunk.join(",");
-                    self.call(
-                        "flickr.photosets.addPhoto",
-                        true,
-                        &[("photoset_id", to), ("photo_id", &joined)],
-                    )?;
+        let mut added = usize::from(mode == "create");
+        let ids = &verify[added..];
+        let mut removed = 0;
+        let total = verify.len();
+        perform(
+            if mode == "create" { "add" } else { mode },
+            ids,
+            |step, chunk| {
+                match step {
+                    Step::Target => {
+                        return self.check_members(
+                            to,
+                            verify,
+                            true,
+                            albums,
+                            "正在核實目標相簿",
+                            report,
+                        )
+                    }
+                    Step::Source => {
+                        return self.check_members(
+                            from,
+                            verify,
+                            false,
+                            albums,
+                            "正在核實來源已解除",
+                            report,
+                        )
+                    }
+                    Step::Add => {
+                        added += 1;
+                        report(AlbumProgress::write(format!(
+                            "正在加入目標相簿 · 第 {added} / {total} 張"
+                        )));
+                        let joined = chunk.join(",");
+                        self.call(
+                            "flickr.photosets.addPhoto",
+                            true,
+                            &[("photoset_id", to), ("photo_id", &joined)],
+                        )?;
+                    }
+                    Step::Remove => {
+                        let start = removed + 1;
+                        removed += chunk.len();
+                        let prefix = if mode == "move" {
+                            "目標已核實，"
+                        } else {
+                            ""
+                        };
+                        report(AlbumProgress::write(format!(
+                            "{prefix}正在解除來源 · 第 {start}–{removed} / {total} 張"
+                        )));
+                        let joined = chunk.join(",");
+                        self.call(
+                            "flickr.photosets.removePhotos",
+                            true,
+                            &[("photoset_id", from), ("photo_ids", &joined)],
+                        )?;
+                    }
                 }
-                Step::Remove => {
-                    let joined = chunk.join(",");
-                    self.call(
-                        "flickr.photosets.removePhotos",
-                        true,
-                        &[("photoset_id", from), ("photo_ids", &joined)],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+                Ok(())
+            },
+        )
+    }
+}
+
+#[derive(Serialize)]
+pub struct AlbumProgress {
+    pub text: String,
+    pub created: Option<String>,
+    pub writing: bool,
+}
+impl AlbumProgress {
+    fn step(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            created: None,
+            writing: false,
+        }
+    }
+    fn write(text: impl Into<String>) -> Self {
+        Self {
+            writing: true,
+            ..Self::step(text)
+        }
     }
 }
 

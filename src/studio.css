@@ -1144,8 +1144,14 @@ kbd {
   margin-left: auto;
   color: var(--accent);
 }
-.summary.sync-note {
-  color: #b6cccf;
-  min-height: 22px;
-  font-variant-numeric: tabular-nums;
+.feedback span {
+  flex: 1;
+}
+.feedback button {
+  margin-left: 0;
+  min-height: 24px;
+}
+.feedback.success {
+  background: #203d37;
+  color: #b7eddb;
 }

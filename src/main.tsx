@@ -1,6 +1,6 @@
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useCallback, useState, useRef, useMemo, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Images,
   ArrowRight,
@@ -10,10 +10,11 @@ import {
   LogOut,
   ArrowLeftRight,
   ShieldCheck,
-  LoaderCircle,
   FolderMinus,
 } from "lucide-react";
-import { Find, Dates, Modal, Cover, Message } from "./shared";
+import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
+import { Progress, Result, type Notice } from "./feedback";
+import { Find, Dates, Modal, Cover } from "./shared";
 import { Studio } from "./studio";
 import { Updates } from "./updates";
 import { SyncDialog } from "./syncDialog";
@@ -82,7 +83,15 @@ function Library() {
   const [selected, select] = useState<Set<string>>(new Set()),
     [page, go] = useState(1),
     [busy, setBusy] = useState(""),
-    [notice, notify] = useState("");
+    [notice, setNotice] = useState<Notice | null>(null);
+  const dismiss = useCallback(
+    (shown: Notice) =>
+      setNotice((current) => (current === shown ? null : current)),
+    [],
+  );
+  function notify(text: string) {
+    setNotice(text ? { text } : null);
+  }
   const [total, setTotal] = useState(0),
     [loaded, setLoaded] = useState(0),
     [pages, setPages] = useState(0);
@@ -118,7 +127,6 @@ function Library() {
       id === unfiled ? "待處理照片" : match(id)?.title || "所有照片";
   const activeAlbum = match(src);
   const [preferredDay, pickDay] = useState("");
-  const [syncNote, setSyncNote] = useState("");
   const shifted = useRef(false);
   const grouped = needsGroups(
     activeAlbum?.count ?? (!src && incomplete ? total : 0),
@@ -146,7 +154,7 @@ function Library() {
     [day, eligible],
   );
   function changeDay(value: string) {
-    setSyncNote("");
+    notify("");
     pickDay(value);
     reset();
   }
@@ -158,6 +166,7 @@ function Library() {
     go(1);
   }
   function changeRange(v: string[]) {
+    setNotice((prev) => (prev?.retry || prev?.success ? null : prev));
     setRange(v);
     reset();
   }
@@ -171,7 +180,6 @@ function Library() {
         if (!preserveNotice) notify("");
         reset();
         pickDay("");
-        setSyncNote("");
         shifted.current = false;
         setSrc(unfiled);
         setScan(null);
@@ -212,7 +220,7 @@ function Library() {
       setScan(null);
       reset();
       pickDay("");
-      setSyncNote("");
+      setNotice((prev) => (prev?.success || prev?.retry ? null : prev));
       shifted.current = false;
       setSrc(id);
       if (id !== src) setOptions((old) => ({ ...old, text: "", min: 0 }));
@@ -359,9 +367,33 @@ function Library() {
 
   // Every remote mutation ends here, including partial or ambiguous writes.
   // A failed read never causes a write to be submitted again.
-  async function refresh(change?: Mutation) {
+  async function refresh(
+    change?: Mutation,
+    attempt?: AlbumIntent,
+    checked?: Membership,
+  ) {
     if (special && !scan?.photos) return openUnfiled();
     stop.current = false;
+    const plan = attempt ?? (!change ? notice?.retry : undefined);
+    notify("");
+    let rows: Map<string, Membership> | undefined;
+    let retry: AlbumIntent | undefined;
+    if (plan) {
+      const check = await recheck(
+        plan,
+        (id) => invoke<Membership>("check_sync", { id }),
+        setBusy,
+        () => stop.current,
+        checked,
+      );
+      rows = check.rows;
+      retry = check.pending;
+      const { ids, automatic, leave } = plan;
+      change = retry
+        ? { kind: "uncertain", ids, error: check.text }
+        : { kind: "album", ids, automatic, leave };
+      stop.current = false;
+    }
     const current = change && "id" in change ? change.id : undefined;
     const ids = changedIds(change);
     const local = project(photos, change);
@@ -369,24 +401,34 @@ function Library() {
     const partial = change?.kind === "uncertain";
     const message = !change
       ? ""
-      : partial
-        ? change.error + " 請先核對，勿重送。"
+      : change.kind === "uncertain"
+        ? change.error
         : change.kind === "delete"
           ? "已核實刪除照片 " + change.id + "。"
           : change.kind === "exif"
             ? "已核實替換原檔，已保留本機備份。"
             : change.kind === "rename"
               ? "已核實新標題「" + change.title + "」。"
-              : creating
+              : (plan ? plan.mode === "create" : creating)
                 ? "已核實新增相簿「" +
-                  albumTitle.trim() +
+                  (plan?.title ?? albumTitle.trim()) +
                   "」，共 " +
                   ids.size +
                   " 張。"
                 : "已核實 " + ids.size + " 張的相簿歸屬變更。";
+    function loading(text: string) {
+      setBusy(
+        (partial
+          ? retry
+            ? "仍有 " + retry.remaining.length + " 張待核對。"
+            : ""
+          : message) + text,
+      );
+    }
     let next = local;
     let count = Math.max(0, total - removed);
     let pending = "";
+    let delayed = "";
     // Scope is derived from the original index, even when this change empties a day.
     const days = change
       ? affectedDays(photos, change)
@@ -398,11 +440,12 @@ function Library() {
               .map((p) => cameraDay(p.date)),
           );
     const byDay = grouped || special || incomplete;
-    const scope = byDay
-      ? days.size === 1
-        ? [...days][0]
-        : days.size + " 個拍攝日"
-      : "相簿";
+    const scope =
+      byDay && days.size
+        ? days.size === 1
+          ? [...days][0]
+          : days.size + " 個拍攝日"
+        : "相簿";
     function commit(items: Photo[]) {
       setPhotos(items);
       setTotal(special ? items.length : count);
@@ -429,9 +472,7 @@ function Library() {
     }
     if (removed && incomplete) shifted.current = true;
     if (day) pickDay(day);
-    setBusy("同步相簿清單…");
-    setSyncNote("");
-    notify(message);
+    loading("同步相簿清單…");
     if (change) commit(local);
     try {
       let catalog = albums;
@@ -443,11 +484,14 @@ function Library() {
       }
       if (src && !special && !catalog.some((a) => a.id === src)) {
         await load("");
-        notify(message + "來源相簿已不存在，已回到所有照片。");
+        setNotice({
+          text: message + "來源相簿已不存在，已回到所有照片。",
+          success: !partial,
+        });
         return;
       }
       if (!byDay) {
-        setBusy("重新載入相簿…");
+        loading("重新載入相簿…");
         const [items, n, maximum] = await invoke<[Photo[], number, number]>(
           "photos",
           { album: src, page: 1 },
@@ -459,7 +503,7 @@ function Library() {
         );
         next = project(fresh, change);
         if (next.length !== items.length) {
-          pending += "Flickr 相簿清單仍列出已移除的照片，請稍後核對。";
+          delayed = "Flickr 清單更新較慢，已依核實結果顯示。";
           count = Math.max(0, n - (items.length - next.length));
         }
         setLoaded(1);
@@ -473,20 +517,22 @@ function Library() {
             next.filter((x) => ids.has(x.id)).map((x) => [x.id, x]),
           );
           let checks = 0;
-          for (const id of ids) {
+          for (const id of rows?.keys() ?? ids) {
             if (stop.current || checks++ >= 20) {
               pending += " 部分批次尚未核實，請重建索引。";
               break;
             }
             const p = touched.get(id);
             if (!p) continue;
-            setBusy(
-              "核對可能已變更的照片 " + (recovered.size + 1) + " / " + ids.size,
-            );
-            const r = await invoke<{
-              info: Pick<Photo, "date" | "title" | "thumb"> | null;
-              albums: string[] | null;
-            }>("check_sync", { id });
+            if (!rows)
+              loading(
+                "核對可能已變更的照片 " +
+                  (recovered.size + 1) +
+                  " / " +
+                  ids.size,
+              );
+            const r =
+              rows?.get(id) ?? (await invoke<Membership>("check_sync", { id }));
             if (!r.info) {
               pending += " 有照片查無資料，請核對其 ID。";
               continue;
@@ -524,7 +570,7 @@ function Library() {
         }
         const fresh = await readDays(days, async (key, p) => {
           if (stop.current) throw Error("已停止讀取。");
-          setBusy("重新載入 " + key + " · 第 " + p + " 頁");
+          loading("重新載入 " + key + " · 第 " + p + " 頁");
           return invoke<DayPage>("reload_day", {
             album: src,
             day: key,
@@ -538,7 +584,7 @@ function Library() {
               continue;
             }
             if (stop.current) throw Error("已停止讀取。");
-            setBusy("核對日期不詳的照片…");
+            loading("核對日期不詳的照片…");
             const info = await invoke<Pick<Photo, "date" | "title" | "thumb">>(
               "photo_info",
               { id: p.id },
@@ -563,24 +609,26 @@ function Library() {
           pending += " 相簿張數與索引不符，請重建索引。";
       }
       commit(next);
-      setSyncNote(
-        scope +
-          (pending ? " · 部分資料待核對" : " · 已同步並重新載入") +
-          " · " +
-          new Date().toLocaleTimeString("zh-TW"),
-      );
-      notify(message + pending);
+      setNotice({
+        text:
+          message +
+          (pending || delayed || (partial ? "" : scope + "已同步並重新載入。")),
+        success: !partial && !pending,
+        retry,
+      });
     } catch (e) {
       commit(next);
-      setSyncNote(scope + " · 尚未完成");
-      notify(
-        message + pending + " 重新載入未完成，未重送任何變更。" + String(e),
-      );
+      setNotice({
+        text:
+          message + pending + " 重新載入未完成，未重送任何變更。" + String(e),
+        retry,
+      });
     } finally {
       setBusy("");
     }
   }
   function begin(m: string) {
+    notify("");
     action(m);
     nameAlbum("");
     describe("");
@@ -590,33 +638,79 @@ function Library() {
     confirm(false);
     setFind("");
   }
+  const applying = useRef(false);
   async function apply() {
+    if (applying.current || busy) return;
+    applying.current = true;
     action("");
     const ids = new Set(selected);
     lastId.current = [...ids][0] ?? "";
     setBusy("批次處理並核對 " + ids.size + " 張，請勿關閉程式");
     notify("");
-    try {
-      if (creating) {
-        await invoke<string>("create_album", {
-          title: albumTitle.trim(),
-          description,
-          ids: [primary, ...[...ids].filter((id) => id !== primary)],
-        });
-        setSearch("");
-      } else
-        await invoke<number>("apply_batch", { mode, from, to, ids: [...ids] });
-    } catch (e) {
-      await refresh({ kind: "uncertain", ids, error: String(e) });
-      return;
-    }
+    const title = albumTitle.trim();
     const automatic =
-      special &&
-      (creating ? albumTitle.trim() : match(to)?.title.trim()) === "自動上傳";
+      special && (creating ? title : match(to)?.title.trim()) === "自動上傳";
     const leave = special
       ? !automatic
       : (mode === "remove" || mode === "move") && src === from;
-    await refresh({ kind: "album", ids, automatic, leave });
+    const plan = {
+      mode,
+      from,
+      to,
+      ids,
+      remaining: [...ids],
+      automatic,
+      leave,
+      title,
+    };
+    const onProgress = new Channel<{
+      text: string;
+      created: string | null;
+      writing: boolean;
+    }>();
+    let writing = false;
+    onProgress.onmessage = (event) => {
+      if (event.created) plan.to = event.created;
+      writing ||= event.writing;
+      setBusy(event.text);
+    };
+    try {
+      let error: string | undefined;
+      try {
+        if (creating) {
+          await invoke<string>("create_album", {
+            title,
+            description,
+            ids: [primary, ...[...ids].filter((id) => id !== primary)],
+            onProgress,
+          });
+          setSearch("");
+        } else
+          await invoke<number>("apply_batch", {
+            mode,
+            from,
+            to,
+            ids: [...ids],
+            onProgress,
+          });
+      } catch (e) {
+        error = String(e);
+      } finally {
+        // Ignore late channel events once verification or reload has taken over.
+        onProgress.onmessage = () => {};
+      }
+      if (error === undefined)
+        await refresh({ kind: "album", ids, automatic, leave });
+      else if (!writing) {
+        setBusy("");
+        notify(error);
+      } else if (creating && !plan.to) {
+        // A name cannot identify the created album. Only reload the catalogue.
+        await refresh({ kind: "uncertain", ids: new Set(), error });
+      } else await refresh(undefined, plan);
+    } finally {
+      applying.current = false;
+    }
   }
   const actions: Record<string, string> = {
     add: "加入相簿",
@@ -831,7 +925,13 @@ function Library() {
         }
         notice={
           <>
-            <Message text={notice} clear={() => notify("")} />
+            {!busy && notice && (
+              <Result
+                notice={notice}
+                dismiss={dismiss}
+                retry={() => void refresh()}
+              />
+            )}
             {session && groups.length > 0 && (
               <div className="summary date-groups">
                 <label>
@@ -875,25 +975,22 @@ function Library() {
                 </button>
               </div>
             )}
-            {session && !busy && syncNote && (
-              <div role="status" className="summary sync-note">
-                {syncNote}
-              </div>
-            )}
             {busy && (
-              <div className="strip">
-                <LoaderCircle className="spin" size={15} />
-                {busy}
-                {(busy.startsWith("載入") ||
-                  busy.startsWith("重新載入 ") ||
-                  busy.startsWith("核對日期不詳") ||
-                  busy.startsWith("核對可能") ||
-                  scanning) && (
-                  <button onClick={() => (stop.current = true)}>
-                    讀完本頁停止
-                  </button>
-                )}
-              </div>
+              <Progress
+                text={busy}
+                stop={
+                  busy.startsWith("載入") ||
+                  busy.includes("重新載入 ") ||
+                  busy.includes("核對日期不詳") ||
+                  busy.includes("核對可能") ||
+                  busy.startsWith("正在重新核對") ||
+                  scanning
+                    ? () => {
+                        stop.current = true;
+                      }
+                    : undefined
+                }
+              />
             )}
           </>
         }
@@ -1151,10 +1248,24 @@ function Library() {
       )}
       {session && sync && (
         <SyncDialog
-          initial={selected.size === 1 ? [...selected][0] : lastId.current}
+          initial={
+            notice?.retry?.remaining[0] ??
+            (selected.size === 1 ? [...selected][0] : lastId.current)
+          }
           photos={photos}
           albums={albums}
-          close={() => showSync(false)}
+          close={(checked) => {
+            showSync(false);
+            const plan = notice?.retry;
+            const id = checked?.info?.id;
+            if (id && plan?.remaining.includes(id)) {
+              const remaining = [
+                id,
+                ...plan.remaining.filter((key) => key !== id),
+              ];
+              void refresh(undefined, { ...plan, remaining }, checked);
+            }
+          }}
         />
       )}
       {editor && session && (
@@ -1170,7 +1281,7 @@ function Library() {
             void refresh({
               kind: "uncertain",
               ids: new Set([editor.photo.id]),
-              error,
+              error: error + " 請先核對，勿重送。",
             });
           }}
         />
