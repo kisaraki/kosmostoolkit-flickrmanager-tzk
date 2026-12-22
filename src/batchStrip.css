@@ -85,3 +85,32 @@
   padding: 2px 9px;
   font-size: 12px;
 }
+.batch-strip {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.batch-preview[aria-pressed="true"] {
+  border-color: #ff91ca;
+  box-shadow: inset 0 0 0 3px var(--selection);
+  background: #742049;
+}
+.batch-preview[aria-pressed="true"] small,
+.batch-preview[aria-pressed="true"] + .batch-drop {
+  background: #b90060;
+}
+.batch-preview[aria-pressed="true"] small::before {
+  content: "✓ ";
+}
+.range-ops button:first-child {
+  background: #b90060;
+  color: white;
+}
+
+.batch-strip .batch-ops {
+  width: 144px;
+  flex: none;
+  grid-template-columns: repeat(2, 1fr);
+}
+.batch-strip .range-ops {
+  grid-template-columns: 1fr;
+}

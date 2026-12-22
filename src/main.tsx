@@ -103,13 +103,8 @@ function Library() {
   function select(ids: Set<string>) {
     setBasket((prev) => selection(prev, ids, available, src));
   }
-  function drop(id?: string) {
-    setBasket((prev) => {
-      const next = new Map(prev);
-      if (id) next.delete(id);
-      else next.clear();
-      return next;
-    });
+  function drop(ids: Set<string>) {
+    setBasket((prev) => withoutPicks(prev, ids));
   }
   function resetAccount() {
     setCacheAccount("");

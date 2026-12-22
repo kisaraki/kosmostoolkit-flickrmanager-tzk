@@ -90,3 +90,12 @@ export function includeAdded(loaded: Photo[], added: Photo[]) {
   }
   return next;
 }
+
+// Use the complete insertion order, never the virtualized DOM window.
+export function stripRange(basket: Basket, anchor: string, end: string) {
+  const ids = [...basket.keys()];
+  const a = ids.indexOf(anchor);
+  const b = ids.indexOf(end);
+  if (a < 0 || b < 0) return new Set<string>();
+  return new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
+}

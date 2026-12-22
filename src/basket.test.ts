@@ -85,3 +85,39 @@ test("drafts accept local IDs only and batch titles follow the basket order", ()
   ]);
   assert.equal(numbered(" Trip ", 1, 120), "Trip 002");
 });
+
+import { stripRange } from "./basket";
+import { withoutPicks } from "./removal";
+test("filmstrip removal is inclusive, reversible and preserves other albums across virtual pages", () => {
+  const photos = Array.from({ length: 255 }, (_, n) => ({
+    ...a,
+    id: String(n + 1),
+  }));
+  const basket = selection(
+    both,
+    new Set(photos.map((p) => p.id)),
+    photos,
+    "33",
+  );
+  const forward = stripRange(basket, "2", "254");
+  assert.equal(forward.size, 253);
+  assert.deepEqual([...stripRange(basket, "254", "2")], [...forward]);
+  const remaining = withoutPicks(basket, forward);
+  assert.deepEqual([...remaining.keys()], ["1", "255"]);
+  assert.deepEqual(
+    [...sources(remaining)],
+    [
+      ["11", ["1"]],
+      ["33", ["255"]],
+    ],
+  );
+  assert.equal(basket.size, 255);
+});
+test("a stale endpoint never removes other picks and a single click covers only one", () => {
+  assert.deepEqual([...stripRange(both, "2", "2")], ["2"]);
+  for (const [a, b] of [
+    ["1", "3"],
+    ["3", "2"],
+  ])
+    assert.equal(stripRange(both, a, b).size, 0);
+});

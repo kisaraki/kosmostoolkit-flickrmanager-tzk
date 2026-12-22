@@ -5,7 +5,7 @@ on:
       tag:
         description: Release tag
         required: true
-        default: v0.6.3
+        default: v0.6.4
       checksums:
         description: SHA-256 of SHA256SUMS.txt
         required: true

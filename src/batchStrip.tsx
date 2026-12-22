@@ -2,14 +2,14 @@ import { CachedImage } from "./cachedImage";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Images, X } from "lucide-react";
 import { Modal } from "./shared";
-import type { Basket } from "./basket";
+import { stripRange, type Basket } from "./basket";
 import type { PhotoAction } from "./photoActions";
 import "./batchStrip.css";
 type Props = {
   basket: Basket;
   label: (key: string) => string;
   busy: boolean;
-  drop: (id?: string) => void;
+  drop: (ids: Set<string>) => void;
   run: (op: PhotoAction) => void;
 };
 export function BatchStrip({ basket, label, busy, drop, run }: Props) {
@@ -17,6 +17,77 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
   const picked = basket.get(preview);
   const rows = useMemo(() => [...basket.values()], [basket]);
   const rail = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLElement>(null);
+  const [range, mark] = useState<{ anchor: string; end: string } | null>(null);
+  const marked = useMemo(
+    () =>
+      range ? stripRange(basket, range.anchor, range.end) : new Set<string>(),
+    [range, basket],
+  );
+  const select = (id: string, extend: boolean) => {
+    mark({
+      anchor: extend && range && marked.size ? range.anchor : id,
+      end: id,
+    });
+  };
+  function remove(ids: Set<string>) {
+    if (busy || !ids.size) return;
+    drop(ids);
+    view("");
+    mark(null);
+  }
+  useLayoutEffect(() => {
+    if (!range) return;
+    if (!marked.size) {
+      mark(null);
+      return;
+    }
+    // Leave range mode when returning to the library, but not when scrolling
+    // unmounts the focused thumbnail in the virtual strip.
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && !strip.current?.contains(e.target))
+        mark(null);
+    };
+    const handleRange = (e: KeyboardEvent) => {
+      if (
+        document.querySelector("dialog[open]") ||
+        !["Escape", "Delete", "Backspace", "ArrowLeft", "ArrowRight"].includes(
+          e.key,
+        )
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        mark(null);
+        return;
+      }
+      if (busy || !marked.size || !range) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (!e.repeat) remove(marked);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const pos =
+          rows.findIndex((r) => r.photo.id === range.end) +
+          (e.key === "ArrowLeft" ? -1 : 1);
+        if (!rows[pos]) return;
+        select(rows[pos].photo.id, e.shiftKey);
+        const el = rail.current;
+        if (el)
+          el.scrollLeft = Math.max(
+            (pos + 1) * stride - el.clientWidth,
+            Math.min(pos * stride, el.scrollLeft),
+          );
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("keydown", handleRange, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      document.removeEventListener("keydown", handleRange, true);
+    };
+  }, [range, marked, busy, rows, drop]);
   const previous = useRef(0);
   const [windowRange, show] = useState({ start: 0, end: 32 });
   const stride = 100;
@@ -51,10 +122,17 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
       behavior: "smooth",
     });
   return (
-    <section className="batch-strip" aria-label="膠片批次作業區">
+    <section
+      ref={strip}
+      onKeyDown={(e) => {
+        if (e.key !== "?" && e.key !== "F1") e.stopPropagation();
+      }}
+      className="batch-strip"
+      aria-label="膠片批次作業區"
+    >
       <div className="batch-count">
         <strong>膠片批次作業區</strong>
-        <span>{rows.length.toLocaleString()} 張</span>
+        <span aria-live="polite">{rows.length.toLocaleString()} 張</span>
       </div>
       <button
         title="向左瀏覽較早加入的照片"
@@ -79,10 +157,26 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
               >
                 <button
                   className="batch-preview"
-                  aria-label={"預覽作業區照片 " + (p.title || p.id)}
-                  title={(p.title || p.id) + " · " + label(source)}
+                  aria-pressed={marked.has(p.id)}
+                  aria-label={"選取作業區照片 " + (p.title || p.id)}
+                  title={
+                    (p.title || p.id) +
+                    " · " +
+                    label(source) +
+                    " · Shift 連選，雙擊預覽"
+                  }
                   disabled={busy}
-                  onClick={() => view(p.id)}
+                  onClick={(e) => select(p.id, e.shiftKey)}
+                  onDoubleClick={(e) => {
+                    if (!e.shiftKey) view(p.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      view(p.id);
+                    }
+                  }}
                 >
                   {p.thumb ? (
                     <CachedImage alt="" loading="lazy" src={p.thumb} />
@@ -94,9 +188,19 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
                 <button
                   className="batch-drop"
                   disabled={busy}
-                  title="移出作業區，保留照片"
-                  aria-label={"移出作業區 " + (p.title || p.id)}
-                  onClick={() => drop(p.id)}
+                  title={
+                    marked.has(p.id)
+                      ? "移出選取的 " + marked.size + " 張，保留原檔"
+                      : "移出這一張，保留原檔"
+                  }
+                  aria-label={
+                    marked.has(p.id)
+                      ? "移出選取的 " + marked.size + " 張"
+                      : "移出作業區 " + (p.title || p.id)
+                  }
+                  onClick={() =>
+                    remove(marked.has(p.id) ? marked : new Set([p.id]))
+                  }
                 >
                   <X size={11} />
                 </button>
@@ -114,37 +218,55 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
       >
         <ChevronRight size={16} />
       </button>
-      <div className="batch-ops">
-        <button
-          title="修改作業區照片的 Flickr 標題（F2）"
-          disabled={!rows.length || busy}
-          onClick={() => run("rename")}
-        >
-          更名
-        </button>
-        <button
-          title="逐張編輯原檔的 EXIF，可只保留本機副本"
-          disabled={!rows.length || busy}
-          onClick={() => run("exif")}
-        >
-          EXIF
-        </button>
-        <button
-          title="核對作業區全部照片後才可永久刪除"
-          className="danger"
-          disabled={!rows.length || busy}
-          onClick={() => run("delete")}
-        >
-          刪除照片
-        </button>
-        <button
-          title="清空作業區，不刪除照片"
-          disabled={!rows.length || busy}
-          onClick={() => drop()}
-        >
-          清空
-        </button>
-      </div>
+      {marked.size ? (
+        <div className="batch-ops range-ops">
+          <button
+            title="只取消這段選片，不會刪除 Flickr 照片或解除相簿"
+            disabled={busy}
+            onClick={() => remove(marked)}
+          >
+            移出 {marked.size} 張
+          </button>
+          <button
+            title="取消範圍，保留作業區全部照片（Esc）"
+            onClick={() => mark(null)}
+          >
+            取消連選
+          </button>
+        </div>
+      ) : (
+        <div className="batch-ops">
+          <button
+            title="修改作業區照片的 Flickr 標題（F2）"
+            disabled={!rows.length || busy}
+            onClick={() => run("rename")}
+          >
+            更名
+          </button>
+          <button
+            title="逐張編輯原檔的 EXIF，可只保留本機副本"
+            disabled={!rows.length || busy}
+            onClick={() => run("exif")}
+          >
+            EXIF
+          </button>
+          <button
+            title="核對作業區全部照片後才可永久刪除"
+            className="danger"
+            disabled={!rows.length || busy}
+            onClick={() => run("delete")}
+          >
+            刪除照片
+          </button>
+          <button
+            title="清空作業區，不刪除照片"
+            disabled={!rows.length || busy}
+            onClick={() => remove(new Set(basket.keys()))}
+          >
+            清空
+          </button>
+        </div>
+      )}
       {picked && (
         <Modal title="膠片批次作業區" close={() => view("")}>
           <div className="photo-identity">
@@ -163,8 +285,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
             <button
               title="只取消這張選片，保留原檔"
               onClick={() => {
-                drop(preview);
-                view("");
+                remove(new Set([preview]));
               }}
             >
               移出作業區
