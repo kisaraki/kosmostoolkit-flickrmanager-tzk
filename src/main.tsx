@@ -555,11 +555,12 @@ function Library() {
     : from === "@origins"
       ? [...groupsBySource]
       : [[from, [...selected]]];
+  const showDetach = mode === "add" || (mode === "create" && !draftTarget);
   const canDetach =
-    mode === "add" &&
+    showDetach &&
     autoAlbums.length === 1 &&
     to !== autoAlbums[0].id &&
-    draftTarget?.title.trim() !== "自動上傳";
+    (!creating || title.trim() !== "自動上傳");
   const autoSource = canDetach && detach ? autoAlbums[0] : undefined;
   const applying = useRef(false);
   async function apply(removal?: Origins) {
@@ -647,7 +648,10 @@ function Library() {
         commitAlbum(plan, ids);
         setNotice({
           text: autoSource
-            ? "已核實加入 " + ids.size + " 張，並解除其中的「自動上傳」歸屬。"
+            ? (creating ? "已建立「" + title + "」，" : "") +
+              "已核實加入 " +
+              ids.size +
+              " 張，並解除其中的「自動上傳」歸屬。"
             : removal
               ? "已核實解除 " +
                 ids.size +
@@ -1639,7 +1643,11 @@ function Library() {
                       value={draftTarget?.title ?? albumTitle}
                       disabled={!!draftTarget}
                       maxLength={255}
-                      onChange={(e) => nameAlbum(e.target.value)}
+                      onChange={(e) => {
+                        nameAlbum(e.target.value);
+                        if (e.target.value.trim() === "自動上傳")
+                          setDetach(false);
+                      }}
                     />
                   </label>
                   <label>
@@ -1671,20 +1679,24 @@ function Library() {
                     />
                   )}
                   <p>
-                    {mode === "move" || autoSource
+                    {autoSource
                       ? "將建立 Flickr 相簿並加入全部 " +
                         selected.size +
-                        " 張照片。核實全數加入後才解除來源。"
-                      : "將加入全部 " +
-                        selected.size +
-                        " 張已選照片，保留原有相簿歸屬。"}
+                        " 張照片。其他相簿歸屬不變。"
+                      : mode === "move"
+                        ? "將建立 Flickr 相簿並加入全部 " +
+                          selected.size +
+                          " 張照片。核實全數加入後才解除來源。"
+                        : "將加入全部 " +
+                          selected.size +
+                          " 張已選照片，保留原有相簿歸屬。"}
                   </p>
                   {albums.some((a) => a.title === title) && (
                     <p className="risk">已有同名相簿，會另外建立一本。</p>
                   )}
                 </>
               )}
-              {mode === "add" && (
+              {showDetach && (
                 <>
                   <label className="detach">
                     <input

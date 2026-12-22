@@ -647,6 +647,12 @@ mod basket_tests {
         let other = Destination::Existing { id: "22".into() };
         let same = Destination::Existing { id: a.id.clone() };
         let one = std::slice::from_ref(&a);
+        let create = |title: &str| Destination::Create {
+            title: title.into(),
+            description: String::new(),
+        };
+        assert!(automatic_source("add", Some(&create("旅行")), "11", one).is_ok());
+        assert!(automatic_source("add", Some(&create(" 自動上傳 ")), "11", one).is_err());
         assert!(automatic_source("add", Some(&other), "11", one).is_ok());
         assert!(automatic_source("move", Some(&other), "11", one).is_err());
         assert!(automatic_source("add", Some(&same), "11", one).is_err());
