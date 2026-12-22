@@ -1,0 +1,75 @@
+dialog:has(.helpGuide) {
+  width: min(920px, 94vw);
+}
+.helpGuide {
+  display: grid;
+  grid-template-columns: minmax(158px, 26%) 1fr;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  height: min(640px, 70vh);
+  margin-top: 14px;
+}
+.helpGuide input,
+.helpGuide footer {
+  grid-column: 1/-1;
+}
+.helpGuide nav,
+.helpGuide article {
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.helpGuide nav button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  text-align: left;
+  height: auto;
+  white-space: normal;
+  padding: 8px;
+}
+.helpGuide nav span {
+  opacity: 0.75;
+}
+.helpGuide nav button[aria-current="true"] {
+  border-color: #ff0084;
+  background: #55213d;
+  color: white;
+}
+.helpGuide article {
+  padding: 0 14px;
+}
+.helpGuide article h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.helpGuide article p {
+  color: #b6dbff;
+  line-height: 1.65;
+}
+.helpGuide dl div {
+  padding: 12px 0;
+  border-top: 1px solid #505055;
+}
+.helpGuide dt {
+  font-weight: 650;
+  color: #ff93c9;
+  font-size: 14px;
+}
+.helpGuide dd {
+  margin: 4px 0 0;
+  line-height: 1.6;
+}
+.helpGuide dd + dd {
+  color: #bec1c8;
+}
+.helpGuide footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.helpGuide footer span {
+  margin-right: auto;
+}

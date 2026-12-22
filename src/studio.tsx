@@ -1,3 +1,4 @@
+import { HelpDialog } from "./helpDialog";
 import { CachedImage } from "./cachedImage";
 import {
   useState,
@@ -26,6 +27,7 @@ import {
   Images,
   Star,
   Keyboard,
+  CircleHelp,
   Search,
   ImageOff,
   X,
@@ -714,8 +716,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           >
             <PanelRight size={17} />
           </Tool>
-          <Tool label="鍵盤快捷鍵與操作說明 (?)" click={() => tips(true)}>
-            <Keyboard size={18} />
+          <Tool
+            label={
+              local ? "鍵盤快捷鍵與操作說明 (?)" : "HELP 使用說明 (? / F1)"
+            }
+            click={() => tips(true)}
+          >
+            {local ? <Keyboard size={18} /> : <CircleHelp size={18} />}
           </Tool>
         </div>
       </header>
@@ -1433,7 +1440,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           </div>
         </div>
       )}
-      {help && (
+      {help && !local && <HelpDialog close={() => tips(false)} />}
+      {help && local && (
         <Modal title="瀏覽與選片" close={() => tips(false)}>
           <dl className="keylist">
             {[

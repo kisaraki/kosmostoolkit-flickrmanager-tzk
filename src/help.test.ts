@@ -1,0 +1,26 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseHelp, searchHelp } from "./help.ts";
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const sections = parseHelp(readme);
+test("README help has complete, distinct controls and principles", () => {
+  assert.equal(readme.match(/<!-- HELP:(START|END) -->/g)?.length, 2);
+  assert.equal(sections.length, 12);
+  for (const [i, s] of sections.entries()) {
+    assert.ok(s.title.startsWith(String(i + 1).padStart(2, "0")));
+    assert.ok(s.principle && s.rows.length);
+    assert.equal(new Set(s.rows.map((r) => r[0])).size, s.rows.length);
+    for (const row of s.rows) {
+      assert.equal(row.length, 3);
+      assert.ok(row.every(Boolean));
+    }
+  }
+  assert.deepEqual(parseHelp(readme.replaceAll("\n", "\r\n")), sections);
+});
+test("HELP filters across control, category and impact", () => {
+  assert.deepEqual(searchHelp(sections, "  "), sections);
+  assert.ok(searchHelp(sections, "exif  200")[0].title.includes("EXIF"));
+  assert.ok(searchHelp(sections, "解除 202")[0].title.startsWith("07"));
+  assert.deepEqual(searchHelp(sections, "無此項目xyz"), []);
+});
