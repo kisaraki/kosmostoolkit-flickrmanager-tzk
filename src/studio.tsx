@@ -1,3 +1,4 @@
+import appIcon from "../icon.svg";
 import { HelpDialog } from "./helpDialog";
 import { CachedImage } from "./cachedImage";
 import {
@@ -11,7 +12,6 @@ import {
 import { Compare, usePreview } from "./compare";
 import {
   Aperture,
-  GalleryHorizontalEnd,
   LayoutGrid,
   List,
   Columns2,
@@ -176,6 +176,7 @@ function Rating({
       <span>星等</span>
       {[1, 2, 3, 4, 5].map((n) => (
         <button
+          title={"設定手動星等為 " + n + " 星，不改原檔"}
           disabled={disabled}
           aria-label={n + " 星"}
           key={n}
@@ -650,7 +651,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             {local ? (
               <Aperture size={24} />
             ) : (
-              <GalleryHorizontalEnd size={24} />
+              <img src={appIcon} width={28} height={28} alt="" />
             )}
           </span>
           <strong>{local ? "Frame Jury" : "tzKflickrmanager"}</strong>
@@ -786,6 +787,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   <span>點選可瀏覽，取消勾選即可移出</span>
                   <div className="grow" />
                   <button
+                    title="返回快速篩選前的範圍"
                     disabled={busy}
                     onClick={() => library.switchTo("all")}
                   >
@@ -878,15 +880,24 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               <Search size={32} />
               <strong>沒有符合條件的照片</strong>
               {ranked ? (
-                <button disabled={busy} onClick={p.clearResults}>
+                <button
+                  title="取消篩選並查看所有評審結果"
+                  disabled={busy}
+                  onClick={p.clearResults}
+                >
                   顯示全部評審結果
                 </button>
               ) : library.subset !== "all" ? (
-                <button disabled={busy} onClick={() => library.switchTo("all")}>
+                <button
+                  title="返回快速篩選前的瀏覽範圍"
+                  disabled={busy}
+                  onClick={() => library.switchTo("all")}
+                >
                   取消快速篩選
                 </button>
               ) : (
                 <button
+                  title="取消標題及星等篩選"
                   disabled={busy}
                   onClick={() => alter({ text: "", min: 0 })}
                 >
@@ -951,6 +962,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 </div>
               </div>
               <button
+                title="瀏覽上一張照片"
                 className="prev"
                 disabled={index === 0 || busy}
                 aria-label="上一張"
@@ -959,6 +971,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <ChevronLeft size={24} />
               </button>
               <button
+                title="瀏覽下一張照片"
                 className="next"
                 disabled={index === items.length - 1 || busy}
                 aria-label="下一張"
@@ -975,6 +988,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <b>{label}</b>
                 {!ranked && (
                   <button
+                    title="切換目前照片的選取狀態（空白鍵）"
                     disabled={busy}
                     onClick={() => pick(index, true)}
                     className={active ? "mark" : ""}
@@ -1020,6 +1034,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       onContextMenu={(e) => context(e, n)}
                     >
                       <button
+                        title={name + " · 雙擊看單張，右鍵開啟操作選單"}
                         className="photo"
                         aria-label={name}
                         aria-pressed={checked}
@@ -1042,6 +1057,11 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       )}
                       {!ranked && (
                         <button
+                          title={
+                            checked
+                              ? "取消選取，保留原檔"
+                              : "將這張照片加入選取"
+                          }
                           className="tick"
                           disabled={busy}
                           aria-label={
@@ -1151,7 +1171,11 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   >
                     <ZoomOut size={15} />
                   </Tool>
-                  <button className="plain" onClick={() => magnify(1)}>
+                  <button
+                    title="將預覽縮放重設為符合視窗"
+                    className="plain"
+                    onClick={() => magnify(1)}
+                  >
                     {zoom === 1 ? "符合視窗" : zoom + "×"}
                   </button>
                   <Tool
@@ -1308,6 +1332,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           (item && (
             <div className="filmrow">
               <button
+                title="瀏覽上一張"
                 className="filmarrow"
                 disabled={busy || destination(-1) === index}
                 aria-label="膠卷上一張"
@@ -1354,6 +1379,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 ))}
               </div>
               <button
+                title="瀏覽下一張"
                 className="filmarrow"
                 disabled={busy || destination(1) === index}
                 aria-label="膠卷下一張"
@@ -1379,41 +1405,52 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             style={{ left: menu.x, top: menu.y }}
             onClick={() => pop(null)}
           >
-            <button onClick={open}>
+            <button title="切換單張及瀏覽畫面（Enter）" onClick={open}>
               {reviewing ? "回到瀏覽" : "單張檢視"}
               <kbd>Enter</kbd>
             </button>
             {items.length >= 2 && (
-              <button onClick={enterCompare}>
+              <button title="切換左右雙張比較（C）" onClick={enterCompare}>
                 {comparing ? "退出比較" : "雙張比較"}
                 <kbd>C</kbd>
               </button>
             )}
             {!ranked && (
               <>
-                <button onClick={() => pick(index, true)}>
+                <button
+                  title="切換這張照片的選取狀態"
+                  onClick={() => pick(index, true)}
+                >
                   {active ? "取消這張" : "加入選取"}
                   <kbd>Space</kbd>
                 </button>
                 {!only && (
-                  <button onClick={chooseAll}>
+                  <button
+                    title="選取目前篩選結果，包括其他分頁"
+                    onClick={chooseAll}
+                  >
                     全選篩選結果<kbd>⌘ / Ctrl A</kbd>
                   </button>
                 )}
                 {!only && (
-                  <button onClick={reverse}>
+                  <button title="交換篩選範圍內的勾選狀態" onClick={reverse}>
                     反向選取<kbd>⌘ / Ctrl I</kbd>
                   </button>
                 )}
               </>
             )}
-            <button disabled={emptyBasket} onClick={() => flag(item.id)}>
+            <button
+              title="切換手動待複核旗標，與雲端核實無關"
+              disabled={emptyBasket}
+              onClick={() => flag(item.id)}
+            >
               {flagTitle}
               <kbd>P</kbd>
             </button>
             {p.onPhotoAction &&
               photoCommands.map(([op, Icon, , key]) => (
                 <button
+                  title={actionNames[op] + " · 請核對作業區範圍"}
                   key={op}
                   className={
                     op === "rename"
@@ -1432,7 +1469,12 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 </button>
               ))}
             {p.openDetails && (
-              <button onClick={() => p.openDetails?.(item, index)}>
+              <button
+                title={
+                  local ? "查看這張照片的評分細節" : "在瀏覽器查看這張照片"
+                }
+                onClick={() => p.openDetails?.(item, index)}
+              >
                 {local ? "評分明細" : "在 Flickr 開啟"}
               </button>
             )}

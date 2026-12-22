@@ -173,9 +173,12 @@ export function RemoveDialog({
         </>
       )}
       <div className="buttons">
-        <button onClick={close}>取消</button>
+        <button title="取消此步驟並返回" onClick={close}>
+          取消
+        </button>
         {error && (
           <button
+            title="接續查詢未完成的照片歸屬"
             onClick={() => {
               fail("");
               retry((n) => n + 1);
@@ -184,9 +187,21 @@ export function RemoveDialog({
             繼續比對
           </button>
         )}
-        {preview && <button onClick={() => confirm(false)}>返回</button>}
+        {preview && (
+          <button
+            title="回到上一步，暫不送出變更"
+            onClick={() => confirm(false)}
+          >
+            返回
+          </button>
+        )}
         {ready && options.length > 0 && (
           <button
+            title={
+              preview
+                ? "只解除已比對相符的照片，保留原檔"
+                : "核對來源、符合張數及保留張數"
+            }
             className="cta"
             disabled={!valid}
             onClick={() => (preview ? submit(groups) : confirm(true))}

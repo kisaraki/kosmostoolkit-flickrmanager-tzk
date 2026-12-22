@@ -57,6 +57,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
         <span>{rows.length.toLocaleString()} 張</span>
       </div>
       <button
+        title="向左瀏覽較早加入的照片"
         className="plain"
         aria-label="向左捲動作業區"
         disabled={!rows.length}
@@ -105,6 +106,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
         )}
       </div>
       <button
+        title="向右瀏覽後加入的照片"
         className="plain"
         aria-label="向右捲動作業區"
         disabled={!rows.length}
@@ -113,13 +115,22 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
         <ChevronRight size={16} />
       </button>
       <div className="batch-ops">
-        <button disabled={!rows.length || busy} onClick={() => run("rename")}>
+        <button
+          title="修改作業區照片的 Flickr 標題（F2）"
+          disabled={!rows.length || busy}
+          onClick={() => run("rename")}
+        >
           更名
         </button>
-        <button disabled={!rows.length || busy} onClick={() => run("exif")}>
+        <button
+          title="逐張編輯原檔的 EXIF，可只保留本機副本"
+          disabled={!rows.length || busy}
+          onClick={() => run("exif")}
+        >
           EXIF
         </button>
         <button
+          title="核對作業區全部照片後才可永久刪除"
           className="danger"
           disabled={!rows.length || busy}
           onClick={() => run("delete")}
@@ -150,6 +161,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
           </div>
           <div className="buttons">
             <button
+              title="只取消這張選片，保留原檔"
               onClick={() => {
                 drop(preview);
                 view("");
@@ -157,7 +169,9 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
             >
               移出作業區
             </button>
-            <button onClick={() => view("")}>關閉</button>
+            <button title="關閉此視窗" onClick={() => view("")}>
+              關閉
+            </button>
           </div>
         </Modal>
       )}

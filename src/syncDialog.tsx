@@ -127,6 +127,7 @@ export function SyncDialog({
         <div className="buttons">
           {result?.info && (
             <button
+              title="前往 Flickr 查看這張照片"
               type="button"
               disabled={busy}
               onClick={() =>
@@ -136,7 +137,12 @@ export function SyncDialog({
               開啟 Flickr
             </button>
           )}
-          <button type="submit" disabled={!id || busy} className="cta">
+          <button
+            title="唯讀比對 Flickr 最新資料，不重送變更"
+            type="submit"
+            disabled={!id || busy}
+            className="cta"
+          >
             {busy ? "正在核對…" : result ? "重新查詢" : "查詢 Flickr"}
           </button>
         </div>

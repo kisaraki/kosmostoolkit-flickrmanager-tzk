@@ -68,6 +68,7 @@ export function DraftAlbum({
           </p>
           {!creating && (
             <button
+              title="選擇封面並在 Flickr 建立相簿"
               disabled={name !== old || !count || !canWrite}
               onClick={publish}
             >
@@ -87,12 +88,19 @@ export function DraftAlbum({
       )}
       <div className="buttons">
         {!creating && !removing && (
-          <button className="danger" onClick={() => remove(true)}>
+          <button
+            title="只移除本機空相簿"
+            className="danger"
+            onClick={() => remove(true)}
+          >
             移除空相簿
           </button>
         )}
-        <button onClick={close}>取消</button>
+        <button title="取消此步驟並返回" onClick={close}>
+          取消
+        </button>
         <button
+          title={removing ? "移除本機相簿名稱" : "儲存本機相簿名稱"}
           className={removing ? "danger" : "cta"}
           disabled={!removing && !ok}
           onClick={submit}

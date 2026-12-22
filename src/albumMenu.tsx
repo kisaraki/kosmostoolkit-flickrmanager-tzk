@@ -85,15 +85,25 @@ export function AlbumMenu({
         }}
       >
         <strong>{album.title}</strong>
-        <button onClick={create}>
+        <button
+          title="先在本機保存名稱，加入照片後建立雲端相簿"
+          onClick={create}
+        >
           <Folder size={14} />
           新增空相簿
         </button>
-        <button onClick={() => choose("rename")}>
+        <button
+          title="修改相簿名稱，保留照片標題"
+          onClick={() => choose("rename")}
+        >
           <Pencil size={14} />
           相簿更名
         </button>
-        <button className="danger" onClick={() => choose("remove")}>
+        <button
+          title="選擇只移除相簿，或同時永久刪除照片"
+          className="danger"
+          onClick={() => choose("remove")}
+        >
           <Trash2 size={14} />
           刪除相簿
         </button>
@@ -325,6 +335,7 @@ export function AlbumMenu({
         <div className="buttons">
           {busy && canStop ? (
             <button
+              title="停止處理後面的照片，已完成的操作不會撤銷"
               disabled={stopping}
               onClick={() => {
                 stop(true);
@@ -337,11 +348,24 @@ export function AlbumMenu({
               停止後續處理
             </button>
           ) : (
-            <button disabled={!!busy} onClick={dismiss}>
+            <button
+              title="取消此步驟並返回"
+              disabled={!!busy}
+              onClick={dismiss}
+            >
               取消
             </button>
           )}
           <button
+            title={
+              !allowed
+                ? "重新授權以繼續操作"
+                : editing
+                  ? "儲存新的相簿名稱"
+                  : purge
+                    ? "核對刪除範圍，永久刪除無法復原"
+                    : "移除整本相簿，保留照片"
+            }
             className={
               allowed && (mode === "remove" || preview) ? "delete-final" : "cta"
             }

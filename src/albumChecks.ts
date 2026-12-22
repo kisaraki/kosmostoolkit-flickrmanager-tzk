@@ -8,6 +8,10 @@ export type AlbumIntent = {
   to: string;
   ids: Set<string>;
   remaining: string[];
+  confirmed?: Set<string>;
+  roundsUsed?: number;
+  skipped?: Set<string>;
+  cause?: string;
   title: string;
 };
 export type Membership = {
@@ -86,5 +90,37 @@ export async function recheck(
     problem,
     failure,
     pending: remaining.length ? { ...plan, remaining } : undefined,
+  };
+}
+
+// The receipt, not the last progress notification, identifies what was sent.
+export type CleanupReceipt = {
+  matched: string[];
+  attempted: number;
+  target_confirmed: boolean;
+  pending: string[];
+};
+export function resumeCleanup(
+  plan: AlbumIntent,
+  state: CleanupReceipt,
+  retries: number,
+  cause: string,
+) {
+  const skipped = new Set(state.matched.slice(state.attempted));
+  const pending = new Set(state.pending);
+  const confirmed = new Set<string>();
+  if (state.target_confirmed) {
+    for (const id of plan.ids)
+      if (!pending.has(id) && !skipped.has(id)) confirmed.add(id);
+  }
+  return {
+    ...plan,
+    // When the target gate failed no removal was sent. Only check addition.
+    mode: state.target_confirmed ? "move" : "add",
+    remaining: state.target_confirmed ? [...pending] : [...plan.ids],
+    roundsUsed: Math.min(4, 1 + retries + Number(state.attempted > 0)),
+    skipped,
+    confirmed,
+    cause,
   };
 }

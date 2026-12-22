@@ -54,7 +54,11 @@ export function Dates({
         value={range[1]}
         onChange={(e) => onChange([range[0], e.target.value])}
       />
-      <button className="plain" onClick={() => onChange(["", ""])}>
+      <button
+        title="取消起訖時間限制"
+        className="plain"
+        onClick={() => onChange(["", ""])}
+      >
         清除日期
       </button>
       {range[0] && range[1] && range[0] > range[1] && (
@@ -76,6 +80,7 @@ export function Pages({
   return (
     <div className="pager">
       <button
+        title="顯示上一頁"
         aria-label="上一頁"
         disabled={page <= 1}
         onClick={() => go(page - 1)}
@@ -84,6 +89,7 @@ export function Pages({
       </button>
       {page} / {n}
       <button
+        title="顯示下一頁"
         aria-label="下一頁"
         disabled={page >= n}
         onClick={() => go(page + 1)}
@@ -118,7 +124,12 @@ export function Modal({
     >
       <div className="row">
         <h2>{title}</h2>
-        <button aria-label="關閉" disabled={locked} onClick={close}>
+        <button
+          title="關閉對話框（Esc）"
+          aria-label="關閉"
+          disabled={locked}
+          onClick={close}
+        >
           <X size={16} />
         </button>
       </div>
@@ -246,7 +257,12 @@ export function Message({ text, clear }: { text: string; clear: () => void }) {
   return text ? (
     <div className="note" role="status">
       <span>{text}</span>
-      <button className="plain" aria-label="關閉提示" onClick={clear}>
+      <button
+        title="收起這則訊息"
+        className="plain"
+        aria-label="關閉提示"
+        onClick={clear}
+      >
         <X size={14} />
       </button>
     </div>

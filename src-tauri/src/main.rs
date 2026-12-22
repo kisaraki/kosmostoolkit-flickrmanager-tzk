@@ -5,7 +5,7 @@ use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
     edits::Info,
     metadata::{Draft, Fields, Preview, Saved},
-    Access, Album, AlbumProgress, Api, Photo, Result,
+    Access, Album, AlbumProgress, Api, AutoCleanup, Photo, Result,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -94,6 +94,8 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
 // state with the result so that a delayed event cannot suppress verification.
 #[derive(serde::Serialize, Debug)]
 struct AlbumReceipt {
+    cleanup: Option<AutoCleanup>,
+    retries: usize,
     created: Option<String>,
     error: Option<String>,
 }
@@ -101,9 +103,13 @@ fn record_album(
     send: impl Fn(AlbumProgress),
     run: impl FnOnce(&dyn Fn(AlbumProgress)) -> Result<()>,
 ) -> Result<AlbumReceipt> {
+    let retries = std::cell::Cell::new(0);
     let writing = std::cell::Cell::new(false);
     let created = std::cell::RefCell::new(None);
     let outcome = run(&|event| {
+        if event.retry {
+            retries.set(retries.get() + 1);
+        }
         if event.writing {
             writing.set(true);
         }
@@ -117,6 +123,8 @@ fn record_album(
         return Err("尚未送出相簿變更。".into());
     }
     Ok(AlbumReceipt {
+        cleanup: None,
+        retries: retries.get(),
         created: created.into_inner(),
         error: outcome.err(),
     })
@@ -320,7 +328,8 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
-        record_album(
+        let mut cleanup = detach_auto.as_ref().map(|_| AutoCleanup::default());
+        let mut receipt = record_album(
             |event| {
                 let _ = on_progress.send(event);
             },
@@ -335,18 +344,39 @@ async fn apply_batch(
                     let album = automatic_source(&mode, target.as_ref(), source, &index)?;
                     let matched = lib.api()?.automatic_matches(album, &ids, &|text| {
                         report(AlbumProgress {
+                            retry: false,
                             text,
                             created: None,
                             writing: false,
                         })
                     })?;
+                    if let Some(state) = &mut cleanup {
+                        state.matched.clone_from(&matched);
+                    }
                     if !matched.is_empty() {
                         origins.push((source.clone(), matched));
                     }
                 }
                 let removes: usize = origins
                     .iter()
-                    .map(|(_, part)| part.len().div_ceil(50) + 1)
+                    .map(|(from, part)| {
+                        let reads = if detach_auto.is_some() {
+                            index
+                                .iter()
+                                .find(|a| &a.id == from)
+                                .map(|a| {
+                                    part.len().min(
+                                        a.count.saturating_add(a.videos.unwrap_or(0)).div_ceil(500)
+                                            as usize,
+                                    )
+                                })
+                                .unwrap_or(1)
+                                .max(1)
+                        } else {
+                            1
+                        };
+                        part.len().div_ceil(50) + reads
+                    })
                     .sum();
                 for (from, part) in &origins {
                     if detach_auto.is_some() {
@@ -383,6 +413,9 @@ async fn apply_batch(
                             (id, regular)
                         }
                     };
+                    if let Some(state) = &mut cleanup {
+                        state.target_confirmed = true;
+                    }
                     if lib.source == SOURCE && regular {
                         for id in &ids {
                             lib.ids.remove(id);
@@ -393,16 +426,22 @@ async fn apply_batch(
                     }
                 }
                 for (i, (from, part)) in origins.iter().enumerate() {
-                    if detach_auto.is_some() {
-                        lib.api()?.confirm_automatic(from)?;
+                    if let Some(state) = &mut cleanup {
+                        let album = index
+                            .iter()
+                            .find(|a| a.id == *from)
+                            .ok_or("找不到自動上傳相簿")?;
+                        lib.api()?.detach_automatic(album, state, report)?;
+                    } else {
+                        report(AlbumProgress {
+                            retry: false,
+                            text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
+                            created: None,
+                            writing: false,
+                        });
+                        lib.api()?
+                            .change("remove", from, "", part, &index, report)?;
                     }
-                    report(AlbumProgress {
-                        text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
-                        created: None,
-                        writing: false,
-                    });
-                    lib.api()?
-                        .change("remove", from, "", part, &index, report)?;
                     if *from == lib.source {
                         for id in part {
                             lib.ids.remove(id);
@@ -411,7 +450,9 @@ async fn apply_batch(
                 }
                 Ok(())
             },
-        )
+        )?;
+        receipt.cleanup = cleanup;
+        Ok(receipt)
     })
     .await
 }
@@ -620,11 +661,13 @@ mod basket_tests {
             |_| {},
             |report| {
                 report(AlbumProgress {
+                    retry: false,
                     text: "send".into(),
                     created: None,
                     writing: true,
                 });
                 report(AlbumProgress {
+                    retry: true,
                     text: "read".into(),
                     created: Some("33".into()),
                     writing: false,
@@ -633,6 +676,7 @@ mod basket_tests {
             },
         )
         .unwrap();
+        assert_eq!(after.retries, 1);
         assert_eq!(after.created.as_deref(), Some("33"));
         assert_eq!(after.error.as_deref(), Some("delayed"));
     }

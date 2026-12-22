@@ -93,7 +93,9 @@ export function Updates({
           <p>作者　KOSMOS TOOLKIT TZK</p>
           <p>版本　v{current || "…"}</p>
           <div className="buttons">
-            <button onClick={() => showAbout(false)}>關閉</button>
+            <button title="關閉此視窗" onClick={() => showAbout(false)}>
+              關閉
+            </button>
           </div>
         </Modal>
       )}
@@ -136,6 +138,7 @@ export function Updates({
           )}
           <div className="buttons">
             <button
+              title="開啟 macOS 和 Windows 下載頁"
               disabled={locked}
               onClick={() =>
                 void invoke("open_download_page").catch((e) =>
@@ -146,6 +149,7 @@ export function Updates({
               下載頁
             </button>
             <button
+              title="查詢最新版本，不會立即安裝"
               disabled={phase !== "idle"}
               onClick={() => void check(false)}
             >
@@ -154,6 +158,7 @@ export function Updates({
             </button>
             {next && (
               <button
+                title="安裝已驗證的版本並重新啟動，請先記下選片"
                 className="cta"
                 disabled={connected || phase !== "idle"}
                 onClick={() => void install(next)}

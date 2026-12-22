@@ -24,3 +24,8 @@ test("HELP filters across control, category and impact", () => {
   assert.ok(searchHelp(sections, "解除 202")[0].title.startsWith("07"));
   assert.deepEqual(searchHelp(sections, "無此項目xyz"), []);
 });
+test("HELP explains sync, review flags, verification and indexing together", () => {
+  for (const term of ["同步", "索引", "核實", "待複核", "未送出解除", "四輪"]) {
+    assert.ok(searchHelp(sections, term).some((s) => s.title.startsWith("10")));
+  }
+});

@@ -312,6 +312,14 @@ impl Api {
         send: &dyn Fn(String),
     ) -> Result<Vec<String>> {
         self.confirm_automatic(&album.id)?;
+        self.match_members(album, ids, send)
+    }
+    pub(crate) fn match_members(
+        &mut self,
+        album: &Album,
+        ids: &[String],
+        send: &dyn Fn(String),
+    ) -> Result<Vec<String>> {
         if super::prefer_contexts(album, ids.len()) {
             let mut found = Vec::new();
             for (n, id) in ids.iter().enumerate() {

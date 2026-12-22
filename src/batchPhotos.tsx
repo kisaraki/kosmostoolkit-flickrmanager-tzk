@@ -196,6 +196,7 @@ export function BatchPhotos({
         <div className="buttons">
           {busy ? (
             <button
+              title="停止處理後面的照片，已完成的操作不會撤銷"
               onClick={() => {
                 stop.current = true;
               }}
@@ -203,9 +204,20 @@ export function BatchPhotos({
               停止後續處理
             </button>
           ) : (
-            <button onClick={close}>取消</button>
+            <button title="取消此步驟並返回" onClick={close}>
+              取消
+            </button>
           )}
           <button
+            title={
+              !allowed
+                ? "重新授權以繼續"
+                : !ready
+                  ? "讀取雲端版本，尚不變更照片"
+                  : deleting
+                    ? "永久刪除作業區照片，無法復原"
+                    : "依作業區順序更新 Flickr 標題"
+            }
             className={deleting && ready ? "delete-final" : "cta"}
             disabled={
               !!busy || (allowed && (!ready ? used + estimate > 3000 : !valid))

@@ -386,6 +386,7 @@ impl Api {
             text: "已建立相簿，正在核對封面及相片…".into(),
             created: Some(id.clone()),
             writing: false,
+            retry: false,
         });
         self.execute("create", "", &id, ids, &[], report)
             .map_err(|e| format!("已建立「{title}」，請勿重複新增。{e}"))?;
@@ -410,6 +411,54 @@ impl Api {
             return Err(format!("本批需要 {calls} 次寫入及額外讀回核對，程式本小時剩餘 {left} 次。尚未更動相簿，請減少張數或稍後再試。"));
         }
         self.execute(mode, from, to, ids, albums, report)
+    }
+    fn remove_chunk(&mut self, from: &str, chunk: &[String]) -> Result<()> {
+        self.call(
+            "flickr.photosets.removePhotos",
+            true,
+            &[("photoset_id", from), ("photo_ids", &chunk.join(","))],
+        )?;
+        Ok(())
+    }
+
+    // Only called after every target ID has been observed. A lost response
+    // may leave the current chunk uncertain, but later chunks were never sent.
+    pub fn detach_automatic(
+        &mut self,
+        album: &Album,
+        cleanup: &mut AutoCleanup,
+        report: &dyn Fn(AlbumProgress),
+    ) -> Result<()> {
+        let ids = &cleanup.matched;
+        validate("remove", &album.id, "", ids)?;
+        if !self.access.can_write() || !cleanup.target_confirmed || !unfiled::automatic(album) {
+            return Err("尚未確認目標或自動上傳相簿，未解除來源。".into());
+        }
+        self.confirm_automatic(&album.id)?;
+        let pages = album
+            .count
+            .saturating_add(album.videos.unwrap_or(0))
+            .div_ceil(500);
+        if used()? + ids.len().div_ceil(50) + ids.len().min(pages as usize).max(1) > 3000 {
+            return Err("已加入目標，剩餘額度不足，未解除自動上傳。".into());
+        }
+        cleanup.send_chunks(|chunk, attempted, total| {
+            report(AlbumProgress::write(format!(
+                "目標已核實，正在解除自動上傳 · {attempted} / {total} 張"
+            )));
+            self.remove_chunk(&album.id, chunk)
+        })?;
+        report(AlbumProgress::step("解除已送出，等候 Flickr 更新來源清單…"));
+        std::thread::sleep(std::time::Duration::from_millis(750));
+        // A single full snapshot can resolve most of a large batch even
+        // when some IDs are still visible on Flickr. Never replay writes.
+        cleanup.pending = self.match_members(album, &cleanup.matched, &|text| {
+            report(AlbumProgress::step(format!("確認解除結果 · {text}")))
+        })?;
+        if !cleanup.pending.is_empty() {
+            return Err(format!("自動上傳仍列出 {} 張照片。", cleanup.pending.len()));
+        }
+        Ok(())
     }
     pub fn check_members(
         &mut self,
@@ -473,10 +522,14 @@ impl Api {
         let start = self.calls;
         confirm_read(|attempt| {
             if attempt > 0 {
-                report(AlbumProgress::step(format!(
-                    "{stage} · 等候 Flickr 更新，自動核實第 {} 次",
-                    attempt + 1
-                )));
+                report(AlbumProgress {
+                    retry: true,
+                    ..AlbumProgress::step(format!(
+                        "{stage} · 等候 Flickr 更新，讀回第 {} 次",
+                        attempt + 1
+                    ))
+                });
+                std::thread::sleep(std::time::Duration::from_millis(600 * u64::from(attempt)));
             }
             let result = self.check_members(album, ids, present, albums, stage, report);
             (result, self.calls - start)
@@ -543,12 +596,7 @@ impl Api {
                         report(AlbumProgress::write(format!(
                             "{prefix}正在解除來源 · 第 {start}–{removed} / {total} 張"
                         )));
-                        let joined = chunk.join(",");
-                        self.call(
-                            "flickr.photosets.removePhotos",
-                            true,
-                            &[("photoset_id", from), ("photo_ids", &joined)],
-                        )?;
+                        self.remove_chunk(from, chunk)?;
                     }
                 }
                 Ok(())
@@ -557,11 +605,38 @@ impl Api {
     }
 }
 
+#[derive(Serialize, Debug, Default)]
+pub struct AutoCleanup {
+    pub matched: Vec<String>,
+    pub target_confirmed: bool,
+    pub attempted: usize,
+    pub pending: Vec<String>,
+}
+
+impl AutoCleanup {
+    fn send_chunks(
+        &mut self,
+        mut send: impl FnMut(&[String], usize, usize) -> Result<()>,
+    ) -> Result<()> {
+        if !self.target_confirmed || self.attempted != 0 {
+            return Err("目標未確認或已送出解除，停止操作。".into());
+        }
+        for chunk in self.matched.chunks(50) {
+            self.pending.extend_from_slice(chunk);
+            self.attempted += chunk.len();
+            send(chunk, self.attempted, self.matched.len())?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 pub struct AlbumProgress {
     pub text: String,
     pub created: Option<String>,
     pub writing: bool,
+    #[serde(skip)]
+    pub retry: bool,
 }
 impl AlbumProgress {
     fn step(text: impl Into<String>) -> Self {
@@ -569,6 +644,7 @@ impl AlbumProgress {
             text: text.into(),
             created: None,
             writing: false,
+            retry: false,
         }
     }
     fn write(text: impl Into<String>) -> Self {
@@ -900,6 +976,28 @@ mod tests {
             .is_err());
             assert_eq!(n, expected);
         }
+    }
+    #[test]
+    fn auto_cleanup_tracks_only_sent_chunks_and_never_replays() {
+        let mut state = AutoCleanup {
+            matched: (1..=120).map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        assert!(state.send_chunks(|_, _, _| panic!()).is_err());
+        state.target_confirmed = true;
+        let result = state.send_chunks(|chunk, attempted, total| {
+            assert_eq!(total, 120);
+            assert_eq!(chunk.len(), 50);
+            if attempted == 100 {
+                Err("lost reply".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(state.attempted, 100);
+        assert_eq!(state.pending, state.matched[..100]);
+        assert!(state.send_chunks(|_, _, _| panic!()).is_err());
     }
     #[test]
     fn stale_target_stops_move() {

@@ -1,1 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><rect width="512" height="512" rx="116" fill="#142F39"/><g fill="none" stroke="#AFF5DF" stroke-width="25" stroke-linejoin="round" stroke-linecap="round"><rect x="109" y="143" width="294" height="249" rx="28"/><path d="M156 86h200M110 326l109-102 102 100 38-34 44 43"/><circle cx="326" cy="222" r="17"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <title>tzKflickrmanager</title>
+  <defs>
+    <linearGradient id="slate" x2="0.8" y2="1">
+      <stop stop-color="#20344e"/><stop offset=".52" stop-color="#101827"/><stop offset="1" stop-color="#100c20"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0.75" y2="1">
+      <stop stop-color="#557ba2"/><stop offset=".56" stop-color="#222d48"/><stop offset="1" stop-color="#693457"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".6" y2="1">
+      <stop stop-color="#8be9ff"/><stop offset=".55" stop-color="#31baff"/><stop offset="1" stop-color="#0874ff"/>
+    </linearGradient>
+    <linearGradient id="berry" x1=".25" y1="0" x2=".7" y2="1">
+      <stop stop-color="#ff66bf"/><stop offset="1" stop-color="#ff007f"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="504" height="504" rx="110" fill="url(#slate)" stroke="url(#edge)" stroke-width="8"/>
+  <path fill="url(#ice)" d="M114 401V165a52 52 0 0 1 52-52h182l-49 64H188v55h97l-48 63h-49v66a40 40 0 0 1-40 40Z"/>
+  <path fill="#1865e6" d="M188 177v55h-74Z" opacity=".38"/>
+  <path fill="url(#berry)" d="M315 317a56 56 0 1 1 0-112 56 56 0 0 1 0 112Z" transform="translate(25 3)"/>
+</svg>

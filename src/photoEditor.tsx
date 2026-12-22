@@ -145,8 +145,11 @@ export function PhotoEditor({
         使用目前帳號重新授權，授權後仍需確認操作。
       </p>
       <div className="buttons">
-        <button onClick={cancel}>{saved ? "只保留本機副本" : "取消"}</button>
+        <button title="返回並保留雲端原檔" onClick={cancel}>
+          {saved ? "只保留本機副本" : "取消"}
+        </button>
         <button
+          title="重新授權以執行此操作"
           onClick={() => run("請在瀏覽器完成授權…", () => changeAccess(next))}
         >
           <ShieldCheck size={14} />
@@ -177,7 +180,11 @@ export function PhotoEditor({
           </div>
         </div>
         {skip && (
-          <button disabled={!!busy} onClick={skip}>
+          <button
+            title="跳至下一張，這張不會上傳"
+            disabled={!!busy}
+            onClick={skip}
+          >
             {saved ? "保留本機副本並處理下一張" : "略過此張"}
           </button>
         )}
@@ -200,8 +207,11 @@ export function PhotoEditor({
                   更改 Flickr 照片標題。原始檔名、照片說明和 EXIF 都會保留。
                 </small>
                 <div className="buttons">
-                  <button onClick={cancel}>取消</button>
+                  <button title="取消此步驟並返回" onClick={cancel}>
+                    取消
+                  </button>
                   <button
+                    title="更新 Flickr 標題，保留原檔與說明"
                     className="cta"
                     disabled={
                       !title.trim() ||
@@ -235,8 +245,11 @@ export function PhotoEditor({
                 </p>
                 {confirmation}
                 <div className="buttons">
-                  <button onClick={cancel}>取消</button>
+                  <button title="取消此步驟並返回" onClick={cancel}>
+                    取消
+                  </button>
                   <button
+                    title="永久從 Flickr 和所有相簿刪除，無法復原"
                     className="delete-final"
                     disabled={answer !== expected}
                     onClick={() =>
@@ -276,8 +289,11 @@ export function PhotoEditor({
                   <p>此照片沒有可編輯的 JPEG 或 PNG 原檔。無法以縮圖代替。</p>
                 )}
                 <div className="buttons">
-                  <button onClick={cancel}>取消</button>
+                  <button title="取消此步驟並返回" onClick={cancel}>
+                    取消
+                  </button>
                   <button
+                    title="下載完整原檔以讀取 EXIF，會消耗傳輸流量"
                     className="cta"
                     disabled={!supported}
                     onClick={() =>
@@ -324,9 +340,17 @@ export function PhotoEditor({
                   FlickrManager 子目錄，尚不會上傳。
                 </small>
                 <div className="buttons">
-                  <button onClick={cancel}>取消</button>
-                  <button onClick={() => edit(preview.fields)}>還原欄位</button>
+                  <button title="取消此步驟並返回" onClick={cancel}>
+                    取消
+                  </button>
                   <button
+                    title="捨棄本次編輯，恢復下載時的欄位值"
+                    onClick={() => edit(preview.fields)}
+                  >
+                    還原欄位
+                  </button>
+                  <button
+                    title="另存原檔及修改版，不覆蓋 Flickr"
                     className="cta"
                     disabled={!Object.keys(delta).length}
                     onClick={() =>
@@ -375,8 +399,14 @@ export function PhotoEditor({
                   <>
                     {confirmation}
                     <div className="buttons">
-                      <button onClick={cancel}>只保留本機副本</button>
                       <button
+                        title="保留電腦上的修改版，不上傳"
+                        onClick={cancel}
+                      >
+                        只保留本機副本
+                      </button>
+                      <button
+                        title="上傳完整檔案並覆蓋雲端原檔，請先備份"
                         disabled={answer !== expected}
                         className="danger"
                         onClick={() =>
@@ -417,7 +447,9 @@ export function PhotoEditor({
         )}
         {(uncertain || (!info && error)) && (
           <div className="buttons">
-            <button onClick={cancel}>關閉</button>
+            <button title="關閉此視窗" onClick={cancel}>
+              關閉
+            </button>
           </div>
         )}
       </div>

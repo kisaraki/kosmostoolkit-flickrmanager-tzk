@@ -26,6 +26,7 @@ export function HelpDialog({ close }: { close: () => void }) {
         <nav aria-label="說明分類">
           {results.map((s) => (
             <button
+              title={"閱讀「" + s.title + "」的操作方式與原理"}
               key={s.title}
               aria-current={s === current}
               onClick={() => choose(s.title)}
@@ -62,6 +63,7 @@ export function HelpDialog({ close }: { close: () => void }) {
             {results.reduce((n, s) => n + s.rows.length, 0)} 項
           </span>
           <button
+            title="清除搜尋並回到第一類"
             onClick={() => {
               setQuery("");
               choose("");
@@ -69,7 +71,9 @@ export function HelpDialog({ close }: { close: () => void }) {
           >
             顯示全部
           </button>
-          <button onClick={close}>關閉說明</button>
+          <button title="關閉說明，返回原本畫面" onClick={close}>
+            關閉說明
+          </button>
         </footer>
       </div>
     </Modal>

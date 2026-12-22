@@ -76,13 +76,17 @@ export class AlbumVerifier {
     const job = {
       plan,
       live: new Set(plan.ids),
-      verified: new Set<string>(),
+      verified: new Set(plan.confirmed),
       controller: new AbortController(),
       rateLimited: limited(error),
     };
     this.jobs.push(job);
-    if (this.jobs.length === 1)
-      this.show(job, "準備在背景核實 " + plan.ids.size + " 張相片…");
+    if (
+      this.jobs.length === 1 &&
+      plan.remaining.length &&
+      (plan.roundsUsed ?? 0) <= retryDelay.length
+    )
+      this.show(job, "準備在背景核實 " + plan.remaining.length + " 張相片…");
     this.tail = this.tail.then(async () => {
       if (job.controller.signal.aborted) return;
       try {
@@ -125,10 +129,20 @@ export class AlbumVerifier {
     let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
     let reason = "";
     let failures = 0;
-    let round = 0;
+    const used = plan.roundsUsed ?? 0;
+    let round = used;
+    if (
+      round > 0 &&
+      round <= retryDelay.length &&
+      pending.length &&
+      !job.rateLimited
+    ) {
+      report("等候 Flickr 更新，只重查 " + pending.length + " 張");
+      await sleep(retryDelay[0]);
+    }
     // Every round drains all unread pages before revisiting mismatches.
     // Consecutive service errors have their own limit, independent of batch size.
-    rounds: while (pending.length && !stop()) {
+    rounds: while (round <= retryDelay.length && pending.length && !stop()) {
       // A round has a fixed order and a forward-only cursor. Only the next
       // round may revisit a failed read, even when it produced no row.
       const retry: string[] = [];
@@ -155,7 +169,7 @@ export class AlbumVerifier {
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
             this.show(
               job,
-              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 張 · 已確認 ${verified.size} / ${live.size} 張`,
+              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 張 · 已確認 ${verified.size} / ${live.size} 張${used ? " · 含前景最多 4 輪" : ""}`,
             );
             const row = await host.read(id);
             await ready();
@@ -192,7 +206,7 @@ export class AlbumVerifier {
       round++;
       if (!job.rateLimited) {
         report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 張`);
-        await sleep(retryDelay[round - 1]);
+        await sleep(retryDelay[round - used - (used ? 0 : 1)]);
       }
     }
     await ready();
@@ -200,7 +214,22 @@ export class AlbumVerifier {
     const ok = verified;
     const missing = new Set([...live].filter((id) => !ok.has(id)));
     host.finish(plan, ok, missing);
-    if (missing.size) {
+    const skipped = [...(plan.skipped ?? [])].filter((id) =>
+      live.has(id),
+    ).length;
+    if (skipped) {
+      host.status({
+        problem: true,
+        text:
+          (plan.mode === "add"
+            ? "已確認加入目標 " + ok.size + " / " + live.size + " 張。"
+            : "已核實 " + ok.size + " / " + live.size + " 張。") +
+          skipped +
+          " 張未送出解除「自動上傳」。請先核對目標，再用「解除相簿」處理仍在來源的照片。" +
+          (plan.cause ?? "") +
+          reason,
+      });
+    } else if (missing.size) {
       host.status({
         problem: true,
         text:
@@ -211,7 +240,7 @@ export class AlbumVerifier {
           " 張。" +
           missing.size +
           " 張仍無法確認。" +
-          reason +
+          (reason || plan.cause || "") +
           " 已停止查詢，未重送變更。",
       });
     } else if (this.hidden !== job) {

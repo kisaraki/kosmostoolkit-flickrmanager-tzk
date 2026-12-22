@@ -18,7 +18,12 @@ import {
   ShieldCheck,
   FolderMinus,
 } from "lucide-react";
-import type { AlbumIntent, Membership } from "./albumChecks";
+import {
+  resumeCleanup,
+  type CleanupReceipt,
+  type AlbumIntent,
+  type Membership,
+} from "./albumChecks";
 import { AlbumVerifier, type Verification } from "./albumVerifier";
 import { Progress, Result, type Notice } from "./feedback";
 import { Find, Dates, Modal, Cover } from "./shared";
@@ -581,7 +586,7 @@ function Library() {
         keys.map((key) => [key, source] as const),
       ),
     );
-    const plan: AlbumIntent = {
+    let plan: AlbumIntent = {
       photos: chosen.filter((p) => ids.has(p.id)),
       mode: autoSource ? "move" : mode,
       from: autoSource?.id ?? (removal ? removal[0][0] : from),
@@ -597,6 +602,7 @@ function Library() {
       writing: boolean;
     }>();
     let writing = false;
+    let detachedCount = 0;
     onProgress.onmessage = (event) => {
       if (event.created) plan.to = event.created;
       writing ||= event.writing;
@@ -605,7 +611,12 @@ function Library() {
     try {
       let error: string | undefined;
       try {
-        type Receipt = { created: string | null; error: string | null };
+        type Receipt = {
+          created: string | null;
+          error: string | null;
+          cleanup?: CleanupReceipt | null;
+          retries: number;
+        };
         const receipt = await invoke<Receipt>("apply_batch", {
           mode: mode === "create" ? "add" : mode,
           origins: batchOrigins,
@@ -626,6 +637,11 @@ function Library() {
           setSearch("");
         }
         error = receipt.error ?? undefined;
+        if (autoSource && receipt.cleanup) {
+          detachedCount = receipt.cleanup.matched.length;
+          if (error)
+            plan = resumeCleanup(plan, receipt.cleanup, receipt.retries, error);
+        }
       } catch (e) {
         error = String(e);
       } finally {
@@ -651,7 +667,9 @@ function Library() {
             ? (creating ? "已建立「" + title + "」，" : "") +
               "已核實加入 " +
               ids.size +
-              " 張，並解除其中的「自動上傳」歸屬。"
+              " 張，其中解除「自動上傳」" +
+              detachedCount +
+              " 張。"
             : removal
               ? "已核實解除 " +
                 ids.size +
@@ -768,12 +786,20 @@ function Library() {
         top={
           <>
             <Updates disabled={!!busy} connected={!!session} />
-            <button disabled={!!busy} onClick={manageKeys}>
+            <button
+              title="設定、變更或移除本機 Flickr 金鑰"
+              disabled={!!busy}
+              onClick={manageKeys}
+            >
               金鑰管理
             </button>
             {session ? (
               <>
-                <button disabled={!!busy} onClick={() => showSync(true)}>
+                <button
+                  title="用照片 ID 或網址查詢雲端狀態，不重送變更"
+                  disabled={!!busy}
+                  onClick={() => showSync(true)}
+                >
                   核對同步
                 </button>
                 <button
@@ -810,6 +836,7 @@ function Library() {
           <>
             <div className="sectiontitle">圖庫</div>
             <button
+              title="瀏覽帳號圖庫，包括未加入相簿的照片"
               className={"nav " + (!src ? "current" : "")}
               onClick={() => {
                 notify("");
@@ -1023,6 +1050,7 @@ function Library() {
                   </select>
                 </label>
                 <button
+                  title="切換至較新的拍攝日，保留作業區選片"
                   aria-label="較新一天"
                   disabled={!!busy || dayIndex < 1}
                   onClick={() => changeDay(groups[dayIndex - 1][0])}
@@ -1030,6 +1058,7 @@ function Library() {
                   ‹
                 </button>
                 <button
+                  title="切換至較舊的拍攝日，保留作業區選片"
                   aria-label="較舊一天"
                   disabled={
                     !!busy || dayIndex < 0 || dayIndex >= groups.length - 1
@@ -1107,17 +1136,23 @@ function Library() {
               <p>以縮圖瀏覽您的相片，依日期選取並整理相簿。</p>
               <div className="buttons">
                 <button
+                  title="只瀏覽與選片，不變更 Flickr 資料"
                   className="cta"
                   disabled={!!busy}
                   onClick={() => connect("read")}
                 >
                   唯讀連線 <ArrowRight size={15} />
                 </button>
-                <button disabled={!!busy} onClick={() => connect("write")}>
+                <button
+                  title="授權編輯照片及管理相簿"
+                  disabled={!!busy}
+                  onClick={() => connect("write")}
+                >
                   <ArrowLeftRight size={14} />
                   編輯照片與相簿
                 </button>
                 <button
+                  title="授權相簿管理與永久刪除照片"
                   className="danger"
                   disabled={!!busy}
                   onClick={() => connect("delete")}
@@ -1204,7 +1239,14 @@ function Library() {
                 </span>
               )}
               {activity && !activity.error && (
-                <button onClick={() => index.pause()}>
+                <button
+                  title={
+                    activity.paused
+                      ? "接續未完成的同步"
+                      : "暫停背景讀取，稍後可繼續"
+                  }
+                  onClick={() => index.pause()}
+                >
                   {activity.paused ? "繼續" : "暫停"}
                 </button>
               )}
@@ -1247,6 +1289,20 @@ function Library() {
                 <div className="albumactions">
                   {Object.entries(actions).map(([m, t]) => (
                     <button
+                      title={
+                        !canWrite
+                          ? "請先切換到編輯與管理"
+                          : !selected.size
+                            ? "請先將照片加入膠片批次作業區"
+                            : {
+                                add: "加入目標相簿，預設保留原歸屬",
+                                create:
+                                  "以作業區選片建立 Flickr 相簿並指定封面",
+                                move: "核實全部加入目標後，才解除原相簿歸屬",
+                                remove:
+                                  "只解除符合來源的照片，保留原檔及其他相簿",
+                              }[m]
+                      }
                       key={m}
                       disabled={
                         !canWrite ||
@@ -1275,6 +1331,7 @@ function Library() {
                   分鐘。核實時直接讀取 Flickr。
                 </p>
                 <button
+                  title="清除本機縮圖與資訊，保留雲端照片及用量紀錄"
                   disabled={!!busy}
                   onClick={() =>
                     void clearCache()
@@ -1316,7 +1373,11 @@ function Library() {
         }
         openDetails={link}
         details={(it) => (
-          <button className="openlink" onClick={() => link(it)}>
+          <button
+            title="在瀏覽器查看這張 Flickr 照片"
+            className="openlink"
+            onClick={() => link(it)}
+          >
             <ExternalLink size={13} />在 Flickr 開啟相片
           </button>
         )}
@@ -1353,8 +1414,17 @@ function Library() {
                 上的照片與應用程式不受影響。
               </p>
               <div className="buttons">
-                <button onClick={() => askForget(false)}>返回</button>
-                <button className="danger" onClick={clearKeys}>
+                <button
+                  title="回到上一步，暫不送出變更"
+                  onClick={() => askForget(false)}
+                >
+                  返回
+                </button>
+                <button
+                  title="移除本機金鑰並登出，未儲存的選片會清除"
+                  className="danger"
+                  onClick={clearKeys}
+                >
                   確認移除
                 </button>
               </div>
@@ -1362,12 +1432,19 @@ function Library() {
           ) : (
             <div className="buttons" style={{ marginTop: 18 }}>
               {saved !== false && (
-                <button className="danger" onClick={() => askForget(true)}>
+                <button
+                  title="查看移除金鑰及中斷連線的影響"
+                  className="danger"
+                  onClick={() => askForget(true)}
+                >
                   移除金鑰
                 </button>
               )}
-              <button onClick={() => keysOpen(false)}>關閉</button>
+              <button title="關閉此視窗" onClick={() => keysOpen(false)}>
+                關閉
+              </button>
               <button
+                title="驗證並儲存 Flickr API Key 與 Secret"
                 className="cta"
                 onClick={() => {
                   keysOpen(false);
@@ -1474,8 +1551,11 @@ function Library() {
             Flickr 請求用量。選片會保留。
           </p>
           <div className="buttons">
-            <button onClick={() => manageIndex(false)}>取消</button>
+            <button title="取消此步驟並返回" onClick={() => manageIndex(false)}>
+              取消
+            </button>
             <button
+              title="重新讀取目前來源的所有分頁，會增加 API 用量"
               onClick={() => {
                 manageIndex(false);
                 invalidateCache();
@@ -1565,8 +1645,14 @@ function Library() {
                 )}
               </p>
               <div className="buttons">
-                <button onClick={() => confirm(false)}>返回</button>
                 <button
+                  title="回到上一步，暫不送出變更"
+                  onClick={() => confirm(false)}
+                >
+                  返回
+                </button>
+                <button
+                  title="將預覽中的變更寫入 Flickr，完成後自動核實"
                   className="cta"
                   disabled={calls + minReads + used > 3000}
                   onClick={() => void apply()}
@@ -1720,6 +1806,7 @@ function Library() {
                 <p>單批最多 2,900 張，請縮小選取範圍。</p>
               )}
               <button
+                title="先查看照片、來源、目標及預計用量"
                 className="cta"
                 disabled={!!invalid}
                 onClick={() => confirm(true)}
