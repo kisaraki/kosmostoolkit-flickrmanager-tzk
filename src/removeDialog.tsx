@@ -1,3 +1,4 @@
+import { sets as cachedSets } from "./localCache";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
@@ -31,20 +32,10 @@ export function RemoveDialog({
   useEffect(() => {
     let stopped = false;
     async function run() {
-      const count = await invoke<number>("usage");
-      const needed = snapshot.size - rows.current.size;
-      if (needed + count >= 3000)
-        throw Error(
-          "本機每小時剩餘 " +
-            Math.max(0, 3000 - count) +
-            " 次，尚需 " +
-            needed +
-            " 次比對。請縮小選片範圍或稍後再試。",
-        );
       for (const id of snapshot.keys()) {
         if (stopped) return;
         if (rows.current.has(id)) continue;
-        const sets = await invoke<string[]>("photo_albums", { id });
+        const sets = await cachedSets(id);
         if (stopped) return;
         rows.current.set(id, sets);
         progress(rows.current.size);
@@ -100,8 +91,8 @@ export function RemoveDialog({
           </p>
           <progress max={snapshot.size} value={done} />
           <p>
-            預計使用 {snapshot.size} 次 Flickr
-            查詢，約每秒一張。關閉視窗可停止，不會變更照片。
+            最多使用 {snapshot.size} 次 Flickr
+            查詢。快取有效時直接比對，否則約每秒一張。關閉視窗可停止，不會變更照片。
           </p>
           {error && (
             <Problem

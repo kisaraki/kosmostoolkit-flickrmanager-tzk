@@ -1,3 +1,6 @@
+import { setCacheAccount, invalidateCache, clearCache } from "./localCache";
+import { signal } from "./signals";
+import { CachedImage } from "./cachedImage";
 import { RemoveDialog } from "./removeDialog";
 import { Problem } from "./problem";
 import { groupPicks, withoutPicks, type Origins } from "./removal";
@@ -104,6 +107,7 @@ function Library() {
     });
   }
   function resetAccount() {
+    setCacheAccount("");
     verifier.clear();
     index.close();
     setFrame(emptyFrame());
@@ -181,6 +185,8 @@ function Library() {
     [find, setFind] = useState(""),
     [step, confirm] = useState(false);
   const [verification, showVerification] = useState<Verification | null>(null);
+  const [detach, setDetach] = useState(false);
+  const [usageError, setUsageError] = useState("");
   const [used, setUsed] = useState(0);
   const special = src === unfiled;
   useEffect(() => {
@@ -188,9 +194,14 @@ function Library() {
     const check = () =>
       void invoke<number>("usage")
         .then((n) => {
-          if (!disposed) setUsed(n);
+          if (!disposed) {
+            setUsed(n);
+            setUsageError("");
+          }
         })
-        .catch(() => {});
+        .catch((e) => {
+          if (!disposed) setUsageError(String(e));
+        });
     check();
     const timer = window.setInterval(check, busy ? 5000 : 30000);
     return () => {
@@ -289,6 +300,7 @@ function Library() {
         blocked: () => lock.current,
         status: showVerification,
         finish: (plan, confirmed, missing) => {
+          invalidateCache();
           if (confirmed.size) commitAlbum(plan, confirmed);
           if (missing.size)
             index.changed({
@@ -418,6 +430,7 @@ function Library() {
       resetAccount();
       try {
         const key = "tzk.empty." + (await invoke<string>("account_id"));
+        setCacheAccount(key);
         setDrafts(readDrafts(localStorage.getItem(key)));
         draftKey.current = key;
       } catch (e) {
@@ -480,6 +493,7 @@ function Library() {
   // Album membership writes use commitAlbum after the read-only verification gate.
   // A failed read never causes a write to be submitted again.
   async function refresh(change?: Exclude<Mutation, { kind: "album" }>) {
+    invalidateCache();
     if (!change) {
       index.sync(scope.current);
       return;
@@ -517,6 +531,7 @@ function Library() {
   }
   function begin(m: string, draft?: Album) {
     notify("");
+    setDetach(false);
     action(m);
     nameAlbum(draft?.title ?? "");
     describe("");
@@ -540,6 +555,12 @@ function Library() {
     : from === "@origins"
       ? [...groupsBySource]
       : [[from, [...selected]]];
+  const canDetach =
+    mode === "add" &&
+    autoAlbums.length === 1 &&
+    to !== autoAlbums[0].id &&
+    draftTarget?.title.trim() !== "自動上傳";
+  const autoSource = canDetach && detach ? autoAlbums[0] : undefined;
   const applying = useRef(false);
   async function apply(removal?: Origins) {
     if (applying.current || busy || (mode === "remove" && !removal?.length))
@@ -561,8 +582,8 @@ function Library() {
     );
     const plan: AlbumIntent = {
       photos: chosen.filter((p) => ids.has(p.id)),
-      mode,
-      from: removal ? removal[0][0] : from,
+      mode: autoSource ? "move" : mode,
+      from: autoSource?.id ?? (removal ? removal[0][0] : from),
       fromById,
       to: creating ? "" : to,
       ids,
@@ -587,6 +608,7 @@ function Library() {
         const receipt = await invoke<Receipt>("apply_batch", {
           mode: mode === "create" ? "add" : mode,
           origins: batchOrigins,
+          detachAuto: autoSource?.id ?? null,
           target: creating
             ? { kind: "create", title, description }
             : mode === "remove"
@@ -606,6 +628,7 @@ function Library() {
       } catch (e) {
         error = String(e);
       } finally {
+        invalidateCache();
         // Ignore late channel events once verification or reload has taken over.
         onProgress.onmessage = () => {};
         if (draftTarget && plan.to) {
@@ -623,21 +646,23 @@ function Library() {
         verifier.supersede(ids);
         commitAlbum(plan, ids);
         setNotice({
-          text: removal
-            ? "已核實解除 " +
-              ids.size +
-              " 張，作業區保留 " +
-              (selected.size - ids.size) +
-              " 張。"
-            : creating
-              ? mode === "move"
-                ? "已核實轉移 " +
-                  ids.size +
-                  " 張照片至新相簿「" +
-                  title +
-                  "」。"
-                : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
-              : "已核實 " + ids.size + " 張的相簿歸屬變更。",
+          text: autoSource
+            ? "已核實加入 " + ids.size + " 張，並解除其中的「自動上傳」歸屬。"
+            : removal
+              ? "已核實解除 " +
+                ids.size +
+                " 張，作業區保留 " +
+                (selected.size - ids.size) +
+                " 張。"
+              : creating
+                ? mode === "move"
+                  ? "已核實轉移 " +
+                    ids.size +
+                    " 張照片至新相簿「" +
+                    title +
+                    "」。"
+                  : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
+                : "已核實 " + ids.size + " 張的相簿歸屬變更。",
           success: true,
         });
       } else if (!writing) {
@@ -679,13 +704,22 @@ function Library() {
     origins.some(([source]) => source === to);
   const calls =
     (mode === "remove" ? 0 : selected.size) +
+    (autoSource ? Math.ceil(selected.size / 50) : 0) +
     origins.reduce(
       (sum, [, keys]) => sum + batchCost("remove", keys.length),
       0,
     );
   const minReads =
     (mode === "remove" ? 0 : Math.ceil(selected.size / 500)) +
-    origins.length * 2;
+    origins.length * 2 +
+    (autoSource
+      ? 2 +
+        Math.min(
+          selected.size,
+          Math.ceil((autoSource.count + (autoSource.videos ?? 0)) / 500),
+        ) *
+          2
+      : 0);
   const link = (p: Photo) =>
     void invoke("view_photo", { id: p.id }).catch((e) =>
       notify(String(e), true),
@@ -783,7 +817,7 @@ function Library() {
               所有照片
             </button>
             <button
-              className={"nav " + (special ? "current" : "")}
+              className={"nav virtual-album " + (special ? "current" : "")}
               disabled={!session || !!busy}
               onClick={() => load(unfiled)}
               title="完全沒有相簿，或只屬於「自動上傳」。僅在本機彙整。"
@@ -850,7 +884,7 @@ function Library() {
                 isDraft(a) ? (
                   <button
                     key={a.id}
-                    className="nav"
+                    className="nav virtual-album"
                     disabled={!!busy}
                     onClick={() => editDraft(a)}
                     onContextMenu={(e) => {
@@ -1097,6 +1131,32 @@ function Library() {
         summary={
           session && (
             <div className="summary scan-summary">
+              {(["index", "sync"] as const).map((kind) => {
+                const state = signal(activity, kind);
+                const rebuild = kind === "index";
+                const name = rebuild ? "索引" : "同步";
+                return (
+                  <button
+                    key={kind}
+                    className={"signal " + state.color}
+                    title={name + " · " + state.text}
+                    aria-label={name + " · " + state.text}
+                    disabled={!!busy || state.color === "blue"}
+                    onClick={() => {
+                      if (rebuild) manageIndex(true);
+                      else void refresh();
+                    }}
+                  >
+                    <i />
+                    {name}
+                    {state.color === "red"
+                      ? rebuild
+                        ? "需重建"
+                        : "需重試"
+                      : ""}
+                  </button>
+                );
+              })}
               {special ? (
                 <span>
                   {scan?.photos
@@ -1150,7 +1210,8 @@ function Library() {
                   title="查看手動重建選項。平時程式會自動更新索引。"
                   onClick={() =>
                     activity?.error
-                      ? index.sync(scope.current, true)
+                      ? (invalidateCache(),
+                        index.sync(scope.current, !!activity.rebuilding))
                       : manageIndex(true)
                   }
                 >
@@ -1202,16 +1263,48 @@ function Library() {
                 </div>
               </div>
             </details>
+            <details className="fold">
+              <summary>本機快取</summary>
+              <div className="inside">
+                <p>
+                  依帳號快取縮圖 7 天、相簿歸屬與照片資訊 10
+                  分鐘。核實時直接讀取 Flickr。
+                </p>
+                <button
+                  disabled={!!busy}
+                  onClick={() =>
+                    void clearCache()
+                      .then(() =>
+                        setNotice({
+                          success: true,
+                          text: "所有帳號的照片快取已清除，用量紀錄不變。",
+                        }),
+                      )
+                      .catch((e) => notify(String(e), true))
+                  }
+                >
+                  清除所有帳號的照片快取
+                </button>
+              </div>
+            </details>
             <details className="fold" open>
               <summary>Flickr API 用量</summary>
               <div className="inside quota">
                 <b>
-                  {used.toLocaleString()} <span>/ 3,000 次</span>
+                  {usageError ? "—" : used.toLocaleString()}{" "}
+                  <span>/ 3,000 次</span>
                 </b>
-                <progress max={3000} value={used} />
+                {usageError ? (
+                  <Problem
+                    reason={usageError}
+                    summary="無法取得用量，請檢查本機儲存空間。"
+                  />
+                ) : (
+                  <progress max={3000} value={used} />
+                )}
                 <p>
-                  本程式最近一小時的請求。每把金鑰合計建議低於 3,600 次。申請需
-                  Pro，超量或特定商用未來可能收費。
+                  本機最近 60 分鐘的 API 請求，重啟後接續計算。3,000
+                  次是本機保護上限。
                 </p>
               </div>
             </details>
@@ -1225,7 +1318,9 @@ function Library() {
         )}
         footer={
           <>
-            <span>REST　{used.toLocaleString()} / 3,000 次</span>
+            <span>
+              REST　{usageError ? "—" : used.toLocaleString()} / 3,000 次
+            </span>
             <small>
               This product uses the Flickr API but is not endorsed or certified
               by SmugMug, Inc.
@@ -1379,6 +1474,7 @@ function Library() {
             <button
               onClick={() => {
                 manageIndex(false);
+                invalidateCache();
                 index.sync(scope.current, true);
               }}
             >
@@ -1439,6 +1535,15 @@ function Library() {
                 {to && !creating && (
                   <>
                     目標　{label(to)}（{to}）
+                    <br />
+                  </>
+                )}
+                {autoSource && (
+                  <>
+                    <strong>
+                      核實全部加入後，僅解除同時屬於「自動上傳」的照片（來源{" "}
+                      {autoSource.id}）。
+                    </strong>
                     <br />
                   </>
                 )}
@@ -1559,14 +1664,14 @@ function Library() {
                     </select>
                   </label>
                   {mainPhoto?.thumb && (
-                    <img
+                    <CachedImage
                       style={{ maxHeight: 100, maxWidth: "100%" }}
                       src={mainPhoto.thumb}
                       alt="封面預覽"
                     />
                   )}
                   <p>
-                    {mode === "move"
+                    {mode === "move" || autoSource
                       ? "將建立 Flickr 相簿並加入全部 " +
                         selected.size +
                         " 張照片。核實全數加入後才解除來源。"
@@ -1577,6 +1682,26 @@ function Library() {
                   {albums.some((a) => a.title === title) && (
                     <p className="risk">已有同名相簿，會另外建立一本。</p>
                   )}
+                </>
+              )}
+              {mode === "add" && (
+                <>
+                  <label className="detach">
+                    <input
+                      type="checkbox"
+                      disabled={!canDetach}
+                      checked={!!autoSource}
+                      onChange={(e) => setDetach(e.target.checked)}
+                    />
+                    移除自動上傳相簿
+                  </label>
+                  <small>
+                    {canDetach
+                      ? "確認所有照片已加入目標後，才解除這些照片在「自動上傳」的歸屬，保留相簿及原檔。"
+                      : autoAlbums.length !== 1
+                        ? "需有唯一的「自動上傳」相簿。"
+                        : "請選擇其他目標相簿。"}
+                  </small>
                 </>
               )}
               {selected.size > 2900 && (

@@ -1,3 +1,4 @@
+import { CachedImage } from "./cachedImage";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -205,7 +206,7 @@ export function Compare({
                 }}
               >
                 {side.src ? (
-                  <img
+                  <CachedImage
                     src={side.src}
                     alt={title}
                     draggable={false}

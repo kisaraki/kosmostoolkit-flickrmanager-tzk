@@ -1,3 +1,4 @@
+import { CachedImage } from "./cachedImage";
 import {
   useState,
   useRef,
@@ -99,7 +100,7 @@ function Thumb({ src, name }: { src?: string; name: string }) {
   if (!src || bad === src)
     return <ImageOff size={20} aria-label="無法讀取縮圖" />;
   return (
-    <img
+    <CachedImage
       src={src}
       alt={name}
       draggable={false}

@@ -1173,3 +1173,41 @@ kbd {
   background: #203d37;
   color: #b7eddb;
 }
+.nav.virtual-album,
+.nav.virtual-album svg,
+.nav.virtual-album.current {
+  color: #caa1ff;
+}
+.nav.virtual-album.current {
+  box-shadow: inset 3px 0 #ff0084;
+}
+.summary .signal {
+  gap: 5px;
+  background: #1c1d20;
+  color: #e6e7e8;
+  opacity: 1;
+}
+.signal i {
+  height: 9px;
+  width: 9px;
+  display: inline-block;
+  border-radius: 50%;
+  background: #64db96;
+}
+.signal.blue i {
+  background: #5aaaff;
+  box-shadow: 0 0 5px #2975c5;
+}
+.signal.red i {
+  background: #ff676f;
+}
+dialog label.detach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog label.detach input {
+  width: 16px;
+  height: 16px;
+  accent-color: #ff0084;
+}

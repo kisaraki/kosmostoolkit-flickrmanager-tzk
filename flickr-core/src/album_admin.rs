@@ -298,6 +298,44 @@ impl AlbumService for Api {
     }
 }
 impl Api {
+    pub fn confirm_automatic(&mut self, id: &str) -> Result<()> {
+        if self.meta(id)?.is_some_and(|m| m.title.trim() == "自動上傳") {
+            Ok(())
+        } else {
+            Err("「自動上傳」已更名或不存在，已停止解除。".into())
+        }
+    }
+    pub fn automatic_matches(
+        &mut self,
+        album: &Album,
+        ids: &[String],
+        send: &dyn Fn(String),
+    ) -> Result<Vec<String>> {
+        self.confirm_automatic(&album.id)?;
+        if super::prefer_contexts(album, ids.len()) {
+            let mut found = Vec::new();
+            for (n, id) in ids.iter().enumerate() {
+                send(format!("核對自動上傳 · {} / {}", n + 1, ids.len()));
+                if self.sets(id)?.contains(&album.id) {
+                    found.push(id.clone());
+                }
+            }
+            Ok(found)
+        } else {
+            let members = self.members(
+                &album.id,
+                &Progress {
+                    send,
+                    stopped: &|| false,
+                },
+            )?;
+            Ok(ids
+                .iter()
+                .filter(|id| members.photos.contains(*id))
+                .cloned()
+                .collect())
+        }
+    }
     pub fn preview_removal(&mut self, album: &Album, progress: &Progress) -> Result<RemovalPlan> {
         if self.access != Access::Delete {
             return Err("請先切換為「管理與刪除」權限。".into());

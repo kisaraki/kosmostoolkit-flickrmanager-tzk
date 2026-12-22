@@ -1,3 +1,4 @@
+import { CachedImage } from "./cachedImage";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Images, X } from "lucide-react";
 import { Modal } from "./shared";
@@ -83,7 +84,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
                   onClick={() => view(p.id)}
                 >
                   {p.thumb ? (
-                    <img alt="" loading="lazy" src={p.thumb} />
+                    <CachedImage alt="" loading="lazy" src={p.thumb} />
                   ) : (
                     <Images size={16} />
                   )}
@@ -136,7 +137,9 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
       {picked && (
         <Modal title="膠片批次作業區" close={() => view("")}>
           <div className="photo-identity">
-            {picked.photo.thumb && <img alt="" src={picked.photo.thumb} />}
+            {picked.photo.thumb && (
+              <CachedImage alt="" src={picked.photo.thumb} />
+            )}
             <div>
               <strong>{picked.photo.title || "未命名"}</strong>
               <small>

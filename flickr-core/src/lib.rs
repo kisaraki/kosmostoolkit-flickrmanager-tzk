@@ -7,40 +7,14 @@ use auth::Credentials;
 use reqwest::blocking::Client;
 use serde::Serialize;
 use serde_json::Value;
-use std::{
-    collections::{HashSet, VecDeque},
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::collections::HashSet;
+mod quota;
+use quota::pace;
+pub use quota::used;
 pub type Result<T> = std::result::Result<T, String>;
-static LIMIT: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
-fn recent() -> Result<std::sync::MutexGuard<'static, VecDeque<Instant>>> {
-    let mut q = LIMIT.lock().map_err(|_| "限流器忙碌")?;
-    while q
-        .front()
-        .is_some_and(|t| t.elapsed() >= Duration::from_secs(3600))
-    {
-        q.pop_front();
-    }
-    Ok(q)
-}
-pub fn used() -> Result<usize> {
-    Ok(recent()?.len())
-}
 fn needed(mode: &str, count: usize) -> usize {
     let adds = if mode == "remove" { 0 } else { count };
     adds + if mode == "add" { 0 } else { count.div_ceil(50) }
-}
-fn pace() -> Result<()> {
-    let mut q = recent()?;
-    if q.len() >= 3000 {
-        return Err("本機每小時最多 3000 次請求，請稍後再試。".into());
-    }
-    if let Some(t) = q.back() {
-        std::thread::sleep(Duration::from_millis(1050).saturating_sub(t.elapsed()));
-    }
-    q.push_back(Instant::now());
-    Ok(())
 }
 pub struct Api {
     http: Client,
@@ -745,9 +719,66 @@ fn perform(
     }
     Ok(ids.len())
 }
+/// Only small Flickr JPEG thumbnails may pass through this loader.
+pub fn thumbnail(url: &str) -> Result<String> {
+    use base64::Engine;
+    use std::io::Read;
+    static CLIENT: std::sync::OnceLock<Result<Client>> = std::sync::OnceLock::new();
+    let parsed = url::Url::parse(url).map_err(|_| "縮圖網址錯誤")?;
+    if parsed.scheme() != "https"
+        || !parsed
+            .host_str()
+            .is_some_and(|h| h.ends_with(".staticflickr.com"))
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !["_n.jpg", "_m.jpg", "_s.jpg"]
+            .iter()
+            .any(|s| parsed.path().ends_with(s))
+    {
+        return Err("非 Flickr 縮圖".into());
+    }
+    let client = CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+                .map_err(|_| "縮圖連線失敗".into())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let response = client.get(parsed).send().map_err(|_| "縮圖下載失敗")?;
+    if !response.status().is_success() {
+        return Err("縮圖暫時無法讀取".into());
+    }
+    let mut data = vec![];
+    response
+        .take(512001)
+        .read_to_end(&mut data)
+        .map_err(|_| "縮圖讀取錯誤")?;
+    if data.len() > 512000 || !data.starts_with(&[255, 216, 255]) {
+        return Err("縮圖格式或大小不符".into());
+    }
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(data)
+    ))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thumbnail_rejects_untrusted_or_full_size_urls() {
+        for url in [
+            "http://live.staticflickr.com/test_n.jpg",
+            "https://staticflickr.com.invalid/test_n.jpg",
+            "https://live.staticflickr.com/photo_o.jpg",
+            "file:///photo_n.jpg",
+        ] {
+            assert!(thumbnail(url).is_err());
+        }
+    }
     #[test]
     fn small_changes_in_large_albums_only_check_touched_ids() {
         let a = Album {

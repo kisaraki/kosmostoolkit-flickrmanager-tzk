@@ -1,3 +1,4 @@
+import { info as cachedInfo } from "./localCache";
 import { Problem } from "./problem";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -69,7 +70,7 @@ export function BatchPhotos({
             if (!row.info || row.info.id !== p.id || !row.albums)
               throw Error("無法核對照片 " + p.id + " 的歸屬。");
             next.push({ ...row.info, albums: row.albums });
-          } else next.push(await invoke<Row>("photo_info", { id: p.id }));
+          } else next.push(await cachedInfo<Row>(p.id));
         }
         if (!stop.current) show(next);
         return;

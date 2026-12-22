@@ -1,3 +1,5 @@
+import { info as cachedInfo } from "./localCache";
+import { CachedImage } from "./cachedImage";
 import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -72,7 +74,10 @@ export function PhotoEditor({
   const running = useRef(false);
   useEffect(() => {
     let active = true;
-    invoke<Info>("photo_info", { id })
+    (op === "delete"
+      ? invoke<Info>("photo_info", { id })
+      : cachedInfo<Info>(id)
+    )
       .then((data) => {
         if (active) {
           setInfo(data);
@@ -88,7 +93,7 @@ export function PhotoEditor({
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, op]);
   useEffect(() => {
     const token = preview?.token;
     return () => {
@@ -154,7 +159,11 @@ export function PhotoEditor({
     <Modal title={actionNames[op]} close={cancel} locked={!!busy && !!info}>
       <div className="photo-editor">
         <div className="photo-identity">
-          {photo.thumb ? <img alt="" src={photo.thumb} /> : <Image size={24} />}
+          {photo.thumb ? (
+            <CachedImage alt="" src={photo.thumb} />
+          ) : (
+            <Image size={24} />
+          )}
           <div>
             <strong>{(info?.title ?? photo.title) || "未命名"}</strong>
             <small>

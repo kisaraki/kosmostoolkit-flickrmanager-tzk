@@ -285,12 +285,31 @@ fn validate_sources(
     }
     Ok(())
 }
+fn automatic_source<'a>(
+    mode: &str,
+    target: Option<&Destination>,
+    id: &str,
+    index: &'a [Album],
+) -> Result<&'a Album> {
+    let mut autos = index.iter().filter(|a| flickr_core::unfiled::automatic(a));
+    let source = autos.next().ok_or("未找到自動上傳相簿。")?;
+    let other = match target {
+        Some(Destination::Existing { id }) => id != &source.id,
+        Some(Destination::Create { title, .. }) => title.trim() != "自動上傳",
+        None => false,
+    };
+    if mode != "add" || id != source.id || autos.next().is_some() || !other {
+        return Err("請確認唯一的自動上傳來源，並選擇其他目標相簿。".into());
+    }
+    Ok(source)
+}
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
     mode: String,
     origins: Vec<(String, Vec<String>)>,
     target: Option<Destination>,
+    detach_auto: Option<String>,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<AlbumReceipt> {
@@ -311,11 +330,28 @@ async fn apply_batch(
                 } else {
                     ids.len() + ids.len().div_ceil(500)
                 };
+                let mut origins = origins;
+                if let Some(source) = &detach_auto {
+                    let album = automatic_source(&mode, target.as_ref(), source, &index)?;
+                    let matched = lib.api()?.automatic_matches(album, &ids, &|text| {
+                        report(AlbumProgress {
+                            text,
+                            created: None,
+                            writing: false,
+                        })
+                    })?;
+                    if !matched.is_empty() {
+                        origins.push((source.clone(), matched));
+                    }
+                }
                 let removes: usize = origins
                     .iter()
                     .map(|(_, part)| part.len().div_ceil(50) + 1)
                     .sum();
                 for (from, part) in &origins {
+                    if detach_auto.is_some() {
+                        continue;
+                    }
                     lib.api()?
                         .check_members(from, part, true, &index, "正在檢查來源相簿", report)
                         .map_err(|e| {
@@ -325,7 +361,8 @@ async fn apply_batch(
                             )
                         })?;
                 }
-                if flickr_core::used()? + adds + removes > 3000 {
+                if flickr_core::used()? + adds + removes + usize::from(detach_auto.is_some()) > 3000
+                {
                     return Err("本小時剩餘額度不足，尚未變更。".into());
                 }
                 // Both paths read back every selected ID (including the cover)
@@ -356,6 +393,9 @@ async fn apply_batch(
                     }
                 }
                 for (i, (from, part)) in origins.iter().enumerate() {
+                    if detach_auto.is_some() {
+                        lib.api()?.confirm_automatic(from)?;
+                    }
                     report(AlbumProgress {
                         text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
                         created: None,
@@ -517,6 +557,12 @@ fn view_photo(id: String) -> Result<()> {
         .map_err(|_| "無法開啟網址".into())
 }
 #[tauri::command]
+async fn cached_thumbnail(url: String) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || flickr_core::thumbnail(&url))
+        .await
+        .map_err(|_| "縮圖載入中斷")?
+}
+#[tauri::command]
 async fn usage() -> Result<usize> {
     tauri::async_runtime::spawn_blocking(flickr_core::used)
         .await
@@ -530,6 +576,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             login,
             account_id,
+            cached_thumbnail,
             updates::check_update,
             updates::install_update,
             updates::open_download_page,
@@ -588,6 +635,23 @@ mod basket_tests {
         .unwrap();
         assert_eq!(after.created.as_deref(), Some("33"));
         assert_eq!(after.error.as_deref(), Some("delayed"));
+    }
+    #[test]
+    fn auto_cleanup_needs_unique_source_and_different_destination() {
+        let a = Album {
+            id: "11".into(),
+            title: "自動上傳".into(),
+            count: 1,
+            videos: Some(0),
+        };
+        let other = Destination::Existing { id: "22".into() };
+        let same = Destination::Existing { id: a.id.clone() };
+        let one = std::slice::from_ref(&a);
+        assert!(automatic_source("add", Some(&other), "11", one).is_ok());
+        assert!(automatic_source("move", Some(&other), "11", one).is_err());
+        assert!(automatic_source("add", Some(&same), "11", one).is_err());
+        assert!(automatic_source("add", Some(&other), "22", one).is_err());
+        assert!(automatic_source("add", Some(&other), "11", &[a.clone(), a]).is_err());
     }
     #[test]
     fn selection_cannot_import_unloaded_ids() {

@@ -40,7 +40,14 @@ export const emptyFrame = (src = ""): Frame => ({
   pages: 0,
   scan: null,
 });
-export type Activity = { text: string; error?: boolean; paused?: boolean };
+export type Activity = {
+  rebuilding?: boolean;
+  syncing?: boolean;
+  waiting?: boolean;
+  text: string;
+  error?: boolean;
+  paused?: boolean;
+};
 type Host = {
   read: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
   blocked: () => boolean;
@@ -70,6 +77,14 @@ export class LibraryIndex {
   private albums: Album[] = [];
   private needList = false;
   private full = false;
+  private syncing = false;
+  private report(activity: Activity) {
+    this.host.status({
+      ...activity,
+      rebuilding: this.full,
+      syncing: this.syncing || !this.full,
+    });
+  }
   private days = new Set<string>();
   private pendingCatalog = new Map<string, CatalogChange>();
   private overlays = new Map<string, Photo | null>();
@@ -164,8 +179,8 @@ export class LibraryIndex {
   }
   pause() {
     this.paused = !this.paused;
-    if (this.paused) this.host.status({ text: "背景索引已暫停", paused: true });
-    else this.host.status({ text: "繼續背景同步…" });
+    if (this.paused) this.report({ text: "背景索引已暫停", paused: true });
+    else this.report({ text: "繼續背景同步…" });
   }
   // The user may have navigated since the write. Project against the current
   // album, never against the album which was open when verification began.
@@ -270,7 +285,8 @@ export class LibraryIndex {
     this.cancel();
     const ticket = this.epoch;
     this.stopped = false;
-    this.host.status({
+    this.syncing = this.needList || this.days.size > 0 || !this.full;
+    this.report({
       text: retry
         ? "清單有變動，稍後自動重試…"
         : this.full
@@ -302,7 +318,7 @@ export class LibraryIndex {
           const message =
             e === drift ? "Flickr 分頁仍在變動，已保留現有清單。" : String(e);
           if (/HTTP 429/.test(message)) this.retryAt = Date.now() + 60_000;
-          this.host.status({
+          this.report({
             text: "背景同步未完成 · " + message,
             error: true,
           });
@@ -334,7 +350,10 @@ export class LibraryIndex {
         (await host.read<number>("usage")) >= 2900
       ) {
         valid();
-        host.status({ text: "接近請求上限，保留操作額度，稍後自動繼續" });
+        this.report({
+          waiting: true,
+          text: "接近請求上限，保留操作額度，稍後自動繼續",
+        });
         for (let i = 0; i < 60; i++) {
           await delay(1000);
           valid();
@@ -342,6 +361,12 @@ export class LibraryIndex {
         await wait(this);
       }
       await wait(this);
+      if (
+        this.full &&
+        (command === "photos" || command === "unfiled_step") &&
+        (args?.page === 1 || command === "unfiled_step")
+      )
+        this.report({ text: "背景建立索引…" });
       const result = await host.read<T>(command, args);
       await wait(this);
       return result;
@@ -483,7 +508,7 @@ export class LibraryIndex {
           );
           break;
         }
-        host.status({
+        this.report({
           text: report.status + " · 已核對 " + report.step + " 次",
         });
       }
@@ -548,7 +573,7 @@ export class LibraryIndex {
           );
         }
         if (!done)
-          host.status({ text: "背景索引 " + page + " / " + pages + " 頁" });
+          this.report({ text: "背景索引 " + page + " / " + pages + " 頁" });
       }
     } else if (!this.full && !this.days.size) this.display(this.current, true);
     this.changedAt = 0;
