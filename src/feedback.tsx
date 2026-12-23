@@ -8,6 +8,8 @@ export type Notice = {
   success?: boolean;
   running?: boolean;
   retry?: () => void;
+  directCount?: number;
+  stopReads?: () => void;
 };
 
 export function Progress({ text }: { text: string }) {
@@ -56,21 +58,33 @@ export function Result({
           <Problem
             reason={notice.text}
             summary={
-              notice.retry
-                ? "尚有照片未確認，已停止自動查詢。請勿重送變更，稍後可只重查未確認的照片。"
-                : undefined
+              notice.directCount
+                ? "未確認的照片已保留，請勿再次解除。可逐張查詢，每張使用 1 次 Flickr API 額度。"
+                : notice.retry
+                  ? "尚有照片未確認，已停止自動查詢。請勿重送變更，稍後可只重查未確認的照片。"
+                  : undefined
             }
           />
         ) : (
           notice.text
         )}
       </span>
+      {notice.stopReads && (
+        <button
+          title="目前查詢完成後停止，保留未確認的選片"
+          onClick={notice.stopReads}
+        >
+          停止補查
+        </button>
+      )}
       {notice.retry && (
         <button
           title="只讀取尚未確認的相簿歸屬一次，不會重新加入或解除照片"
           onClick={notice.retry}
         >
-          只重查歸屬
+          {notice.directCount
+            ? `逐張核實（最多 ${notice.directCount} 次）`
+            : "只重查歸屬"}
         </button>
       )}
       <button

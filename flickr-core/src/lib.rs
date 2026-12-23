@@ -675,6 +675,14 @@ fn verify_members(
     let mut pending: HashSet<_> = ids.iter().map(String::as_str).collect();
     for page in 1.. {
         let p = read(page)?;
+        if !present && p.total > p.pages.saturating_mul(500) {
+            return Err(format!(
+                "相簿分頁筆數不符。Flickr 回報 {} 筆，但 {} 頁最多容納 {} 筆。",
+                p.total,
+                p.pages,
+                p.pages.saturating_mul(500)
+            ));
+        }
         if expected
             .replace((p.total, p.pages))
             .is_some_and(|prev| prev != (p.total, p.pages))
@@ -986,6 +994,22 @@ mod tests {
         })
         .is_err());
         assert_eq!(actions, [Step::Add, Step::Target]);
+    }
+    #[test]
+    fn stale_total_cannot_verify_removal_even_when_every_requested_id_is_missing() {
+        let mut calls = 0;
+        let error = verify_members(&["330".into()], false, |_| {
+            calls += 1;
+            Ok(unfiled::Page {
+                photos: vec![],
+                videos: vec![],
+                total: 6287,
+                pages: 12,
+            })
+        })
+        .unwrap_err();
+        assert!(error.contains("相簿分頁筆數不符") && error.contains("6287"));
+        assert_eq!(calls, 1);
     }
     #[test]
     fn verify_complete_membership() {

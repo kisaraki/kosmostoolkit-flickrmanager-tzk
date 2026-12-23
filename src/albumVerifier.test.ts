@@ -26,6 +26,7 @@ function create(
   read: (id: string) => Promise<Membership>,
   usage = async () => 0,
   members?: ReadMembers,
+  contexts?: (id: string) => Promise<string[]>,
 ) {
   const waits: number[] = [],
     reads: string[] = [],
@@ -33,6 +34,7 @@ function create(
   const history: (Verification | null)[] = [];
   const v = new AlbumVerifier({
     members,
+    contexts,
     read: (id) => {
       reads.push(id);
       return read(id);
@@ -421,4 +423,70 @@ test("dismissing an ongoing check does not reopen the alert on persistent drift"
   await done;
   assert.equal(results[0].missing.length, 143);
   assert.equal(history.at(-1), null);
+});
+
+test("impossible 12-page total stops after one page, explicit read checks 330 sources once and never guesses", async () => {
+  let pages = 0;
+  const calls: string[] = [];
+  const p = indexed(330, "remove");
+  p.to = "";
+  p.pageCounts.set("11", 13);
+  const { v, results, history, reads } = create(
+    async () => photo(),
+    undefined,
+    async () => {
+      pages++;
+      return pageOf([], 6287, 12);
+    },
+    async (id) => {
+      calls.push(id);
+      return id === "8" && calls.length <= 330 ? ["11", "33"] : ["33"];
+    },
+  );
+  await v.add(p, "相簿分頁筆數不符。");
+  assert.equal(pages, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(results[0].missing.length, 330);
+  const manual = history.at(-1)!;
+  assert.equal(manual.directCount, 330);
+  manual.retry!();
+  manual.retry!();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.equal(pages, 1);
+  assert.equal(reads.length, 0);
+  assert.deepEqual(calls, p.remaining);
+  assert.equal(results[1].ok.length, 329);
+  assert.deepEqual(results[1].missing, ["8"]);
+  assert.equal(history.at(-1)?.directCount, 1);
+  history.at(-1)!.retry!();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 331);
+  assert.equal(calls.at(-1), "8");
+  assert.ok(history.at(-1)?.success);
+});
+test("individual removal checks keep pending IDs on quota, stop, invalid data and network errors", async () => {
+  for (const state of ["quota", "stop", "bad", "offline"]) {
+    let calls = 0;
+    const { v, history, results } = create(
+      async () => photo(),
+      async () => (state === "quota" && calls ? 2899 : 0),
+      async () => pageOf([], 6287, 12),
+      async () => {
+        calls++;
+        if (calls === 1) {
+          if (state === "stop") history.at(-1)!.stopReads!();
+          return [];
+        }
+        if (state === "bad") return [""];
+        throw Error("offline");
+      },
+    );
+    await v.add(indexed(330, "remove"), "相簿分頁筆數不符。");
+    history.at(-1)!.retry!();
+    while (v.active) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(results[1].ok, ["1"]);
+    assert.equal(results[1].missing.length, 329);
+    assert.equal(history.at(-1)!.directCount, 329);
+    assert.equal(calls, ["bad", "offline"].includes(state) ? 2 : 1);
+  }
 });

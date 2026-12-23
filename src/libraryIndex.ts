@@ -220,7 +220,7 @@ export class LibraryIndex {
       this.deferred ||
       full ||
       !this.synced ||
-      (!this.current.scan && this.current.pages <= 1);
+      (!this.current.scan && !this.current.gap && this.current.pages <= 1);
     for (const d of days) this.days.add(d);
     this.schedule(100);
   }
@@ -387,7 +387,7 @@ export class LibraryIndex {
       this.tail = this.tail.then(async () => {
         if (ticket !== this.epoch) return;
         try {
-          await this.run(ticket);
+          await this.run(ticket, retry);
           if (ticket !== this.epoch) return;
           this.days.clear();
           this.full = false;
@@ -432,7 +432,7 @@ export class LibraryIndex {
       });
     }, ms);
   }
-  private async run(ticket: number) {
+  private async run(ticket: number, retry: number) {
     const { host } = this;
     const src = this.current.src;
     const special = src === unfiled;
@@ -545,10 +545,12 @@ export class LibraryIndex {
           this.current.loaded === this.current.pages;
         // A new album and the source count can propagate at different times.
         // Retry the catalogue alone before requesting every source page.
-        if (!countsMatch && this.overlays.size && !this.full)
+        if (!countsMatch && this.overlays.size && !this.full && retry < 2)
           throw new CatalogDrift(
             `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${this.current.photos.length} 張。`,
           );
+        // A persistent stale catalogue should get one actual listing,
+        // not send the user back through the same catalogue retry loop.
         if (!countsMatch && !gap) this.full = true;
       }
       if (special && changed && !this.changedAt) this.full = true;
@@ -722,7 +724,7 @@ export class LibraryIndex {
         const length = part.length + videos.length;
         if (!done && length !== 500) fullPrefix = false;
         // All earlier pages must be full, unique and from one stable set
-        // of totals. Only tolerate a nonempty short tail of a real album.
+        // of totals. Only real albums can keep a provisional display.
         const short =
           !!src &&
           done &&

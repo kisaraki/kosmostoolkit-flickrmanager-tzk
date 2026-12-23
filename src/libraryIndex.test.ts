@@ -717,3 +717,113 @@ test("short-tail handling never accepts missing earlier pages, mixed or duplicat
     index.close();
   }
 });
+
+test("Auto Upload 13 to 12 pages with stale 6287 total keeps selections and later recovers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  const original = Array.from({ length: 6240 }, (_, i) =>
+    photo(String(i + 1), i < 330 ? "2025-08-11" : "2025-08-12"),
+  );
+  const videos = Array.from({ length: 47 }, (_, i) => "v" + i);
+  const auto = { ...album, title: "自動上傳", count: 6240, videos: 47 };
+  let removed = false,
+    reported = 6287;
+  const { h, index } = setup((cmd, args) => {
+    if (cmd === "refresh") return [auto];
+    const rows = removed ? original.slice(330) : original;
+    if (cmd === "member_page") {
+      assert.deepEqual(args, { album: "11", page: 12 });
+      return {
+        ids: rows.slice(5453).map((p) => p.id),
+        videos: [],
+        total: reported,
+        pages: 12,
+      };
+    }
+    if (cmd === "photos") {
+      const page = Number(args.page);
+      return [
+        rows.slice(Math.max(0, (page - 1) * 500 - 47), page * 500 - 47),
+        reported,
+        removed ? 12 : 13,
+        page === 1 ? videos : [],
+      ];
+    }
+    throw Error("unexpected " + cmd);
+  });
+  index.start([auto]);
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  const ids = new Set(original.slice(0, 330).map((p) => p.id));
+  h.selected = ids;
+  const removal = { ...detach, mode: "remove", to: "", ids };
+  removed = true;
+  index.unresolvedAlbum(removal, ids, true);
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.view.loaded, 12);
+  assert.equal(h.view.pages, 12);
+  assert.equal(h.view.gap?.reported, 6287);
+  assert.equal(h.view.gap?.received, 5957);
+  assert.ok(h.view.gap?.retained);
+  assert.equal(h.view.photos.length, 6240);
+  assert.equal(h.selected.size, 330);
+  assert.equal(h.activity, null);
+  for (const ms of [2500, 8000, 20000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+  }
+  assert.equal(h.calls.length, 26);
+  t.mock.timers.tick(300000);
+  index.onFocus([]);
+  index.onFocus([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls.slice(26), ["refresh", "member_page"]);
+  assert.equal(h.activity, null);
+  index.verifiedAlbum(removal, ids);
+  t.mock.timers.tick(750);
+  await flush();
+  assert.equal(h.view.photos.length, 5910);
+  assert.equal(h.view.total, 5957);
+  assert.equal(h.activity, null);
+  assert.ok(h.view.gap && !h.view.gap.retained);
+  reported = 5957;
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.view.gap, undefined);
+  assert.equal(h.activity, null);
+  assert.equal(h.view.photos.length, 5910);
+  index.close();
+});
+
+test("cold start uses actual pages, including full last pages, single pages and reductions beyond one page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [size, total] of [
+    [5957, 6287],
+    [500, 830],
+    [499, 829],
+    [1000, 2001],
+    [501, 1550],
+  ]) {
+    const rows = Array.from({ length: size }, (_, i) => photo(String(i + 1)));
+    const pages = Math.ceil(size / 500);
+    const { h, index } = setup((_, a) => [
+      rows.slice((Number(a.page) - 1) * 500, Number(a.page) * 500),
+      total,
+      pages,
+      [],
+    ]);
+    index.open("11");
+    t.mock.timers.tick(80);
+    await flush();
+    assert.equal(h.view.gap?.received, size);
+    assert.equal(h.view.photos.length, size);
+    assert.equal(h.view.total, size);
+    assert.equal(h.view.loaded, pages);
+    assert.equal(h.activity, null);
+    index.close();
+  }
+});

@@ -7,9 +7,12 @@ export type Verification = {
   problem?: boolean;
   success?: boolean;
   retry?: () => void;
+  directCount?: number;
+  stopReads?: () => void;
 };
 type Host = {
   members?: ReadMembers;
+  contexts?: (id: string) => Promise<string[]>;
   read: (id: string) => Promise<Membership>;
   usage: () => Promise<number>;
   blocked: () => boolean;
@@ -167,6 +170,60 @@ export class AlbumVerifier {
       await sleep(15000);
     }
     let reason = "";
+    // Only the explicit, cost-labelled fallback may fan out a large
+    // removal. getAllContexts is independent of photoset pagination.
+    if (job.manual && plan.mode === "remove" && host.contexts) {
+      let halted = false;
+      for (const [i, id] of pending.entries()) {
+        await ready();
+        if (stop()) return;
+        if (halted) {
+          reason = "已停止逐張核實。";
+          break;
+        }
+        if (!live.has(id)) continue;
+        const source = plan.fromById?.get(id) ?? plan.from;
+        if (!source) {
+          reason = "缺少來源相簿 ID。";
+          break;
+        }
+        try {
+          if ((await host.usage()) >= 2899) {
+            reason = "已保留操作額度，請稍後再查。";
+            break;
+          }
+          await ready();
+          if (stop()) return;
+          if (halted) {
+            reason = "已停止逐張核實。";
+            break;
+          }
+          if (!live.has(id)) continue;
+          if (this.hidden !== job)
+            host.status({
+              running: true,
+              text: `逐張核實歸屬 · ${i + 1} / ${pending.length} 張，已確認解除 ${verified.size} 張`,
+              stopReads: () => {
+                halted = true;
+              },
+            });
+          const albums = await host.contexts(id);
+          if (stop()) return;
+          if (!live.has(id)) continue;
+          if (
+            !Array.isArray(albums) ||
+            !albums.every((a) => typeof a === "string" && a.length > 0)
+          )
+            throw Error("照片歸屬回應不完整");
+          if (!albums.includes(source)) verified.add(id);
+          else reason = "部分照片仍在來源相簿。";
+        } catch (e) {
+          reason = e instanceof Error ? e.message : String(e);
+          break;
+        }
+      }
+      pending = [];
+    }
     let failures = 0;
     let round = 0;
     // Every round drains all unread pages before revisiting mismatches.
@@ -314,6 +371,10 @@ export class AlbumVerifier {
       host.status({
         problem: true,
         retry,
+        directCount:
+          retry && plan.mode === "remove" && host.contexts
+            ? missing.size
+            : undefined,
         text:
           "已核實 " +
           ok.size +
@@ -328,7 +389,10 @@ export class AlbumVerifier {
     } else if (this.hidden !== job) {
       host.status({
         success: true,
-        text: "已自動核實 " + ok.size + " 張照片的相簿歸屬。",
+        text:
+          (job.manual ? "已核實 " : "已自動核實 ") +
+          ok.size +
+          " 張照片的相簿歸屬。",
       });
     }
   }

@@ -314,6 +314,8 @@ function Library() {
     () =>
       new AlbumVerifier({
         members: (album, page) => invoke("member_page", { album, page }),
+        // Live read for IDs already known to this session. Never use cached sets.
+        contexts: (id) => invoke<string[]>("photo_albums", { id }),
         read: (id) => invoke<Membership>("check_sync", { id }),
         usage: () => invoke<number>("usage"),
         blocked: () => lock.current,
@@ -1221,23 +1223,24 @@ function Library() {
                 </span>
               ) : (
                 <span>
-                  已載入 {photos.length.toLocaleString()} 張　／　
+                  {frame.gap?.retained ? "保留原清單" : "已載入"}{" "}
+                  {photos.length.toLocaleString()} 張　／　
                   {total.toLocaleString()} 筆
                   {frame.gap
                     ? "（影片 " + (total - photos.length) + " 部）"
                     : activeAlbum?.videos != null
                       ? "（影片 " + activeAlbum.videos + " 部）"
                       : "（含影片）"}
-                  　·　{loaded} / {pages || 1} 頁
+                  　·　{frame.gap?.retained ? "本次讀取 " : ""}
+                  {loaded} / {pages || 1} 頁
                 </span>
               )}
               {frame.gap && (
                 <span
                   className="count-gap"
                   role="status"
-                  title="各頁的照片與影片 ID 均未重複，最後一頁筆數少於預期。缺少的項目不會視為已解除。"
+                  title="Flickr 提供的頁數與總筆數可能未同步。清單缺少的項目不會視為已解除。"
                 >
-                  {frame.gap.retained ? "保留原清單 · " : ""}
                   實收 {frame.gap.received.toLocaleString()} 筆，Flickr 回報{" "}
                   {frame.gap.reported.toLocaleString()} 筆，相差{" "}
                   {frame.gap.reported - frame.gap.received}{" "}
@@ -1316,7 +1319,11 @@ function Library() {
                         : manageIndex(true)
                     }
                   >
-                    {activity?.error ? "重試同步" : "索引維護"}
+                    {activity?.deferred
+                      ? "更新清單"
+                      : activity?.error
+                        ? "重試同步"
+                        : "索引維護"}
                   </button>
                 )}
             </div>

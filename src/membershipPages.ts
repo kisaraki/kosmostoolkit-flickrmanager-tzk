@@ -16,9 +16,12 @@ export function shortAlbumTail(
   lastSize: number,
 ) {
   return (
-    pages > 1 &&
-    Math.ceil(total / 500) === pages &&
+    // The advertised total can predate a removal by one or more pages.
+    // Validate the shape of what was actually returned, not that old total.
+    pages >= 1 &&
+    Math.ceil(received / 500) === pages &&
     lastSize > 0 &&
+    lastSize <= 500 &&
     received - lastSize === (pages - 1) * 500 &&
     received < total
   );
@@ -74,6 +77,12 @@ export async function verifyPages(
       total = row.total;
       pages = count;
       counts.set(album, pages);
+      // If the declared pages cannot possibly cover the reported total,
+      // scanning every page still cannot establish absence.
+      if (!positive && total > pages * 500)
+        throw Error(
+          `相簿分頁筆數不符。Flickr 回報 ${total} 筆，但 ${pages} 頁最多容納 ${pages * 500} 筆。`,
+        );
       for (const id of [...row.ids, ...row.videos]) {
         if (seen.has(id)) throw Error("相簿分頁含重複項目。");
         seen.add(id);

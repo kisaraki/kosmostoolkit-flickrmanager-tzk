@@ -26,3 +26,13 @@ test("an incomplete display has a neutral warning without hiding real errors", (
     );
   }
 });
+test("a pending album check does not ask for a redundant rebuild or sync", () => {
+  const a = {
+    deferred: true,
+    error: true,
+    syncing: true,
+    text: "相簿歸屬待確認",
+  };
+  for (const k of ["index", "sync"] as const)
+    assert.equal(signal(a, k).color, "amber");
+});

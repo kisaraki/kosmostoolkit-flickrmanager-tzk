@@ -150,7 +150,7 @@ test("short album tail leaves memberships unpublished, finishes other checkpoint
             ? ["500"]
             : ["500", "501"],
       videos: [],
-      total: 502,
+      total: stale ? 1120 : 502,
       pages: 2,
     };
   };

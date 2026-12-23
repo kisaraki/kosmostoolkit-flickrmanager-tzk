@@ -4,6 +4,8 @@ export function signal(
   kind: "index" | "sync",
   provisional = false,
 ) {
+  if (activity?.deferred)
+    return { color: "amber", text: "相簿歸屬尚未確認，請勿重送變更" };
   if (!activity && provisional)
     return {
       color: "amber",
