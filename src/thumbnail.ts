@@ -3,8 +3,9 @@
 export class ThumbnailQueue {
   private active = 0;
   private waiting: (() => void)[] = [];
+  private background: (() => void)[] = [];
   private demand = new Map<string, number>();
-  constructor(private limit = 6) {}
+  constructor(private limit = 12) {}
   watch(key: string) {
     this.demand.set(key, (this.demand.get(key) ?? 0) + 1);
     return () => {
@@ -13,15 +14,17 @@ export class ThumbnailQueue {
       else this.demand.delete(key);
     };
   }
-  async run(key: string, load: () => Promise<string>) {
+  async run(key: string, load: () => Promise<string>, background = false) {
     if (this.active >= this.limit)
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
+      await new Promise<void>((resolve) =>
+        (background ? this.background : this.waiting).push(resolve),
+      );
     else this.active++;
     try {
-      if (!this.demand.has(key)) throw Error("已離開此頁");
+      if (!background && !this.demand.has(key)) throw Error("已離開此頁");
       return await load();
     } finally {
-      const next = this.waiting.shift();
+      const next = this.waiting.shift() ?? this.background.shift();
       if (next) next();
       else this.active--;
     }

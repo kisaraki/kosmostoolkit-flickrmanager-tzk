@@ -62,29 +62,39 @@ const valid = (value: string) =>
   value.startsWith("data:image/") &&
   decodes(value);
 
+// Share a cold download even if a catalogue edit changed the metadata epoch.
+const downloads = new Map<string, Promise<string>>();
+export function downloadThumbnail(url: string, background = false) {
+  const current = downloads.get(url);
+  if (current) return current;
+  const job = queue
+    .run(
+      url,
+      async () => {
+        if (!navigator.onLine) throw Error("網路已離線");
+        for (const candidate of [url, alternateThumbnail(url)]) {
+          if (!candidate) continue;
+          try {
+            const data = await invoke<string>("cached_thumbnail", {
+              url: candidate,
+            });
+            if (await valid(data)) return data;
+          } catch {
+            // A single size may be unavailable while another is ready.
+          }
+        }
+        throw Error("無法下載縮圖");
+      },
+      background,
+    )
+    .finally(() => downloads.delete(url));
+  downloads.set(url, job);
+  return job;
+}
+
 async function preview(url: string) {
   try {
-    return await cached(
-      "thumb",
-      url,
-      () =>
-        queue.run(url, async () => {
-          if (!navigator.onLine) throw Error("網路已離線");
-          for (const candidate of [url, alternateThumbnail(url)]) {
-            if (!candidate) continue;
-            try {
-              const data = await invoke<string>("cached_thumbnail", {
-                url: candidate,
-              });
-              if (await valid(data)) return data;
-            } catch {
-              // A single size may be unavailable while another is ready.
-            }
-          }
-          throw Error("無法下載縮圖");
-        }),
-      valid,
-    );
+    return await cached("thumb", url, () => downloadThumbnail(url), valid);
   } catch {
     if (!navigator.onLine) throw Error("網路已離線");
     // Retain WebKit's own network fallback without caching a failed response.
@@ -111,7 +121,7 @@ function RemoteImage({ src, ...props }: Props & { src: string }) {
           if (active) setData("");
         },
       );
-    }, 25);
+    }, 6);
     return () => {
       active = false;
       clearTimeout(timer);

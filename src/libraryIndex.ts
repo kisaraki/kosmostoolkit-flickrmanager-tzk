@@ -53,6 +53,7 @@ type Host = {
   read: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
   blocked: () => boolean;
   selection: () => Iterable<string>;
+  restore?: (items: Photo[]) => Promise<Photo[]>;
   publish: (view: Frame) => void;
   catalog: (albums: Album[]) => void;
   status: (activity: Activity | null) => void;
@@ -150,6 +151,15 @@ export class LibraryIndex {
       )
         this.cache.delete(id);
     }
+  }
+  inventory() {
+    if (
+      !this.current.src &&
+      this.synced &&
+      this.current.loaded === this.current.pages
+    )
+      return this.current.photos;
+    return this.cache.get("")?.view.photos;
   }
   private kept() {
     const ids = new Set(this.host.selection());
@@ -483,9 +493,11 @@ export class LibraryIndex {
     // The server may still be serving pre-write search results. Avoid a
     // getInfo request for every item in a large rename just to confirm it twice.
     let verifiedReads = 0;
-    const clean = (items: Photo[]) =>
+    const clean = async (items: Photo[]) =>
       reconcile(
-        items.filter((p) => !host.deleted.has(p.id)),
+        (host.restore ? await host.restore(items) : items).filter(
+          (p) => !host.deleted.has(p.id),
+        ),
         host.waiting,
         (id) => read<VerifiedFields>("photo_info", { id }),
         undefined,

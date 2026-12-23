@@ -52,6 +52,9 @@ export class AlbumVerifier {
   private tail = Promise.resolve();
   private hidden?: Job;
   constructor(private host: Host) {}
+  get active() {
+    return !!this.jobs.length;
+  }
   clear() {
     for (const job of this.jobs) job.controller.abort();
     this.jobs = [];

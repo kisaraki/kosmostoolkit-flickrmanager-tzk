@@ -71,3 +71,24 @@ test("failed downloads release their slots and never exceed the limit", async ()
   assert.equal(max, 3);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 25);
 });
+
+test("a visible thumbnail takes the next slot before queued weekly work", async () => {
+  const pool = new ThumbnailQueue(1);
+  let release!: () => void;
+  const order: string[] = [];
+  const start = pool.run(
+    "a",
+    () => new Promise((resolve) => (release = () => resolve("ok"))),
+    true,
+  );
+  const load = (name: string) => async () => {
+    order.push(name);
+    return name;
+  };
+  const background = pool.run("background", load("background"), true);
+  pool.watch("wall");
+  const wall = pool.run("wall", load("wall"));
+  release();
+  await Promise.all([start, background, wall]);
+  assert.deepEqual(order, ["wall", "background"]);
+});

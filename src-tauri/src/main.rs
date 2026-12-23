@@ -174,6 +174,21 @@ async fn index_head(state: tauri::State<'_, Store>) -> Result<(u64, Vec<String>)
     })
     .await
 }
+// Read-only weekly inventory. Never change the active view, scan or edit IDs.
+#[tauri::command]
+async fn cache_page(
+    state: tauri::State<'_, Store>,
+    page: u64,
+) -> Result<(Vec<Photo>, u64, u64, Vec<String>)> {
+    if !(1..=3000).contains(&page) {
+        return Err("快取頁碼無效".into());
+    }
+    work(state, move |lib| {
+        let result = lib.api()?.index_page("", page)?;
+        Ok((result.photos, result.total, result.pages, result.videos))
+    })
+    .await
+}
 #[tauri::command]
 async fn photos(
     state: tauri::State<'_, Store>,
@@ -621,6 +636,7 @@ fn main() {
             refresh,
             photos,
             index_head,
+            cache_page,
             unfiled_step,
             reload_day,
             apply_batch,

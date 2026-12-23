@@ -1,8 +1,10 @@
+import { monday } from "./weekly";
+import type { Photo } from "./reload";
 import { invoke } from "@tauri-apps/api/core";
 
 // This cache is only for display and preparing a preview. Commit checks,
 // verification, manual sync and destructive previews always read Flickr.
-type Entry = { key: string; expires: number; value: unknown };
+type Entry = { week?: string; key: string; expires: number; value: unknown };
 let account = "";
 let generation = 0;
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -34,18 +36,14 @@ async function store() {
 }
 async function prune() {
   const source = (await store()).index("expiry");
-  const n = source.count();
-  n.onsuccess = () => {
-    let extra = n.result - 5000;
-    const scan = source.openCursor();
-    scan.onsuccess = () => {
-      const item = scan.result;
-      if (item && (Number(item.key) <= Date.now() || extra > 0)) {
-        item.delete();
-        extra--;
-        item.continue();
-      }
-    };
+  // A count cap evicts early albums while a large account is still warming.
+  const scan = source.openCursor(IDBKeyRange.upperBound(Date.now()));
+  scan.onsuccess = () => {
+    const item = scan.result;
+    if (item) {
+      item.delete();
+      item.continue();
+    }
   };
 }
 let writes = 0;
@@ -125,9 +123,10 @@ export async function cached<T>(
         table.put({
           key,
           value,
+          week: kind === "thumb" ? monday() : undefined,
           expires: Date.now() + (kind === "thumb" ? 7 * 86400000 : 600000),
         });
-        if (++writes % 100 === 0) void prune().catch(() => {});
+        if (++writes % 1000 === 0) void prune().catch(() => {});
       }
     } catch {
       /* Quota or private browsing must not block the live read. */
@@ -143,4 +142,101 @@ export function info<T>(id: string) {
 }
 export function sets(id: string) {
   return cached("sets", id, () => invoke<string[]>("photo_albums", { id }));
+}
+
+async function record(key: string) {
+  const db = await database();
+  return new Promise<Entry | undefined>((resolve, reject) => {
+    const req = db.transaction("photos").objectStore("photos").get(key);
+    req.onsuccess = () =>
+      resolve(req.result?.expires > Date.now() ? req.result : undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function weeklyStore(owner: string, week: string, signal: AbortSignal) {
+  function guard() {
+    if (signal.aborted || !owner || owner !== account)
+      throw new DOMException("工作已取消", "AbortError");
+  }
+  const key = (kind: string, id: string, epoch = "") =>
+    JSON.stringify([owner, kind, epoch, id]);
+  async function write(entries: Entry[]) {
+    guard();
+    const table = await store();
+    guard();
+    await new Promise<void>((resolve, reject) => {
+      table.transaction.oncomplete = () => resolve();
+      table.transaction.onabort = () =>
+        reject(table.transaction.error ?? new Error("本機快取寫入失敗"));
+      for (const entry of entries) table.put(entry);
+    });
+  }
+  const version = () => {
+    guard();
+    return localStorage.getItem(epochKey()) || "";
+  };
+  const expiry = () => Date.now() + 7 * 86400000;
+  return {
+    version,
+    async get<T>(id: string) {
+      guard();
+      return (await record(key("weekly", id)))?.value as T | undefined;
+    },
+    async put(id: string, value: unknown) {
+      await write([{ key: key("weekly", id), value, expires: expiry() }]);
+    },
+    async thumbnail(url: string, download: () => Promise<string>) {
+      guard();
+      const k = key("thumb", url);
+      const old = await record(k);
+      if (old?.week === week) return;
+      guard();
+      const value = await download();
+      await write([{ key: k, week, value, expires: expiry() }]);
+    },
+    async publish(photos: Photo[], sets: Map<string, string[]>, stamp: string) {
+      for (let i = 0; i < photos.length; i += 250) {
+        if (version() !== stamp) throw Error("快取版本已變動");
+        const entries: Entry[] = [];
+        for (const photo of photos.slice(i, i + 250)) {
+          entries.push({
+            key: key("basic", photo.id, stamp),
+            value: photo,
+            expires: expiry(),
+          });
+          entries.push({
+            key: key("sets", photo.id, stamp),
+            value: sets.get(photo.id) ?? [],
+            expires: Date.now() + 600000,
+          });
+        }
+        await write(entries);
+      }
+    },
+  };
+}
+
+// A listing occasionally omits the preview URL. Basic data is never used as
+// editing authority or in place of a live membership/version check.
+export async function restorePreviews(photos: Photo[]) {
+  if (!account || photos.every((p) => p.thumb)) return photos;
+  const owner = account;
+  const ticket = generation;
+  try {
+    const epoch = localStorage.getItem(epochKey()) || "";
+    return await Promise.all(
+      photos.map(async (p) => {
+        if (p.thumb) return p;
+        const value = (
+          await record(JSON.stringify([owner, "basic", epoch, p.id]))
+        )?.value as Photo | undefined;
+        return ticket === generation && value?.id === p.id && value.thumb
+          ? { ...p, thumb: value.thumb }
+          : p;
+      }),
+    );
+  } catch {
+    return photos;
+  }
 }

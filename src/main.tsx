@@ -1,4 +1,11 @@
-import { setCacheAccount, invalidateCache, clearCache } from "./localCache";
+import { startWeekly } from "./weeklyJob";
+import type { CacheStatus } from "./weekly";
+import {
+  restorePreviews,
+  setCacheAccount,
+  invalidateCache,
+  clearCache,
+} from "./localCache";
 import { signal } from "./signals";
 import { CachedImage, PreviewRetry, retryThumbnails } from "./cachedImage";
 import { RemoveDialog } from "./removeDialog";
@@ -70,6 +77,16 @@ import {
   type Mutation,
 } from "./reload";
 function Library() {
+  const [cacheOwner, setOwner] = useState("");
+  const [weekly, setWeekly] = useState<CacheStatus>();
+  const [cachePaused, pauseCache] = useState(false);
+  const stopWeekly = useRef<() => void>(() => {});
+  function stopCache() {
+    stopWeekly.current();
+    setOwner("");
+    setWeekly(undefined);
+    pauseCache(false);
+  }
   const [session, sessionSet] = useState<"" | Access>("");
   const [editor, openEditor] = useState<{
     photo: Photo;
@@ -107,6 +124,7 @@ function Library() {
     setBasket((prev) => withoutPicks(prev, ids));
   }
   function resetAccount() {
+    stopCache();
     setCacheAccount("");
     verifier.clear();
     index.close();
@@ -266,6 +284,7 @@ function Library() {
         read: invoke,
         blocked: () => lock.current,
         selection: () => picks.current,
+        restore: restorePreviews,
         publish: (v) => {
           setFrame(v);
           if (v.photos.length)
@@ -430,6 +449,7 @@ function Library() {
       try {
         const key = "tzk.empty." + (await invoke<string>("account_id"));
         setCacheAccount(key);
+        setOwner(key);
         setDrafts(readDrafts(localStorage.getItem(key)));
         draftKey.current = key;
       } catch (e) {
@@ -692,6 +712,21 @@ function Library() {
     draftEditor ||
     maintenance
   );
+  const cacheState = useRef({ albums, scanning, cachePaused });
+  cacheState.current = { albums, scanning, cachePaused };
+  useEffect(() => {
+    if (!cacheOwner) return;
+    const stop = startWeekly(cacheOwner, {
+      inventory: () => index.inventory(),
+      albums: () => cacheState.current.albums,
+      busy: () =>
+        lock.current || cacheState.current.scanning || verifier.active,
+      paused: () => cacheState.current.cachePaused,
+      status: setWeekly,
+    });
+    stopWeekly.current = stop;
+    return stop;
+  }, [cacheOwner, index, verifier]);
   const actions: Record<string, string> = {
     add: "加入相簿",
     remove: "解除相簿",
@@ -1195,6 +1230,23 @@ function Library() {
                 </span>
               )}
               <PreviewRetry />
+              {weekly && !weekly.done && (
+                <span
+                  className={weekly.error ? "bad" : ""}
+                  role="status"
+                  title="每週第一次連線會下載全帳號縮圖，使用流量及磁碟空間。相簿核對會使用 API 額度。"
+                >
+                  {cachePaused ? "每週快取已暫停" : weekly.text}
+                </span>
+              )}
+              {weekly && !weekly.done && !weekly.error && (
+                <button
+                  title="只暫停或接續每週背景快取，不影響目前瀏覽"
+                  onClick={() => pauseCache((p) => !p)}
+                >
+                  {cachePaused ? "繼續快取" : "暫停快取"}
+                </button>
+              )}
               {threads > 0 && (
                 <span title="在本機並行處理搜尋、篩選、分群與排序">
                   · {threads} 條背景執行緒{pending ? " · 整理中…" : ""}
@@ -1313,10 +1365,18 @@ function Library() {
                   依帳號快取縮圖 7 天、相簿歸屬與照片資訊 10
                   分鐘。核實時直接讀取 Flickr。
                 </p>
+                {weekly && (
+                  <p>{cachePaused ? "每週快取已暫停" : weekly.text}</p>
+                )}
+                <p>
+                  週一首次連線重建全帳號縮圖及相簿快取，錯過則當週補做。會使用網路流量、磁碟空間及
+                  API 額度，可暫停。
+                </p>
                 <button
                   title="清除本機縮圖與資訊，保留雲端照片及用量紀錄"
                   disabled={!!busy}
-                  onClick={() =>
+                  onClick={() => {
+                    stopCache();
                     void clearCache()
                       .then(() =>
                         setNotice({
@@ -1324,8 +1384,8 @@ function Library() {
                           text: "所有帳號的照片快取已清除，用量紀錄不變。",
                         }),
                       )
-                      .catch((e) => notify(String(e), true))
-                  }
+                      .catch((e) => notify(String(e), true));
+                  }}
                 >
                   清除所有帳號的照片快取
                 </button>

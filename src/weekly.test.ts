@@ -1,0 +1,131 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { monday, rebuild } from "./weekly";
+type Host = Parameters<typeof rebuild>[1];
+function setup(n = 4) {
+  const records = new Map<string, unknown>();
+  const all = Array.from({ length: n }, (_, i) => ({
+    id: String(i),
+    title: "",
+    date: "",
+    uploaded: "",
+    thumb: "url" + i,
+  }));
+  const calls: string[] = [],
+    downloads = new Set<string>();
+  const h: Host = {
+    ready: async () => {},
+    status: () => {},
+    version: () => "0",
+    inventory: () => all,
+    albums: () =>
+      ["A", "B"].map((id) => ({ id, title: id, count: 2, videos: 0 })),
+    page: async () => {
+      throw Error("unexpected duplicate scan");
+    },
+    members: async (album) => {
+      calls.push(album);
+      return {
+        ids: album === "A" ? ["0", "1"] : ["0", "2"],
+        pages: 1,
+        total: 2,
+        videos: [],
+      };
+    },
+    get: async <T>(k: string) => records.get(k) as T | undefined,
+    put: async (k, v) => {
+      records.set(k, v);
+    },
+    warm: async (u) => {
+      downloads.add(u);
+    },
+    publish: async (p, sets) => {
+      assert.equal(p.length, n);
+      assert.deepEqual(sets.get("0"), ["A", "B"]);
+      assert.equal(sets.has("3"), false);
+    },
+  };
+  return { h, all, calls, downloads, records };
+}
+test("weeks use local Monday across the year boundary and late first starts", () => {
+  for (const day of [30, 31, 32, 33, 34, 35, 36])
+    assert.equal(monday(new Date(2024, 11, day, 23, 59)), "2024-12-30");
+  assert.equal(monday(new Date(2025, 0, 6)), "2025-01-06");
+});
+test("more than 5000 thumbnails, one rebuild per week and independent accounts", async () => {
+  const { h, calls, downloads } = setup(6031);
+  let active = 0,
+    max = 0;
+  h.warm = async (u) => {
+    active++;
+    max = Math.max(max, active);
+    await Promise.resolve();
+    downloads.add(u);
+    active--;
+  };
+  await rebuild("2026-04-06", h);
+  assert.equal(downloads.size, 6031);
+  assert.equal(max, 4);
+  downloads.clear();
+  await rebuild("2026-04-06", h);
+  assert.equal(downloads.size, 0);
+  assert.deepEqual(calls, ["A", "B"]);
+  const other = setup();
+  await rebuild("2026-04-06", other.h);
+  assert.equal(other.downloads.size, 4);
+  await rebuild("2026-04-13", h);
+  assert.equal(downloads.size, 6031);
+  assert.deepEqual(calls, ["A", "B", "A", "B"]);
+});
+test("a failed page is not completed and restart reuses successful albums", async () => {
+  const { h, records, calls } = setup();
+  const read = h.members;
+  h.members = async (a, p) =>
+    a === "B"
+      ? { ids: ["1", "1"], pages: 1, total: 2, videos: [] }
+      : read(a, p);
+  await assert.rejects(rebuild("week", h), /重複/);
+  assert.equal(records.has("complete"), false);
+  h.members = read;
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["A", "B"]);
+  assert.equal(records.get("complete"), "week");
+});
+test("independent inventory after navigation validates videos and excludes them from downloads", async () => {
+  const { h, all, downloads } = setup();
+  h.inventory = () => undefined;
+  h.page = async (p) => [
+    all.slice((p - 1) * 2, p * 2),
+    5,
+    2,
+    p === 1 ? ["99"] : [],
+  ];
+  await rebuild("week", h);
+  assert.equal(downloads.size, 4);
+  h.page = async () => [all, 8, 1, []];
+  await assert.rejects(rebuild("later", h), /筆數不符/);
+});
+test("lost thumbnails retry only failures and persistent errors leave the week incomplete", async () => {
+  const { h, records } = setup();
+  const reads: string[] = [];
+  h.warm = async (u) => {
+    reads.push(u);
+    if (u === "url2") throw Error("offline");
+  };
+  await assert.rejects(rebuild("week", h), /1 張/);
+  assert.deepEqual(reads, ["url0", "url1", "url2", "url3", "url2"]);
+  assert.ok(!records.has("complete"));
+});
+test("changes during browsing and failed storage commits never mark a week complete", async () => {
+  const { h, records } = setup();
+  h.publish = async () => {
+    throw new DOMException("quota", "QuotaExceededError");
+  };
+  await assert.rejects(rebuild("week", h), /quota/);
+  assert.ok(!records.has("complete"));
+  h.publish = async () => {
+    h.version = () => "new";
+  };
+  await assert.rejects(rebuild("week", h), /變動/);
+  assert.ok(!records.has("complete"));
+});
