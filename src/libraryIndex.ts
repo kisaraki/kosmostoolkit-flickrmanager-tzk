@@ -559,6 +559,16 @@ export class LibraryIndex {
         }
       }
     }
+    // A partial metadata response must not erase a usable URL for the same
+    // account, view and photo. A new, nonempty URL always wins.
+    const previous = new Map<string, string>();
+    if (this.full)
+      for (const p of this.current.photos)
+        if (p.thumb) previous.set(p.id, p.thumb);
+    const keepPreview = (p: Photo) => {
+      const old = !p.thumb && previous.get(p.id);
+      return old ? { ...p, thumb: old } : p;
+    };
     if (this.full && special) {
       let restart = true;
       for (;;) {
@@ -570,7 +580,9 @@ export class LibraryIndex {
         restart = false;
         if (report.photos) {
           const photos = await clean(
-            report.photos.filter((p) => this.overlays.get(p.id) !== null),
+            report.photos
+              .filter((p) => this.overlays.get(p.id) !== null)
+              .map(keepPreview),
           );
           valid();
           this.display(
@@ -625,7 +637,7 @@ export class LibraryIndex {
           throw new PaginationDrift(
             `第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
           );
-        rows.push(...(await clean(part)));
+        rows.push(...(await clean(part)).map(keepPreview));
         valid();
         const done = page === pages;
         if (done || (progressive && (page === 1 || page % 4 === 0))) {

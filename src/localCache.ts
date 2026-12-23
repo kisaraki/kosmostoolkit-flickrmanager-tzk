@@ -10,14 +10,21 @@ const inflight = new Map<string, Promise<unknown>>();
 function database() {
   return (dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("tzk-photo-cache", 1);
+    const timer = setTimeout(() => reject(Error("本機快取開啟逾時")), 2000);
     request.onupgradeneeded = () => {
       const store = request.result.createObjectStore("photos", {
         keyPath: "key",
       });
       store.createIndex("expiry", "expires");
     };
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      clearTimeout(timer);
+      reject(request.error);
+    };
+    request.onsuccess = () => {
+      clearTimeout(timer);
+      resolve(request.result);
+    };
   }));
 }
 async function store() {
@@ -72,6 +79,7 @@ export async function cached<T>(
   kind: "info" | "sets" | "thumb",
   id: string,
   load: () => Promise<T>,
+  validate?: (value: T) => boolean | Promise<boolean>,
 ): Promise<T> {
   if (!account) return load();
   let epoch: string;
@@ -90,10 +98,22 @@ export async function cached<T>(
       const db = await database();
       const value = await new Promise<Entry | undefined>((ok, fail) => {
         const req = db.transaction("photos").objectStore("photos").get(key);
-        req.onsuccess = () => ok(req.result);
-        req.onerror = () => fail(req.error);
+        const timer = setTimeout(() => ok(undefined), 2000);
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          ok(req.result);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          fail(req.error);
+        };
       });
-      if (value && value.expires > Date.now() && ticket === generation)
+      if (
+        value &&
+        value.expires > Date.now() &&
+        ticket === generation &&
+        (!validate || (await validate(value.value as T)))
+      )
         return value.value as T;
     } catch {
       /* No disk access: fetch normally. */

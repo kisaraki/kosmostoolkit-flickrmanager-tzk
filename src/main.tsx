@@ -1,6 +1,6 @@
 import { setCacheAccount, invalidateCache, clearCache } from "./localCache";
 import { signal } from "./signals";
-import { CachedImage } from "./cachedImage";
+import { CachedImage, PreviewRetry, retryThumbnails } from "./cachedImage";
 import { RemoveDialog } from "./removeDialog";
 import { Problem } from "./problem";
 import { groupPicks, withoutPicks, type Origins } from "./removal";
@@ -494,6 +494,7 @@ function Library() {
   async function refresh(change?: Exclude<Mutation, { kind: "album" }>) {
     invalidateCache();
     if (!change) {
+      retryThumbnails();
       index.sync(scope.current);
       return;
     }
@@ -1193,6 +1194,7 @@ function Library() {
                   　·　{loaded} / {pages || 1} 頁
                 </span>
               )}
+              <PreviewRetry />
               {threads > 0 && (
                 <span title="在本機並行處理搜尋、篩選、分群與排序">
                   · {threads} 條背景執行緒{pending ? " · 整理中…" : ""}

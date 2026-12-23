@@ -43,16 +43,7 @@ fn snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
     ]);
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let revision = URL_SAFE_NO_PAD.encode(Sha256::digest(version.to_string()));
-    let server = txt(&p["server"]);
-    let secret = txt(&p["secret"]);
-    let thumb = if crate::okid(&server)
-        && !secret.is_empty()
-        && secret.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        format!("https://live.staticflickr.com/{server}/{id}_{secret}_n.jpg")
-    } else {
-        String::new()
-    };
+    let thumb = crate::preview_url(p, id);
     Ok(Info {
         id: id.to_owned(),
         title,

@@ -466,3 +466,25 @@ test("unconfirmed album membership does not rebuild all photos", async (t) => {
   assert.deepEqual(h.calls, ["photos", "refresh"]);
   index.close();
 });
+
+test("reloading a wall preserves known preview URLs only for matching IDs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let pass = 0;
+  const { index, h } = setup((cmd) => {
+    if (cmd === "refresh") return [album];
+    return ++pass === 1
+      ? [[{ ...photo("1"), thumb: "one" }], 1, 1, []]
+      : [[photo("2"), { ...photo("1"), title: "updated" }], 2, 1, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.sync([], true);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.view.photos, [
+    photo("2"),
+    { ...photo("1"), title: "updated", thumb: "one" },
+  ]);
+  index.close();
+});

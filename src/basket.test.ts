@@ -121,3 +121,15 @@ test("a stale endpoint never removes other picks and a single click covers only 
   ])
     assert.equal(stripRange(both, a, b).size, 0);
 });
+
+test("missing preview metadata never blanks an existing filmstrip selection", () => {
+  const old = { ...a, thumb: "old" };
+  const picked = selection(new Map(), new Set(["1"]), [old], "11");
+  const changed = reconcileBasket(picked, [{ ...a, title: "new" }], new Set());
+  assert.deepEqual(changed.get("1")?.photo, { ...old, title: "new" });
+  assert.equal(
+    reconcileBasket(changed, [{ ...a, thumb: "updated" }], new Set()).get("1")
+      ?.photo.thumb,
+    "updated",
+  );
+});

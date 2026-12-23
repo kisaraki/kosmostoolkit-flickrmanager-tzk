@@ -32,8 +32,11 @@ export function reconcileBasket(
     for (const p of fresh) if (before.has(p.id)) latest.set(p.id, p);
   for (const [id, { photo, source }] of before) {
     if (deleted.has(id)) continue;
+    const current = latest.get(id);
     after.set(id, {
-      photo: latest.get(id) ?? photo,
+      photo: current
+        ? { ...current, thumb: current.thumb || photo.thumb }
+        : photo,
       source: changed?.ids.has(id)
         ? changed.source
         : source === removedAlbum

@@ -89,6 +89,37 @@ fn check_id(s: &str) -> Result<()> {
         Err("識別碼無效".into())
     }
 }
+// Some Flickr listings omit size URLs even when the standard server and
+// photo secret are present. Use the same small rendition as getInfo.
+fn preview_url(photo: &Value, id: &str) -> String {
+    for key in ["url_n", "url_s"] {
+        let value = txt(&photo[key]);
+        if let Ok(mut url) = url::Url::parse(&value) {
+            if matches!(url.scheme(), "https" | "http")
+                && url
+                    .host_str()
+                    .is_some_and(|h| h.ends_with(".staticflickr.com"))
+                && url.port().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && ["_n.jpg", "_m.jpg", "_s.jpg"]
+                    .iter()
+                    .any(|suffix| url.path().ends_with(suffix))
+                && url.set_scheme("https").is_ok()
+            {
+                return url.to_string();
+            }
+        }
+    }
+    let server = num(&photo["server"]);
+    let secret = txt(&photo["secret"]);
+    if let Some(server) = server {
+        if okid(id) && !secret.is_empty() && secret.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return format!("https://live.staticflickr.com/{server}/{id}_{secret}_n.jpg");
+        }
+    }
+    String::new()
+}
 fn page_count(v: &Value, page: u64) -> Result<(u64, u64)> {
     let total = num(&v["total"]).ok_or("Flickr 未提供總數")?;
     let pages = num(&v["pages"]).ok_or("分頁格式錯誤")?;
@@ -256,7 +287,7 @@ impl Api {
         {
             return Err("無法驗證相簿擁有者".into());
         }
-        self.decode_page(root, total, pages, unfiled || ids_only, None)
+        self.decode_page(root, total, pages, unfiled || ids_only, ids_only, None)
     }
 
     /// Read only the owner's camera-day metadata, without retrieving image bytes.
@@ -280,7 +311,7 @@ impl Api {
         )?;
         let root = &v["photos"];
         let (total, pages) = page_count(root, page)?;
-        self.decode_page(root, total, pages, true, Some(day))
+        self.decode_page(root, total, pages, true, false, Some(day))
     }
 
     fn decode_page(
@@ -289,6 +320,7 @@ impl Api {
         total: u64,
         pages: u64,
         strict: bool,
+        ids_only: bool,
         day: Option<&str>,
     ) -> Result<unfiled::Page> {
         let mut out = vec![];
@@ -311,17 +343,11 @@ impl Api {
             if strict && a["media"] != "photo" {
                 return Err("Flickr 未提供可核對的媒體類型。".into());
             }
-            let thumb = ["url_n", "url_s"]
-                .iter()
-                .map(|k| txt(&a[k]))
-                .find(|v| {
-                    url::Url::parse(v).is_ok_and(|u| {
-                        u.scheme() == "https"
-                            && u.host_str()
-                                .is_some_and(|h| h.ends_with(".staticflickr.com"))
-                    })
-                })
-                .unwrap_or_default();
+            let thumb = if ids_only {
+                String::new()
+            } else {
+                preview_url(a, &id)
+            };
             let uploaded = num(&a["dateupload"])
                 .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
                 .map(|dt| {
@@ -784,6 +810,31 @@ pub fn thumbnail(url: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_recovers_missing_size_urls_without_downloading_originals() {
+        use serde_json::json;
+        for server in [json!(123), json!("123")] {
+            let p = json!({"server":server,"secret":"ab0099","url_n":"https://live.staticflickr.com/123/45_ab0099_o.jpg"});
+            assert_eq!(
+                preview_url(&p, "45"),
+                "https://live.staticflickr.com/123/45_ab0099_n.jpg"
+            );
+        }
+        assert_eq!(
+            preview_url(
+                &json!({"url_s":"http://live.staticflickr.com/123/45_ab0099_m.jpg"}),
+                "45"
+            ),
+            "https://live.staticflickr.com/123/45_ab0099_m.jpg"
+        );
+        for p in [
+            json!({"server":"123","secret":"../foo"}),
+            json!({"url_n":"https://live.staticflickr.com.example.org/x_n.jpg"}),
+            json!({"server":"123","originalsecret":"ab0099"}),
+        ] {
+            assert_eq!(preview_url(&p, "45"), "");
+        }
+    }
     #[test]
     fn thumbnail_rejects_untrusted_or_full_size_urls() {
         for url in [

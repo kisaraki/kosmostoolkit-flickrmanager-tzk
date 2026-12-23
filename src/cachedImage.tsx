@@ -1,42 +1,152 @@
-import { useState, useEffect, type ComponentProps } from "react";
+import {
+  useState,
+  useEffect,
+  useSyncExternalStore,
+  type ComponentProps,
+} from "react";
+import { ImageOff } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { cached } from "./localCache";
+import { alternateThumbnail, ThumbnailQueue } from "./thumbnail";
 
-// Keep scrolling from creating dozens of simultaneous CDN downloads.
-const queue: Array<() => void> = [];
-let running = 0;
-async function download(url: string) {
-  if (running >= 6) await new Promise<void>((resume) => queue.push(resume));
-  running++;
+const queue = new ThumbnailQueue();
+const failed = new Map<() => void, string>();
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((fn) => fn());
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+export function retryThumbnails() {
+  for (const retry of [...failed.keys()]) retry();
+}
+export function PreviewRetry() {
+  const count = useSyncExternalStore(
+    subscribe,
+    () => new Set(failed.values()).size,
+  );
+  useEffect(() => {
+    window.addEventListener("online", retryThumbnails);
+    return () => window.removeEventListener("online", retryThumbnails);
+  }, []);
+  return count ? (
+    <button
+      onClick={retryThumbnails}
+      title="只重試畫面上無法讀取的縮圖，不重新建立索引。若仍失敗，請同步以更新網址。"
+    >
+      重試預覽（{count}）
+    </button>
+  ) : null;
+}
+
+function decodes(src: string) {
+  return new Promise<boolean>((resolve) => {
+    const image = new Image();
+    const done = (valid: boolean) => {
+      clearTimeout(timer);
+      image.onload = image.onerror = null;
+      resolve(valid);
+    };
+    const timer = setTimeout(() => done(false), 8000);
+    image.onload = () => done(image.naturalWidth > 0);
+    image.onerror = () => done(false);
+    image.referrerPolicy = "no-referrer";
+    image.src = src;
+  });
+}
+
+const valid = (value: string) =>
+  typeof value === "string" &&
+  value.startsWith("data:image/") &&
+  decodes(value);
+
+async function preview(url: string) {
   try {
-    return await invoke<string>("cached_thumbnail", { url });
-  } finally {
-    running--;
-    queue.shift()?.();
+    return await cached(
+      "thumb",
+      url,
+      () =>
+        queue.run(url, async () => {
+          if (!navigator.onLine) throw Error("網路已離線");
+          for (const candidate of [url, alternateThumbnail(url)]) {
+            if (!candidate) continue;
+            try {
+              const data = await invoke<string>("cached_thumbnail", {
+                url: candidate,
+              });
+              if (await valid(data)) return data;
+            } catch {
+              // A single size may be unavailable while another is ready.
+            }
+          }
+          throw Error("無法下載縮圖");
+        }),
+      valid,
+    );
+  } catch {
+    if (!navigator.onLine) throw Error("網路已離線");
+    // Retain WebKit's own network fallback without caching a failed response.
+    return queue.run(url, async () => {
+      if (await decodes(url)) return url;
+      throw Error("無法讀取縮圖");
+    });
   }
 }
-export function CachedImage({ src, ...props }: ComponentProps<"img">) {
-  const [loaded, setLoaded] = useState<{ url: string; data: string }>();
-  const url = typeof src === "string" && src.startsWith("https://") ? src : "";
+
+type Props = ComponentProps<"img">;
+function RemoteImage({ src, ...props }: Props & { src: string }) {
+  const [data, setData] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!url) return;
     let active = true;
+    const unwatch = queue.watch(src);
     const timer = setTimeout(() => {
-      void cached<string>("thumb", url, () => download(url))
-        .catch(() => url)
-        .then((data) => {
-          if (active) setLoaded({ url, data });
-        });
+      void preview(src).then(
+        (value) => {
+          if (active) setData(value);
+        },
+        () => {
+          if (active) setData("");
+        },
+      );
     }, 25);
     return () => {
       active = false;
       clearTimeout(timer);
+      unwatch();
     };
-  }, [url]);
+  }, [src, attempt]);
+  useEffect(() => {
+    if (data !== "") return;
+    const retry = () => {
+      setData(undefined);
+      setAttempt((n) => n + 1);
+    };
+    failed.set(retry, src);
+    notify();
+    return () => {
+      failed.delete(retry);
+      notify();
+    };
+  }, [src, data]);
+  if (data === undefined)
+    return <span className="loading" aria-label="正在載入縮圖" />;
+  if (!data)
+    return <ImageOff size={20} aria-label="無法讀取縮圖，請按重試預覽" />;
   return (
     <img
       {...props}
-      src={url ? (loaded?.url === url ? loaded.data : undefined) : src}
+      src={data}
+      referrerPolicy="no-referrer"
+      onError={() => setData("")}
     />
   );
+}
+
+export function CachedImage({ src, ...props }: Props) {
+  if (typeof src === "string" && src.startsWith("https://"))
+    return <RemoteImage key={src} src={src} {...props} />;
+  return <img {...props} src={src} />;
 }
