@@ -1,3 +1,4 @@
+import { automaticRemovalLimit } from "./albumVerifier";
 import { sets as cachedSets } from "./localCache";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -160,6 +161,11 @@ export function RemoveDialog({
                   </div>
                 </details>
               ))}
+              <p>
+                送出前只補查來源清單未列出的選片，已不在來源的項目會留在作業區。若解除後分頁筆數不符，未確認項目在{" "}
+                {automaticRemovalLimit}{" "}
+                筆以內時會自動逐筆核對一次。每次逐筆比對最多每筆 1 次請求。
+              </p>
               <p>
                 至少還需 {min} 次請求，依相簿頁數增加。近一小時尚餘 {left} 次。
               </p>

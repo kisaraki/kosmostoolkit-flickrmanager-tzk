@@ -48,6 +48,7 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 const paginationError = (s: string) => /相簿分頁|照片分頁不完整/.test(s);
+export const automaticRemovalLimit = 100;
 const retryDelay = [2000, 6000];
 const limited = (s: string) =>
   /HTTP 429\b|限流|每小時最多|請求額度不足/.test(s);
@@ -165,15 +166,34 @@ export class AlbumVerifier {
     // An incomplete list cannot prove absence. Give the service time to
     // settle, then allow one read-only pass instead of replaying whole scans.
     let drift = job.manual || paginationError(job.cause);
+    // Do not rescan the same incomplete listing for a bounded detach.
+    // User-triggered retries can exceed the automatic budget.
+    const direct =
+      plan.mode === "remove" &&
+      !!host.contexts &&
+      (job.manual ||
+        (drift &&
+          pending.length <= automaticRemovalLimit &&
+          job.cause.includes("相簿分頁筆數不符")));
+    let halted = false;
+    const stopReads = () => {
+      halted = true;
+    };
     if (drift && !job.manual && pending.length) {
-      report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更");
+      if (direct && this.hidden !== job) {
+        host.status({
+          running: true,
+          stopReads,
+          text:
+            "Flickr 已接受解除，分頁筆數不符。15 秒後逐筆核對來源，最多 " +
+            pending.length +
+            " 次查詢，不重送解除。",
+        });
+      } else report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更");
       await sleep(15000);
     }
     let reason = "";
-    // Only the explicit, cost-labelled fallback may fan out a large
-    // removal. getAllContexts is independent of photoset pagination.
-    if (job.manual && plan.mode === "remove" && host.contexts) {
-      let halted = false;
+    if (direct && host.contexts) {
       for (const [i, id] of pending.entries()) {
         await ready();
         if (stop()) return;
@@ -203,9 +223,7 @@ export class AlbumVerifier {
             host.status({
               running: true,
               text: `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認解除 ${verified.size} 筆`,
-              stopReads: () => {
-                halted = true;
-              },
+              stopReads,
             });
           const albums = await host.contexts(id);
           if (stop()) return;
@@ -337,7 +355,12 @@ export class AlbumVerifier {
     // Keep only unresolved IDs. A newer edit, logout or double click
     // invalidates the prompt, and this queue has no write command.
     let retry: (() => void) | undefined;
-    if (drift && missing.size && !unsent.size && this.jobs.length === 1) {
+    if (
+      drift &&
+      missing.size &&
+      (!unsent.size || plan.mode === "remove") &&
+      this.jobs.length === 1
+    ) {
       this.retryJob = job;
       retry = () => {
         if (this.retryJob !== job) return;
@@ -357,12 +380,16 @@ export class AlbumVerifier {
     if (unsent.size) {
       host.status({
         problem: true,
+        retry,
+        directCount: retry && host.contexts ? missing.size : undefined,
         text:
           (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
           ok.size +
           " 筆。" +
           unsent.size +
-          " 筆未送出解除，請核對目標後再處理來源。" +
+          (plan.mode === "remove"
+            ? " 筆未送出解除，已保留在作業區。"
+            : " 筆未送出解除，請核對目標後再處理來源。") +
           (missing.size ? missing.size + " 筆仍無法確認。" + reason : "") +
           " 技術原因　" +
           job.cause,

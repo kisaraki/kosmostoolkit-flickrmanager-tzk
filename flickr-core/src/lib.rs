@@ -492,12 +492,67 @@ impl Api {
             }
             return Ok(());
         }
+        verify_members(
+            ids,
+            present,
+            self.member_reader(album, albums, stage, report),
+        )
+    }
+
+    // Only explicit detach operations may narrow the user-approved batch.
+    // A transfer still requires the full source and destination checks.
+    pub fn removal_exclusions(
+        &mut self,
+        album: &str,
+        ids: &[String],
+        albums: &[Album],
+        report: &dyn Fn(AlbumProgress),
+    ) -> Result<HashSet<String>> {
+        use unfiled::Reader;
+        check_id(album)?;
+        let stage = "正在檢查來源相簿";
+        let unresolved = if albums
+            .iter()
+            .find(|a| a.id == album)
+            .is_some_and(|a| prefer_contexts(a, ids.len()))
+        {
+            ids.to_vec()
+        } else {
+            scan_members(
+                ids,
+                Check::RemovalSource,
+                self.member_reader(album, albums, stage, report),
+            )?
+        };
+        if !unresolved.is_empty() && used()? + unresolved.len() > 3000 {
+            return Err(format!(
+                "本小時請求額度不足，仍需核對 {} 筆來源。",
+                unresolved.len()
+            ));
+        }
+        excluded_from_source(album, &unresolved, |i, id| {
+            report(AlbumProgress::step(format!(
+                "逐筆核對來源歸屬 · 第 {} / {} 筆",
+                i + 1,
+                unresolved.len()
+            )));
+            self.sets(id)
+        })
+    }
+
+    fn member_reader<'a>(
+        &'a mut self,
+        album: &'a str,
+        albums: &[Album],
+        stage: &'a str,
+        report: &'a dyn Fn(AlbumProgress),
+    ) -> impl FnMut(u64) -> Result<unfiled::Page> + 'a {
         let mut pages = albums
             .iter()
             .find(|a| a.id == album)
             .map(|a| a.count.saturating_add(a.videos.unwrap_or(0)).div_ceil(500))
             .unwrap_or(0);
-        verify_members(ids, present, |page| {
+        move |page| {
             let suffix = if pages >= page {
                 format!(" / {pages}")
             } else {
@@ -509,7 +564,7 @@ impl Api {
             let result = self.read_page(album, page, true, true)?;
             pages = result.pages;
             Ok(result)
-        })
+        }
     }
     // Re-read only the membership gate. In a move the source must remain
     // untouched until the target has been observed, even after a slow write.
@@ -675,16 +730,61 @@ fn minimum_checks(mode: &str, n: usize) -> usize {
         n.div_ceil(500) + usize::from(mode == "move")
     }
 }
+fn excluded_from_source(
+    album: &str,
+    unresolved: &[String],
+    mut read: impl FnMut(usize, &str) -> Result<Vec<String>>,
+) -> Result<HashSet<String>> {
+    let mut excluded = HashSet::new();
+    for (i, id) in unresolved.iter().enumerate() {
+        let sets = read(i, id)?;
+        if !sets.iter().any(|a| a == album) {
+            excluded.insert(id.clone());
+        }
+    }
+    Ok(excluded)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Present,
+    Absent,
+    RemovalSource,
+}
+
 fn verify_members(
     ids: &[String],
     present: bool,
-    mut read: impl FnMut(u64) -> Result<unfiled::Page>,
+    read: impl FnMut(u64) -> Result<unfiled::Page>,
 ) -> Result<()> {
+    let missing = scan_members(
+        ids,
+        if present {
+            Check::Present
+        } else {
+            Check::Absent
+        },
+        read,
+    )?;
+    if !missing.is_empty() {
+        return Err(format!("目標仍有 {} 張未查到。", missing.len()));
+    }
+    Ok(())
+}
+
+fn scan_members(
+    ids: &[String],
+    check: Check,
+    mut read: impl FnMut(u64) -> Result<unfiled::Page>,
+) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     let mut expected = None;
+    let present = check != Check::Absent;
     let mut pending: HashSet<_> = ids.iter().map(String::as_str).collect();
+    let mut full_prefix = true;
     for page in 1.. {
         let p = read(page)?;
+        let length = p.photos.len() + p.videos.len();
         if !present && p.total > p.pages.saturating_mul(500) {
             return Err(format!(
                 "相簿分頁筆數不符。Flickr 回報 {} 筆，但 {} 頁最多容納 {} 筆。",
@@ -709,23 +809,34 @@ fn verify_members(
                 return Err("相簿分頁有重複項目。".into());
             }
         }
-        if seen.len() as u64 > p.total || (page >= p.pages && seen.len() as u64 != p.total) {
+        // A stable, short final page still proves membership for IDs we saw.
+        // Never treat missing IDs as absent, or loosen a transfer or post-write gate.
+        let short_source = check == Check::RemovalSource
+            && full_prefix
+            && page == p.pages
+            && (1..=500).contains(&length)
+            && (seen.len() as u64) < p.total;
+        if length > 500
+            || seen.len() as u64 > p.total
+            || (page >= p.pages && seen.len() as u64 != p.total && !short_source)
+        {
             return Err(format!(
                 "相簿分頁筆數不符。第 {page} 頁累計 {} 筆，Flickr 回報共 {} 筆。",
                 seen.len(),
                 p.total
             ));
         }
-        if present && pending.is_empty() {
-            return Ok(());
+        if present && (pending.is_empty() || page >= p.pages) {
+            return Ok(ids
+                .iter()
+                .filter(|id| pending.contains(id.as_str()))
+                .cloned()
+                .collect());
         }
         if page >= p.pages {
-            return if present {
-                Err(format!("目標仍有 {} 張未查到。", pending.len()))
-            } else {
-                Ok(())
-            };
+            return Ok(Vec::new());
         }
+        full_prefix &= length == 500;
     }
     unreachable!()
 }
@@ -1003,6 +1114,76 @@ mod tests {
         })
         .is_err());
         assert_eq!(actions, [Step::Add, Step::Target]);
+    }
+    #[test]
+    fn source_short_tail_proves_presence_not_absence() {
+        let read = |page: u64| {
+            Ok(unfiled::Page {
+                photos: vec![],
+                videos: ((page - 1) * 500 + 1..=(page * 500).min(5209))
+                    .map(|n| n.to_string())
+                    .collect(),
+                pages: 11,
+                total: 5322,
+            })
+        };
+        let ids: Vec<_> = (5110..=5209).map(|n| n.to_string()).collect();
+        let mut calls = 0;
+        let pending = scan_members(&ids, Check::RemovalSource, |page| {
+            calls += 1;
+            read(page)
+        })
+        .unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(calls, 11);
+        assert!(verify_members(&["5210".into()], false, read).is_err());
+        assert!(verify_members(&ids, true, read).is_err());
+        let mut ids = ids;
+        ids.extend(["5210".into(), "5211".into()]);
+        let pending = scan_members(&ids, Check::RemovalSource, read).unwrap();
+        assert_eq!(pending, ["5210", "5211"]);
+        let skipped = excluded_from_source("11", &pending, |_, id| {
+            Ok(if id == "5210" {
+                vec!["11".into()]
+            } else {
+                vec!["22".into()]
+            })
+        })
+        .unwrap();
+        assert_eq!(skipped, HashSet::from(["5211".into()]));
+        assert!(excluded_from_source("11", &pending, |_, _| Err("offline".into())).is_err());
+    }
+    #[test]
+    fn short_source_rejects_duplicate_unstable_or_incomplete_prefix() {
+        for failure in ["duplicate", "drift", "prefix", "oversize"] {
+            let result = scan_members(&["501".into()], Check::RemovalSource, |page| {
+                let mut videos: Vec<_> = if page == 1 {
+                    (1..=500).map(|n| n.to_string()).collect()
+                } else {
+                    vec!["501".to_string()]
+                };
+                if failure == "duplicate" && page == 2 {
+                    videos.push("1".into());
+                }
+                if failure == "prefix" && page == 1 {
+                    videos.pop();
+                }
+                if failure == "oversize" && page == 1 {
+                    videos.push("502".into());
+                }
+                Ok(unfiled::Page {
+                    photos: vec![],
+                    videos,
+                    pages: 2,
+                    total: if failure == "drift" && page == 2 {
+                        850
+                    } else {
+                        900
+                    },
+                })
+            });
+            assert!(result.is_err(), "{failure}");
+        }
     }
     #[test]
     fn stale_total_cannot_verify_removal_even_when_every_requested_id_is_missing() {

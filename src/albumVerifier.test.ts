@@ -501,3 +501,48 @@ test("a live mixed page confirms both photo and video without per-item calls", a
   assert.deepEqual(reads, []);
   assert.equal(results[0].ok.length, 2);
 });
+
+test("100 detached items on a short tail use one automatic live lookup each, no repeated listing", async () => {
+  const p = indexed(100, "remove");
+  p.fromById = new Map([["7", "33"]]);
+  const calls: string[] = [];
+  let pages = 0;
+  const { v, results, history, waits, reads } = create(
+    async () => photo(),
+    undefined,
+    async () => {
+      pages++;
+      return pageOf([], 5322, 11);
+    },
+    async (id) => {
+      calls.push(id);
+      return ["11"].filter(() => id === "7");
+    },
+  );
+  await v.add(p, "Flickr 已接受解除，尚未核實。相簿分頁筆數不符。");
+  assert.deepEqual(waits, [15000]);
+  assert.deepEqual(calls, p.remaining);
+  assert.equal(pages, 0);
+  assert.deepEqual(reads, []);
+  assert.equal(results[0].ok.length, 100);
+  assert.ok(history.at(-1)?.success);
+});
+test("direct automatic read keeps unconfirmed items on quota, cancellation and positive membership", async () => {
+  for (const state of ["quota", "stop", "present"]) {
+    let calls = 0;
+    const { v, history, results } = create(
+      async () => photo(),
+      async () => (state === "quota" ? 2899 : 0),
+      undefined,
+      async () => {
+        calls++;
+        if (state === "stop") history.at(-1)?.stopReads?.();
+        return state === "present" ? ["11"] : [];
+      },
+    );
+    await v.add(indexed(100, "remove"), "相簿分頁筆數不符。");
+    assert.equal(calls, state === "quota" ? 0 : state === "stop" ? 1 : 100);
+    assert.equal(history.at(-1)?.directCount, state === "stop" ? 99 : 100);
+    assert.equal(results[0].ok.length, state === "stop" ? 1 : 0);
+  }
+});

@@ -647,6 +647,7 @@ function Library() {
       try {
         type Receipt = {
           removal?: RemovalProgress;
+          skipped?: string[];
           created: string | null;
           error: string | null;
         };
@@ -664,6 +665,12 @@ function Library() {
           onProgress,
         });
         writing = true;
+        if (removal && receipt.skipped?.length) {
+          // The source changed since preview. A skipped ID was never dispatched.
+          for (const id of receipt.skipped) ids.delete(id);
+          plan.remaining = [...ids];
+          lastId.current = plan.remaining[0] ?? "";
+        }
         if (receipt.created) {
           plan.to = receipt.created;
           setSearch("");
@@ -697,7 +704,12 @@ function Library() {
               ids.size +
               " 筆，作業區保留 " +
               (selected.size - ids.size) +
-              " 筆。"
+              " 筆。" +
+              (fromById.size > ids.size
+                ? "其中 " +
+                  (fromById.size - ids.size) +
+                  " 筆已不在來源，未送出解除。"
+                : "")
             : creating
               ? mode === "move"
                 ? "已核實轉移 " +

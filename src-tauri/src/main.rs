@@ -94,6 +94,8 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
 // state with the result so that a delayed event cannot suppress verification.
 #[derive(serde::Serialize, Debug)]
 struct AlbumReceipt {
+    #[serde(skip_serializing_if = "HashSet::is_empty")]
+    skipped: HashSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     removal: Option<RemovalProgress>,
     created: Option<String>,
@@ -119,6 +121,7 @@ fn record_album(
         return Err("尚未送出相簿變更。".into());
     }
     Ok(AlbumReceipt {
+        skipped: HashSet::new(),
         removal: None,
         created: created.into_inner(),
         error: outcome.err(),
@@ -333,6 +336,23 @@ impl RemovalProgress {
     }
 }
 
+fn narrow_removal(
+    groups: &mut Vec<(String, Vec<String>)>,
+    skipped: &HashSet<String>,
+) -> Result<()> {
+    for (_, part) in groups.iter_mut() {
+        part.retain(|id| !skipped.contains(id));
+    }
+    groups.retain(|(_, part)| !part.is_empty());
+    if groups.is_empty() {
+        return Err(format!(
+            "來源已無符合項目。Flickr 逐筆確認 {} 筆皆不在指定來源，未送出解除。",
+            skipped.len()
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
@@ -349,6 +369,8 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
+        let mut origins = origins;
+        let mut skipped = HashSet::new();
         let mut removal = RemovalProgress::default();
         let mut receipt = record_album(
             |event| {
@@ -360,20 +382,28 @@ async fn apply_batch(
                 } else {
                     ids.len() + ids.len().div_ceil(500)
                 };
+                for (from, part) in &origins {
+                    let api = lib.api()?;
+                    let result = if mode == "remove" {
+                        api.removal_exclusions(from, part, &index, report)
+                            .map(|excluded| skipped.extend(excluded))
+                    } else {
+                        api.check_members(from, part, true, &index, "正在檢查來源相簿", report)
+                    };
+                    result.map_err(|e| {
+                        format!(
+                            "來源未核實，尚未變更。來源相簿 {from} · {}",
+                            e.replace("目標仍有", "來源仍有")
+                        )
+                    })?;
+                }
+                if mode == "remove" {
+                    narrow_removal(&mut origins, &skipped)?;
+                }
                 let removes: usize = origins
                     .iter()
                     .map(|(_, part)| part.len().div_ceil(flickr_core::REMOVE_BATCH) + 1)
                     .sum();
-                for (from, part) in &origins {
-                    lib.api()?
-                        .check_members(from, part, true, &index, "正在檢查來源相簿", report)
-                        .map_err(|e| {
-                            format!(
-                                "來源未核實，尚未變更。來源相簿 {from} · {}",
-                                e.replace("目標仍有", "來源仍有")
-                            )
-                        })?;
-                }
                 if flickr_core::used()? + adds + removes > 3000 {
                     return Err("本小時剩餘額度不足，尚未變更。".into());
                 }
@@ -424,6 +454,7 @@ async fn apply_batch(
                 Ok(())
             },
         )?;
+        receipt.skipped = skipped;
         if receipt.error.is_some() && !origins.is_empty() {
             receipt.removal = Some(removal);
         }
@@ -685,6 +716,16 @@ mod basket_tests {
         .unwrap();
         assert_eq!(after.created.as_deref(), Some("33"));
         assert_eq!(after.error.as_deref(), Some("delayed"));
+    }
+    #[test]
+    fn removal_only_dispatches_live_sources_and_never_an_empty_batch() {
+        let mut groups = vec![
+            ("a".into(), vec!["1".into(), "2".into()]),
+            ("b".into(), vec!["3".into()]),
+        ];
+        narrow_removal(&mut groups, &HashSet::from(["1".into(), "3".into()])).unwrap();
+        assert_eq!(groups, vec![("a".to_string(), vec!["2".to_string()])]);
+        assert!(narrow_removal(&mut groups, &HashSet::from(["2".into()])).is_err());
     }
     #[test]
     fn failed_removal_records_only_dispatched_ids() {
