@@ -568,6 +568,10 @@ function Library() {
       return;
     const batchOrigins = removal ?? origins;
     applying.current = true;
+    const sequential = creating && !!autoSource;
+    const release = sequential ? index.holdForAlbumCreation() : undefined;
+    let verificationDone: Promise<void> | undefined;
+    let sourceNotSent = false;
     action("");
     showVerification((current) => (current?.running ? current : null));
     const ids = new Set(
@@ -634,6 +638,10 @@ function Library() {
         error = receipt.error ?? undefined;
         if (autoSource && receipt.cleanup) {
           detachedCount = receipt.cleanup.matched.length;
+          sourceNotSent =
+            sequential &&
+            receipt.cleanup.target_confirmed &&
+            !receipt.cleanup.attempted;
           if (error)
             plan = resumeCleanup(plan, receipt.cleanup, receipt.retries, error);
         }
@@ -687,11 +695,32 @@ function Library() {
       } else if (creating && !plan.to) {
         // A name cannot identify the created album. Only reload the catalogue.
         await refresh({ kind: "uncertain", ids: new Set(), error });
+      } else if (sourceNotSent) {
+        verifier.supersede(ids);
+        commitAlbum({ ...plan, mode: "add" }, ids);
+        notify(
+          "已建立「" +
+            title +
+            "」並確認全部照片已加入。未送出解除自動上傳，請勿重複新增。" +
+            error,
+          true,
+        );
       } else {
-        void verifier.add(plan, error);
+        if (sequential && plan.mode === "add") {
+          notify(
+            "新相簿已建立，照片尚未全部核實。未執行第二階段，請先核對目標，不要重複新增。" +
+              error,
+            true,
+          );
+        }
+        verificationDone = verifier.add(plan, error);
       }
     } finally {
       applying.current = false;
+      if (release) {
+        if (verificationDone) void verificationDone.then(release, release);
+        else release();
+      }
     }
   }
   lock.current = !!(
@@ -1800,7 +1829,9 @@ function Library() {
                   </label>
                   <small>
                     {canDetach
-                      ? "確認所有照片已加入目標後，才解除這些照片在「自動上傳」的歸屬，保留相簿及原檔。"
+                      ? creating
+                        ? "先建立相簿並核實全部照片，再比對及解除自動上傳。兩階段結束後才同步，原檔保留。"
+                        : "確認所有照片已加入目標後，才解除這些照片在「自動上傳」的歸屬，保留相簿及原檔。"
                       : autoAlbums.length !== 1
                         ? "需有唯一的「自動上傳」相簿。"
                         : "請選擇其他目標相簿。"}

@@ -72,6 +72,25 @@ const delay = (ms: number) =>
 // the last page: a slow response must never paint a different album.
 export class LibraryIndex {
   private epoch = 0;
+  private holds = new Set<symbol>();
+  // Keep pending pages and coalesce all updates until cleanup and its
+  // read-only confirmation have finished. Stale releases cannot unlock a new account.
+  holdForAlbumCreation() {
+    const token = Symbol();
+    if (!this.holds.size && this.timer) this.host.status(null);
+    this.holds.add(token);
+    return () => {
+      if (this.holds.delete(token) && !this.holds.size && this.timer)
+        this.report({
+          text: this.paused
+            ? "背景索引已暫停"
+            : this.full
+              ? "背景建立索引…"
+              : "背景同步…",
+          paused: this.paused,
+        });
+    };
+  }
   private timer?: ReturnType<typeof setTimeout>;
   private tail = Promise.resolve();
   private paused = false;
@@ -82,6 +101,7 @@ export class LibraryIndex {
   private full = false;
   private syncing = false;
   private report(activity: Activity) {
+    if (this.holds.size) return;
     this.host.status({
       ...activity,
       rebuilding: this.full,
@@ -103,6 +123,7 @@ export class LibraryIndex {
     this.paused = false;
   }
   close() {
+    this.holds.clear();
     this.cancel();
     this.cache.clear();
     this.current = emptyFrame();
@@ -342,7 +363,7 @@ export class LibraryIndex {
     };
     async function wait(self: LibraryIndex) {
       valid();
-      while (self.paused || host.blocked()) {
+      while (self.holds.size || self.paused || host.blocked()) {
         await delay(150);
         valid();
       }

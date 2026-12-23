@@ -434,3 +434,50 @@ test("repeated mixed pages stop after three retries and retain verified removals
   assert.deepEqual(h.view.photos, [photo("2")]);
   index.close();
 });
+
+test("create then detach suspends queued sync and rebuild until the final confirmation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { index, h } = setup((cmd) =>
+    cmd === "refresh" ? [album] : [[photo("1"), photo("2")], 2, 1, []],
+  );
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.sync([], true);
+  const release = index.holdForAlbumCreation();
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.deepEqual(h.calls, ["photos"]);
+  assert.equal(h.activity, null);
+  index.verifiedAlbum(detach, detach.ids);
+  t.mock.timers.tick(8000);
+  await flush();
+  assert.deepEqual(h.calls, ["photos"]);
+  assert.equal(h.activity, null);
+  release();
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(150);
+    await flush();
+  }
+  assert.deepEqual(h.calls, ["photos", "refresh", "photos"]);
+  assert.deepEqual(h.view.photos, [photo("2")]);
+  assert.equal(h.activity, null);
+  index.close();
+});
+test("a late verification cannot release a different account's hold", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { index, h } = setup(() => [[photo("1")], 1, 1, []]);
+  const old = index.holdForAlbumCreation();
+  index.close();
+  const release = index.holdForAlbumCreation();
+  index.open("11");
+  old();
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.deepEqual(h.calls, []);
+  release();
+  t.mock.timers.tick(150);
+  await flush();
+  assert.deepEqual(h.calls, ["photos"]);
+  index.close();
+});

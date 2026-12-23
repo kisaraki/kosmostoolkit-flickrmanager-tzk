@@ -311,6 +311,29 @@ fn automatic_source<'a>(
     }
     Ok(source)
 }
+// One exclusive library operation. The first closure returns only after
+// Flickr has confirmed the complete target, including its cover.
+fn create_then_cleanup<T>(
+    context: &mut T,
+    state: &mut AutoCleanup,
+    create: impl FnOnce(&mut T) -> Result<()>,
+    compare: impl FnOnce(&mut T) -> Result<Vec<String>>,
+    detach: impl FnOnce(&mut T, &mut AutoCleanup) -> Result<()>,
+) -> Result<()> {
+    create(context)?;
+    state.target_confirmed = true;
+    state.matched = compare(context)?;
+    if !state.matched.is_empty() {
+        detach(context, state)?;
+    }
+    Ok(())
+}
+
+fn phase(report: &dyn Fn(AlbumProgress), number: u8, mut event: AlbumProgress) {
+    event.text = format!("第 {number}/2 階段 · {}", event.text);
+    report(event);
+}
+
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
@@ -328,6 +351,64 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
+        if let (Some(source), Some(Destination::Create { title, description })) =
+            (&detach_auto, &target)
+        {
+            // Validate the cached ID locally. No source request precedes creation.
+            let album = automatic_source(&mode, target.as_ref(), source, &index)?;
+            let mut state = AutoCleanup::default();
+            let mut receipt = record_album(
+                |event| {
+                    let _ = on_progress.send(event);
+                },
+                |report| {
+                    create_then_cleanup(
+                        lib,
+                        &mut state,
+                        |lib| {
+                            lib.api()?
+                                .create_album(title, description, &ids, &|event| {
+                                    phase(report, 1, event)
+                                })?;
+                            if lib.source == SOURCE {
+                                for id in &ids {
+                                    lib.ids.remove(id);
+                                }
+                            }
+                            Ok(())
+                        },
+                        |lib| {
+                            let status = |text| {
+                                phase(
+                                    report,
+                                    2,
+                                    AlbumProgress {
+                                        text,
+                                        created: None,
+                                        writing: false,
+                                        retry: false,
+                                    },
+                                )
+                            };
+                            status("新相簿已核實，正在比對自動上傳…".into());
+                            lib.api()?.automatic_matches(album, &ids, &status)
+                        },
+                        |lib, state| {
+                            lib.api()?
+                                .detach_automatic(album, state, &|event| phase(report, 2, event))?;
+                            if lib.source == *source {
+                                for id in &state.matched {
+                                    lib.ids.remove(id);
+                                }
+                            }
+                            Ok(())
+                        },
+                    )
+                },
+            )?;
+            receipt.cleanup = Some(state);
+            return Ok(receipt);
+        }
         let mut cleanup = detach_auto.as_ref().map(|_| AutoCleanup::default());
         let mut receipt = record_album(
             |event| {
@@ -653,6 +734,50 @@ fn main() {
 #[cfg(test)]
 mod basket_tests {
     use super::*;
+    #[test]
+    fn creation_must_finish_before_even_reading_auto_upload() {
+        for fail in ["create", "compare", "empty", "ok"] {
+            let mut state = AutoCleanup::default();
+            let mut calls = vec![];
+            let result = create_then_cleanup(
+                &mut calls,
+                &mut state,
+                |log| {
+                    log.push("create");
+                    if fail == "create" {
+                        Err("failed".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                |log| {
+                    log.push("compare");
+                    match fail {
+                        "compare" => Err("offline".into()),
+                        "empty" => Ok(vec![]),
+                        _ => Ok(vec!["7".into()]),
+                    }
+                },
+                |log, state| {
+                    assert!(state.target_confirmed);
+                    assert_eq!(state.matched, ["7"]);
+                    log.push("detach");
+                    Ok(())
+                },
+            );
+            assert_eq!(state.target_confirmed, fail != "create");
+            assert_eq!(result.is_ok(), matches!(fail, "ok" | "empty"));
+            assert_eq!(
+                calls,
+                match fail {
+                    "create" => vec!["create"],
+                    "ok" => vec!["create", "compare", "detach"],
+                    _ => vec!["create", "compare"],
+                }
+            );
+        }
+    }
+
     #[test]
     fn receipt_distinguishes_preflight_and_write_failures_without_progress_delivery() {
         let before = record_album(|_| {}, |_| Err("preflight".into()));
