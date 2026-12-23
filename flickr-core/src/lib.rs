@@ -348,6 +348,7 @@ impl Api {
         title: &str,
         description: &str,
         ids: &[String],
+        before_cleanup: bool,
         report: &dyn Fn(AlbumProgress),
     ) -> Result<String> {
         let title = title.trim();
@@ -388,8 +389,33 @@ impl Api {
             writing: false,
             retry: false,
         });
-        self.execute("create", "", &id, ids, &[], report)
-            .map_err(|e| format!("已建立「{title}」，請勿重複新增。{e}"))?;
+        let mode = if before_cleanup {
+            "create-before-cleanup"
+        } else {
+            "create"
+        };
+        if let Err(first) = self.execute(mode, "", &id, ids, &[], report) {
+            if !before_cleanup {
+                return Err(format!("已建立「{title}」，請勿重複新增。{first}"));
+            }
+            // The album ID is authoritative even when getPhotos reports a stale
+            // page total. Never repeat create/add. Stay inside the same operation
+            // until every selected photo, including the cover, is accounted for.
+            use unfiled::Reader;
+            confirm_created_target(
+                &id,
+                ids,
+                &first,
+                report,
+                |query| match query {
+                    TargetCheck::Album => self
+                        .check_members(&id, ids, true, &[], "正在重讀新相簿", report)
+                        .map(|_| vec![id.clone()]),
+                    TargetCheck::Photo(photo) => self.sets(photo),
+                },
+                std::thread::sleep,
+            )?;
+        }
         Ok(id)
     }
     pub fn change(
@@ -544,64 +570,64 @@ impl Api {
         albums: &[Album],
         report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
-        let mut added = usize::from(mode == "create");
+        let creating = matches!(mode, "create" | "create-before-cleanup");
+        let mut added = usize::from(creating);
         let ids = &verify[added..];
         let mut removed = 0;
         let total = verify.len();
-        perform(
-            if mode == "create" { "add" } else { mode },
-            ids,
-            |step, chunk| {
-                match step {
-                    Step::Target => {
-                        return self.confirm_members(
-                            to,
-                            verify,
-                            true,
-                            albums,
-                            "正在核實目標相簿",
-                            report,
-                        )
-                    }
-                    Step::Source => {
-                        return self.confirm_members(
-                            from,
-                            verify,
-                            false,
-                            albums,
-                            "正在核實來源已解除",
-                            report,
-                        )
-                    }
-                    Step::Add => {
-                        added += 1;
-                        report(AlbumProgress::write(format!(
-                            "正在加入目標相簿 · 第 {added} / {total} 張"
-                        )));
-                        let joined = chunk.join(",");
-                        self.call(
-                            "flickr.photosets.addPhoto",
-                            true,
-                            &[("photoset_id", to), ("photo_id", &joined)],
-                        )?;
-                    }
-                    Step::Remove => {
-                        let start = removed + 1;
-                        removed += chunk.len();
-                        let prefix = if mode == "move" {
-                            "目標已核實，"
-                        } else {
-                            ""
-                        };
-                        report(AlbumProgress::write(format!(
-                            "{prefix}正在解除來源 · 第 {start}–{removed} / {total} 張"
-                        )));
-                        self.remove_chunk(from, chunk)?;
-                    }
+        perform(if creating { "add" } else { mode }, ids, |step, chunk| {
+            match step {
+                Step::Target if mode == "create-before-cleanup" => {
+                    return self.check_members(to, verify, true, albums, "正在核實新相簿", report)
                 }
-                Ok(())
-            },
-        )
+                Step::Target => {
+                    return self.confirm_members(
+                        to,
+                        verify,
+                        true,
+                        albums,
+                        "正在核實目標相簿",
+                        report,
+                    )
+                }
+                Step::Source => {
+                    return self.confirm_members(
+                        from,
+                        verify,
+                        false,
+                        albums,
+                        "正在核實來源已解除",
+                        report,
+                    )
+                }
+                Step::Add => {
+                    added += 1;
+                    report(AlbumProgress::write(format!(
+                        "正在加入目標相簿 · 第 {added} / {total} 張"
+                    )));
+                    let joined = chunk.join(",");
+                    self.call(
+                        "flickr.photosets.addPhoto",
+                        true,
+                        &[("photoset_id", to), ("photo_id", &joined)],
+                    )?;
+                }
+                Step::Remove => {
+                    let start = removed + 1;
+                    removed += chunk.len();
+                    let prefix = if mode == "move" {
+                        "目標已核實，"
+                    } else {
+                        ""
+                    };
+                    report(AlbumProgress::write(format!(
+                        "{prefix}正在解除來源 · 第 {start}–{removed} / {total} 張"
+                    )));
+                    self.remove_chunk(from, chunk)?;
+                }
+            }
+            Ok(())
+        })
     }
 }
 
@@ -653,6 +679,94 @@ impl AlbumProgress {
             ..Self::step(text)
         }
     }
+}
+
+enum TargetCheck<'a> {
+    Album,
+    Photo(&'a str),
+}
+// One initial read, two recovery passes at most, and one source check.
+// Reads are scoped to the original immutable IDs, never the live selection.
+fn confirm_created_target(
+    target: &str,
+    ids: &[String],
+    first: &str,
+    report: &dyn Fn(AlbumProgress),
+    mut contexts: impl FnMut(TargetCheck) -> Result<Vec<String>>,
+    mut wait: impl FnMut(std::time::Duration),
+) -> Result<()> {
+    check_id(target)?;
+    if ids.is_empty() {
+        return Err("沒有可核實的照片。".into());
+    }
+    let mut pending: Vec<_> = ids.iter().collect();
+    let mut reason = first.to_owned();
+    for (pass, ms) in [2500, 8000].into_iter().enumerate() {
+        if [
+            "HTTP 429",
+            "HTTP 401",
+            "HTTP 403",
+            "限流",
+            "額度不足",
+            "每小時最多",
+            "重新連線並確認授權",
+        ]
+        .iter()
+        .any(|s| reason.contains(s))
+        {
+            break;
+        }
+        report(AlbumProgress {
+            retry: true,
+            ..AlbumProgress::step(format!(
+                "新相簿已建立，等候 Flickr 更新。第 {} 輪將補查 {} 張，確認後自動處理自動上傳。",
+                pass + 2,
+                pending.len()
+            ))
+        });
+        wait(std::time::Duration::from_millis(ms));
+        // Prefer one more inexpensive album read for large selections.
+        if pass == 0 && ids.len() > 20 {
+            match contexts(TargetCheck::Album) {
+                Ok(sets) if sets.iter().any(|id| id == target) => return Ok(()),
+                Err(err) => reason = err,
+                _ => (),
+            }
+            continue;
+        }
+        let mut next = Vec::new();
+        let mut unread = pending.into_iter();
+        while let Some(photo) = unread.next() {
+            report(AlbumProgress::step(format!(
+                "正在補查新相簿 · 第 {} 輪 · 已確認 {} / {} 張",
+                pass + 2,
+                ids.len() - unread.len() - next.len() - 1,
+                ids.len()
+            )));
+            match contexts(TargetCheck::Photo(photo)) {
+                Ok(sets) if sets.iter().any(|album| album == target) => (),
+                Ok(_) => {
+                    reason = format!("照片 {photo} 尚未列出目標相簿 {target}。");
+                    next.push(photo);
+                }
+                Err(e) => {
+                    reason = e;
+                    next.push(photo);
+                    next.extend(unread);
+                    break;
+                }
+            }
+        }
+        if next.is_empty() {
+            return Ok(());
+        }
+        pending = next;
+    }
+    Err(format!(
+        "新相簿 {target} 尚有 {} / {} 張未確認。{reason}",
+        pending.len(),
+        ids.len()
+    ))
 }
 
 // Short consistency delays are common. Bound foreground retries by both
@@ -998,6 +1112,80 @@ mod tests {
         assert_eq!(state.attempted, 100);
         assert_eq!(state.pending, state.matched[..100]);
         assert!(state.send_chunks(|_, _, _| panic!()).is_err());
+    }
+    #[test]
+    fn stale_new_album_pages_recover_by_id_including_cover() {
+        let mut reads = vec![];
+        let mut rounds = 0;
+        let ids = ["1".into(), "2".into(), "3".into()];
+        confirm_created_target(
+            "33",
+            &ids,
+            "相簿分頁筆數不符。",
+            &|_| {},
+            |query| {
+                let TargetCheck::Photo(photo) = query else {
+                    panic!("unexpected bulk read")
+                };
+                reads.push(photo.to_owned());
+                if photo == "1" && reads.len() == 1 {
+                    Ok(vec!["11".into()])
+                } else {
+                    Ok(vec!["11".into(), "33".into()])
+                }
+            },
+            |_| rounds += 1,
+        )
+        .unwrap();
+        assert_eq!(reads, ["1", "2", "3", "1"]);
+        assert_eq!(rounds, 2);
+    }
+    #[test]
+    fn large_album_recovery_prefers_a_single_read_before_per_photo_checks() {
+        let ids: Vec<_> = (1..=255).map(|i| i.to_string()).collect();
+        let mut calls = 0;
+        confirm_created_target(
+            "33",
+            &ids,
+            "相簿分頁筆數不符。",
+            &|_| {},
+            |query| {
+                calls += 1;
+                assert!(matches!(query, TargetCheck::Album));
+                Ok(vec!["33".into()])
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+    }
+    #[test]
+    fn missing_membership_and_limited_reads_do_not_unlock_cleanup() {
+        let ids = ["1".into(), "2".into()];
+        for reason in ["相簿分頁筆數不符。", "HTTP 429"] {
+            let mut reads = 0;
+            let err = confirm_created_target(
+                "33",
+                &ids,
+                reason,
+                &|_| {},
+                |query| {
+                    let TargetCheck::Photo(photo) = query else {
+                        panic!("unexpected bulk read")
+                    };
+                    reads += 1;
+                    if photo == "1" {
+                        Ok(vec!["33".into()])
+                    } else {
+                        Ok(vec!["11".into()])
+                    }
+                },
+                |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(reads, if reason == "HTTP 429" { 0 } else { 3 });
+            assert!(err.contains("未確認"));
+        }
     }
     #[test]
     fn stale_target_stops_move() {

@@ -706,12 +706,20 @@ function Library() {
           true,
         );
       } else {
+        // All target checks for this operation ran inside the serial Rust
+        // gate. Never enqueue another add-only job that could report false success.
         if (sequential && plan.mode === "add") {
-          notify(
-            "新相簿已建立，照片尚未全部核實。未執行第二階段，請先核對目標，不要重複新增。" +
+          verifier.supersede(ids);
+          await refresh({
+            kind: "uncertain",
+            ids,
+            error:
+              "已建立「" +
+              title +
+              "」，但未能確認全部選片。已保留自動上傳歸屬，請勿重複新增。" +
               error,
-            true,
-          );
+          });
+          return;
         }
         verificationDone = verifier.add(plan, error);
       }
@@ -1673,7 +1681,10 @@ function Library() {
                 次讀回核對，實際依相簿頁數而定。本程式近一小時尚餘{" "}
                 {Math.max(0, 3000 - used)} 次
                 {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
-                。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。若回應延遲，將自動在背景核實，請勿重送變更。
+                。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。
+                {creating && autoSource
+                  ? "若分頁延遲，將在第一階段補查，逐張查詢每張每輪另計 1 次。全部確認後會自動進入第二階段，請勿重複新增。"
+                  : "若回應延遲，將自動在背景核實，請勿重送變更。"}
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少張數或稍後再試。</strong>
                 )}
@@ -1830,7 +1841,7 @@ function Library() {
                   <small>
                     {canDetach
                       ? creating
-                        ? "先建立相簿並核實全部照片，再比對及解除自動上傳。兩階段結束後才同步，原檔保留。"
+                        ? "新相簿分頁延遲時會自動補查，全部核實後自動比對及解除自動上傳。兩階段結束後才同步，原檔保留。"
                         : "確認所有照片已加入目標後，才解除這些照片在「自動上傳」的歸屬，保留相簿及原檔。"
                       : autoAlbums.length !== 1
                         ? "需有唯一的「自動上傳」相簿。"

@@ -367,7 +367,7 @@ async fn apply_batch(
                         &mut state,
                         |lib| {
                             lib.api()?
-                                .create_album(title, description, &ids, &|event| {
+                                .create_album(title, description, &ids, true, &|event| {
                                     phase(report, 1, event)
                                 })?;
                             if lib.source == SOURCE {
@@ -481,9 +481,13 @@ async fn apply_batch(
                 if let Some(destination) = target {
                     let (to, regular) = match destination {
                         Destination::Create { title, description } => {
-                            let id = lib
-                                .api()?
-                                .create_album(&title, &description, &ids, report)?;
+                            let id = lib.api()?.create_album(
+                                &title,
+                                &description,
+                                &ids,
+                                false,
+                                report,
+                            )?;
                             (id, title.trim() != "自動上傳")
                         }
                         Destination::Existing { id } => {

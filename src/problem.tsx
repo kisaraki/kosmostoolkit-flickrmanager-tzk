@@ -7,6 +7,9 @@ export function Problem({
 }) {
   const message =
     summary ||
+    (reason.includes("已保留自動上傳歸屬")
+      ? "相簿已建立，但部分照片尚未確認。請先核對新相簿，勿重複新增。"
+      : undefined) ||
     (/HTTP 429\b|限流|額度不足|每小時最多/.test(reason)
       ? "請求量已達限制，請稍後再試。"
       : /來源未核實|相簿歸屬與預期不符/.test(reason)
