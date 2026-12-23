@@ -7,6 +7,7 @@ export type Notice = {
   problem?: boolean;
   success?: boolean;
   running?: boolean;
+  retry?: () => void;
 };
 
 export function Progress({ text }: { text: string }) {
@@ -51,8 +52,27 @@ export function Result({
       {notice.success && <CheckCircle2 size={15} />}
       {notice.running && <LoaderCircle className="spin" size={15} />}
       <span role="status">
-        {notice.problem ? <Problem reason={notice.text} /> : notice.text}
+        {notice.problem ? (
+          <Problem
+            reason={notice.text}
+            summary={
+              notice.retry
+                ? "尚有照片未確認，已停止自動查詢。請勿重送變更，稍後可只重查未確認的照片。"
+                : undefined
+            }
+          />
+        ) : (
+          notice.text
+        )}
       </span>
+      {notice.retry && (
+        <button
+          title="只讀取尚未確認的相簿歸屬一次，不會重新加入或解除照片"
+          onClick={notice.retry}
+        >
+          只重查歸屬
+        </button>
+      )}
       <button
         className="plain"
         title={notice.running ? "關閉提示，核實仍會在背景繼續" : "關閉提示"}

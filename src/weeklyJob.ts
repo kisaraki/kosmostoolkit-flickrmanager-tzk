@@ -77,6 +77,13 @@ export function startWeekly(
           });
           return;
         }
+        if (/分頁|相簿張數已變動/.test(message)) {
+          status({
+            error: true,
+            text: "每週快取 · 清單尚未一致，已保存進度，下次連線接續。",
+          });
+          return;
+        }
         if (/HTTP 429|限流|每小時最多/.test(message)) {
           status({ text: "每週快取 · Flickr 限流，稍後自動接續" });
           await sleep(60000);

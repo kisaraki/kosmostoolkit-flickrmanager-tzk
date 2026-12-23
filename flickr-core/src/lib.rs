@@ -632,7 +632,7 @@ fn confirm_read(mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
                     && (reason.starts_with("目標仍有")
                         || reason.starts_with("來源仍列出")
                         || reason.contains("相簿歸屬與預期不符")
-                        || reason.contains("相簿分頁")) =>
+                        || (reason.contains("相簿分頁") && !reason.contains("筆數不符"))) =>
             {
                 continue
             }
@@ -693,7 +693,11 @@ fn verify_members(
             }
         }
         if seen.len() as u64 > p.total || (page >= p.pages && seen.len() as u64 != p.total) {
-            return Err("相簿分頁筆數不符。".into());
+            return Err(format!(
+                "相簿分頁筆數不符。第 {page} 頁累計 {} 筆，Flickr 回報共 {} 筆。",
+                seen.len(),
+                p.total
+            ));
         }
         if present && pending.is_empty() {
             return Ok(());
@@ -956,6 +960,7 @@ mod tests {
     fn bounded_checks_stop_on_quota_or_long_scans() {
         for (msg, calls, expected) in [
             ("Flickr HTTP 429", 1, 1),
+            ("相簿分頁筆數不符。", 1, 1),
             ("目標仍有 2 張未查到。", 5, 1),
             ("來源仍列出照片 1。", 1, 2),
         ] {

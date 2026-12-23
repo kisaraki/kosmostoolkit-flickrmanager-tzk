@@ -282,7 +282,7 @@ function Library() {
     () =>
       new LibraryIndex({
         read: invoke,
-        blocked: () => lock.current,
+        blocked: (): boolean => lock.current || verifier.active,
         selection: () => picks.current,
         restore: restorePreviews,
         publish: (v) => {
@@ -318,20 +318,20 @@ function Library() {
         usage: () => invoke<number>("usage"),
         blocked: () => lock.current,
         status: showVerification,
-        finish: (plan, confirmed, missing, unsent) => {
+        finish: (plan, confirmed, missing, unsent, pagination) => {
           // In a partially dispatched transfer every target ID was verified
           // before the first source write. Keep unsent IDs in their sources.
           if (plan.mode === "move" && unsent.size)
             index.verifiedAlbum({ ...plan, mode: "add" }, unsent);
           invalidateCache();
           if (confirmed.size) commitAlbum(plan, confirmed);
-          if (missing.size) index.unresolvedAlbum(plan, missing);
+          if (missing.size) index.unresolvedAlbum(plan, missing, pagination);
         },
       }),
   );
   const dismissVerification = useCallback(
     (shown: Notice) => {
-      if (shown.running) verifier.dismiss();
+      if (shown.running || shown.retry) verifier.dismiss();
       else showVerification((current) => (current === shown ? null : current));
     },
     [verifier],
@@ -350,7 +350,7 @@ function Library() {
   useEffect(() => {
     if (!session) return;
     const focus = () => {
-      if (!lock.current) index.onFocus(scope.current);
+      if (!lock.current && !verifier.active) index.onFocus(scope.current);
     };
     window.addEventListener("focus", focus);
     const interval = window.setInterval(() => {
@@ -360,7 +360,7 @@ function Library() {
       window.removeEventListener("focus", focus);
       window.clearInterval(interval);
     };
-  }, [session, index]);
+  }, [session, index, verifier]);
   useEffect(
     () => () => {
       verifier.clear();
@@ -1257,7 +1257,7 @@ function Library() {
                   · 相容模式
                 </span>
               )}
-              {activity && (
+              {activity && !activity.deferred && (
                 <span role="status" className={activity.error ? "bad" : ""}>
                   {activity.error ? (
                     <Problem
@@ -1285,20 +1285,25 @@ function Library() {
                   {activity.paused ? "繼續" : "暫停"}
                 </button>
               )}
-              {(!activity || activity.error) && (
-                <button
-                  disabled={!!busy}
-                  title="查看手動重建選項。平時程式會自動更新索引。"
-                  onClick={() =>
-                    activity?.error
-                      ? (invalidateCache(),
-                        index.sync(scope.current, !!activity.rebuilding))
-                      : manageIndex(true)
-                  }
-                >
-                  {activity?.error ? "重試同步" : "索引維護"}
-                </button>
-              )}
+              {(!activity || activity.error) &&
+                !(activity?.deferred && verification?.retry) && (
+                  <button
+                    disabled={!!busy}
+                    title={
+                      activity?.error
+                        ? "重新讀取目前清單，不會重送變更"
+                        : "查看手動重建選項。平時程式會自動更新索引。"
+                    }
+                    onClick={() =>
+                      activity?.error
+                        ? (invalidateCache(),
+                          index.sync(scope.current, !!activity.rebuilding))
+                        : manageIndex(true)
+                    }
+                  >
+                    {activity?.error ? "重試同步" : "索引維護"}
+                  </button>
+                )}
             </div>
           )
         }

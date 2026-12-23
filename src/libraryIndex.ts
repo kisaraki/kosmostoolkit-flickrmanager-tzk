@@ -47,6 +47,7 @@ export type Activity = {
   text: string;
   error?: boolean;
   pagination?: boolean;
+  deferred?: boolean;
   paused?: boolean;
 };
 type Host = {
@@ -64,6 +65,7 @@ type PhotoPage = [Photo[], number, number, string[]];
 const obsolete = Symbol("obsolete");
 class PaginationDrift extends Error {}
 class CatalogDrift extends PaginationDrift {}
+class IncompleteAlbum extends PaginationDrift {}
 const dayBudget = Symbol("daily search would exceed album cost");
 const retryDelays = [2500, 8000, 20000];
 const age = 120_000;
@@ -111,6 +113,7 @@ export class LibraryIndex {
   private lastWrite = 0;
   private retryAt = 0;
   private stopped = false;
+  private deferred = false;
   constructor(private host: Host) {}
   private cancel() {
     clearTimeout(this.timer);
@@ -125,7 +128,7 @@ export class LibraryIndex {
     this.days.clear();
     this.pendingCatalog.clear();
     this.overlays.clear();
-    this.needList = this.full = this.stopped = false;
+    this.needList = this.full = this.stopped = this.deferred = false;
     this.synced = this.changedAt = this.lastWrite = 0;
     this.host.status(null);
   }
@@ -170,7 +173,7 @@ export class LibraryIndex {
   }
   open(src: string) {
     this.cancel();
-    this.stopped = false;
+    this.stopped = this.deferred = false;
     this.changedAt = 0;
     this.days.clear();
     this.overlays.clear();
@@ -200,7 +203,10 @@ export class LibraryIndex {
     if (this.timer && !this.stopped && !this.paused) return;
     this.needList = true;
     this.full ||=
-      full || !this.synced || (!this.current.scan && this.current.pages <= 1);
+      this.deferred ||
+      full ||
+      !this.synced ||
+      (!this.current.scan && this.current.pages <= 1);
     for (const d of days) this.days.add(d);
     this.schedule(100);
   }
@@ -250,7 +256,27 @@ export class LibraryIndex {
       plan.mode === "remove" || (plan.mode === "move" && automatic),
     );
   }
-  unresolvedAlbum(plan: AlbumIntent, ids: Set<string>) {
+  unresolvedAlbum(plan: AlbumIntent, ids: Set<string>, pagination = false) {
+    const affected = affectedAlbums(plan, ids);
+    if (pagination) {
+      for (const id of affected) this.cache.delete(id);
+      this.needList = true;
+      // A membership scan just failed on these same pages. Keep a usable
+      // view intact and let an explicit sync (or a new edit) resume work.
+      if (affected.has(this.current.src) && this.synced) {
+        this.cancel();
+        this.timer = undefined;
+        this.full = false;
+        this.deferred = this.stopped = true;
+        this.host.status({
+          error: true,
+          syncing: true,
+          deferred: true,
+          text: "相簿歸屬待確認",
+        });
+      }
+      return;
+    }
     this.changed({
       kind: "uncertain",
       ids,
@@ -334,7 +360,7 @@ export class LibraryIndex {
   private schedule(ms: number, retry = 0) {
     this.cancel();
     const ticket = this.epoch;
-    this.stopped = false;
+    this.stopped = this.deferred = false;
     this.syncing = this.needList || this.days.size > 0 || !this.full;
     this.report({
       text: retry
@@ -358,10 +384,19 @@ export class LibraryIndex {
           const pagination =
             e instanceof PaginationDrift ||
             /分頁|日期不符|總數變動|日期搜尋結果不完整/.test(String(e));
-          if (pagination && retry < retryDelays.length) {
+          // Never replay an entire multi-page album when a usable index
+          // already exists and only the final count was inconsistent.
+          if (
+            pagination &&
+            !(e instanceof IncompleteAlbum) &&
+            retry < retryDelays.length
+          ) {
             // During write propagation retry the affected days first, without
             // discarding the verified membership or replaying the mutation.
-            if (!this.changedAt || retry === retryDelays.length - 1)
+            if (
+              !(e instanceof CatalogDrift) &&
+              (!this.changedAt || retry === retryDelays.length - 1)
+            )
               this.full = true;
             // A failed photo page doesn't invalidate a successful catalogue
             // read. Only repeat the catalogue for count drift or a virtual scan.
@@ -645,10 +680,11 @@ export class LibraryIndex {
             throw new PaginationDrift(`第 ${page} 頁出現重複影片 ID ${id}。`);
           seen.add(id);
         }
-        if (seen.size > total || (page === pages && seen.size !== total))
-          throw new PaginationDrift(
-            `第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
-          );
+        if (seen.size > total || (page === pages && seen.size !== total)) {
+          const reason = `第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`;
+          if (src && this.synced && page > 1) throw new IncompleteAlbum(reason);
+          throw new PaginationDrift(reason);
+        }
         rows.push(...(await clean(part)).map(keepPreview));
         valid();
         const done = page === pages;

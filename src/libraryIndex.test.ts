@@ -488,3 +488,102 @@ test("reloading a wall preserves known preview URLs only for matching IDs", asyn
   ]);
   index.close();
 });
+
+test("incomplete Auto Upload verification cancels pending rebuild and focus never retries it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const rows = Array.from({ length: 6477 - 47 }, (_, i) =>
+    photo(String(i + 1)),
+  );
+  const ids = new Set(rows.slice(0, 143).map((p) => p.id));
+  const plan = { ...detach, mode: "remove", to: "", ids };
+  const { h, index } = setup((cmd, args) => {
+    if (cmd === "refresh") return [{ ...album, count: 6287, videos: 47 }];
+    const current = h.calls.includes("refresh") ? rows.slice(143) : rows;
+    const n = Number(args.page);
+    return [
+      current.slice((n - 1) * 500, n * 500),
+      current.length + 47,
+      13,
+      n === 13 ? Array.from({ length: 47 }, (_, i) => "v" + i) : [],
+    ];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  assert.equal(h.view.photos.length, 6430);
+  index.sync([], true);
+  index.unresolvedAlbum(plan, ids, true);
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(300000);
+    index.onFocus([]);
+    await flush();
+  }
+  assert.equal(h.calls.length, 13);
+  assert.ok(h.activity?.deferred && !h.activity.rebuilding);
+  assert.equal(h.view.total, 6477);
+  index.verifiedAlbum(plan, ids);
+  t.mock.timers.tick(750);
+  await flush();
+  assert.equal(h.view.total, 6334);
+  assert.equal(h.view.photos.length, 6287);
+  assert.equal(h.activity, null);
+  assert.equal(h.calls.at(-1), "refresh");
+  index.close();
+});
+test("uncertain membership preserves the view until an explicit sync and permits full recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let changed = false;
+  const { h, index } = setup((cmd, args) => {
+    if (cmd === "refresh") return [{ ...album, count: 2 }];
+    return [[photo(args.page === 1 ? (changed ? "3" : "1") : "2")], 2, 2, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.unresolvedAlbum(detach, detach.ids, true);
+  changed = true;
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "photos",
+    "photos",
+  ]);
+  assert.deepEqual(
+    h.view.photos.map((p) => p.id),
+    ["3", "2"],
+  );
+  assert.equal(h.activity, null);
+  index.close();
+});
+
+test("manual retry of an incomplete multi-page album does not trigger another full scan", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let drift = false;
+  const { h, index } = setup((cmd, args) => {
+    if (cmd === "refresh") return [{ ...album, count: 2 }];
+    return [[photo(String(args.page))], drift ? 3 : 2, 2, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  drift = true;
+  index.sync([], true);
+  for (const ms of [100, 2500, 8000, 20000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+  }
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "photos",
+    "photos",
+  ]);
+  assert.equal(h.view.total, 2);
+  assert.ok(h.activity?.pagination && h.activity.error);
+  index.close();
+});

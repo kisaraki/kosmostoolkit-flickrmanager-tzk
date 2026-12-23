@@ -338,3 +338,87 @@ test("completed sources and unsent chunks are excluded from follow-up queries", 
   assert.deepEqual(results, [{ ok: ["1", "2"], missing: [] }]);
   assert.match(history.at(-1)!.text, /1 張未送出解除/);
 });
+
+test("143 Auto Upload removals with 6334/6403 entries stop after one delayed pass and a manual read can recover", async () => {
+  const p = indexed(143, "remove");
+  p.to = "";
+  p.pageCounts.set("11", 13);
+  const pages: number[] = [];
+  const ids = Array.from({ length: 6334 }, (_, i) => String(144 + i));
+  let stale = true;
+  const { v, results, reads, history, waits } = create(
+    async () => photo(),
+    undefined,
+    async (a, page) => {
+      assert.equal(a, "11");
+      pages.push(page);
+      const part = ids.slice(500 * (page - 1), 500 * page);
+      const videos = page === 13 ? part.splice(-47) : [];
+      return { ...pageOf(part, stale ? 6403 : 6334, 13), videos };
+    },
+  );
+  await v.add(p, "相簿分頁筆數不符。");
+  assert.equal(v.active, false);
+  assert.deepEqual(waits, [15000]);
+  assert.equal(pages.length, 13);
+  assert.deepEqual(results, [{ ok: [], missing: p.remaining }]);
+  assert.match(history.at(-1)!.text, /6334 筆.*6403 筆/);
+  const retry = history.at(-1)!.retry!;
+  stale = false;
+  retry();
+  retry();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(waits, [15000]);
+  assert.equal(pages.length, 26);
+  assert.deepEqual(reads, []);
+  assert.equal(results[1].ok.length, 143);
+  assert.ok(history.at(-1)?.success);
+});
+
+test("a drifted page never restarts on dismissal, logout or a newer change", async () => {
+  for (const event of ["dismiss", "clear", "supersede"]) {
+    const { v, history, results } = create(
+      async () => photo(),
+      undefined,
+      async () => pageOf([], 1),
+    );
+    await v.add(indexed(143, "remove"), "相簿分頁筆數不符。");
+    const retry = history.at(-1)!.retry!;
+    if (event === "supersede") v.supersede(["1"]);
+    else if (event === "clear") v.clear();
+    else v.dismiss();
+    retry();
+    assert.equal(v.active, false);
+    assert.equal(history.at(-1), null);
+    assert.equal(results.length, 1);
+  }
+});
+test("a small page mismatch uses one pass of direct reads, manual recheck excludes confirmations", async () => {
+  let stale = true;
+  const { v, history, reads, results } = create(
+    async (id) => (stale && id === "2" ? photo("11") : photo()),
+    undefined,
+    async () => {
+      throw Error("no pages");
+    },
+  );
+  await v.add(indexed(3, "remove"), "相簿分頁筆數不符。");
+  assert.deepEqual(results, [{ ok: ["1", "3"], missing: ["2"] }]);
+  stale = false;
+  history.at(-1)!.retry!();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(reads, ["1", "2", "3", "2"]);
+  assert.deepEqual(results[1], { ok: ["2"], missing: [] });
+});
+test("dismissing an ongoing check does not reopen the alert on persistent drift", async () => {
+  const { v, results, history } = create(
+    async () => photo(),
+    undefined,
+    async () => pageOf([], 1),
+  );
+  const done = v.add(indexed(143, "remove"), "相簿分頁筆數不符。");
+  v.dismiss();
+  await done;
+  assert.equal(results[0].missing.length, 143);
+  assert.equal(history.at(-1), null);
+});

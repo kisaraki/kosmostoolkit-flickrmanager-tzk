@@ -62,7 +62,9 @@ export async function verifyPages(
         seen.add(id);
       }
       if (seen.size > total || (page === pages && seen.size !== total))
-        throw Error("相簿分頁筆數不符。");
+        throw Error(
+          `相簿分頁筆數不符。第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
+        );
       for (const id of row.ids) wanted.delete(id);
       if (positive && !wanted.size) break;
     }

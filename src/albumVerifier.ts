@@ -6,6 +6,7 @@ export type Verification = {
   running?: boolean;
   problem?: boolean;
   success?: boolean;
+  retry?: () => void;
 };
 type Host = {
   members?: ReadMembers;
@@ -18,6 +19,7 @@ type Host = {
     verified: Set<string>,
     unresolved: Set<string>,
     unsent: Set<string>,
+    pagination: boolean,
   ) => void;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
@@ -28,6 +30,7 @@ type Job = {
   controller: AbortController;
   rateLimited: boolean;
   cause: string;
+  manual: boolean;
 };
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -41,6 +44,7 @@ function wait(ms: number, signal: AbortSignal) {
     signal.addEventListener("abort", done, { once: true });
   });
 }
+const paginationError = (s: string) => /相簿分頁|照片分頁不完整/.test(s);
 const retryDelay = [2000, 6000];
 const limited = (s: string) =>
   /HTTP 429\b|限流|每小時最多|請求額度不足/.test(s);
@@ -51,6 +55,7 @@ export class AlbumVerifier {
   private jobs: Job[] = [];
   private tail = Promise.resolve();
   private hidden?: Job;
+  private retryJob?: Job;
   constructor(private host: Host) {}
   get active() {
     return !!this.jobs.length;
@@ -60,14 +65,20 @@ export class AlbumVerifier {
     this.jobs = [];
     this.tail = Promise.resolve();
     this.hidden = undefined;
+    this.retryJob = undefined;
     this.host.status(null);
   }
   dismiss() {
+    this.retryJob = undefined;
     this.hidden = this.jobs[0];
     this.host.status(null);
   }
   // A newer change to the same ID takes precedence over late responses.
   supersede(ids: Iterable<string>) {
+    if (this.retryJob) {
+      this.retryJob = undefined;
+      this.host.status(null);
+    }
     const active = this.jobs[0];
     for (const id of ids)
       for (const job of this.jobs) {
@@ -78,7 +89,7 @@ export class AlbumVerifier {
     this.jobs = this.jobs.filter((j) => j.live.size);
     if (active && !active.live.size) this.host.status(null);
   }
-  add(plan: AlbumIntent, error: string) {
+  add(plan: AlbumIntent, error: string, manual = false) {
     this.supersede(plan.ids);
     const job = {
       plan,
@@ -87,6 +98,7 @@ export class AlbumVerifier {
       controller: new AbortController(),
       rateLimited: limited(error),
       cause: error,
+      manual,
     };
     this.jobs.push(job);
     if (this.jobs.length === 1 && plan.remaining.length)
@@ -147,6 +159,13 @@ export class AlbumVerifier {
       await ready();
     };
     let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
+    // An incomplete list cannot prove absence. Give the service time to
+    // settle, then allow one read-only pass instead of replaying whole scans.
+    let drift = job.manual || paginationError(job.cause);
+    if (drift && !job.manual && pending.length) {
+      report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更");
+      await sleep(15000);
+    }
     let reason = "";
     let failures = 0;
     let round = 0;
@@ -158,14 +177,7 @@ export class AlbumVerifier {
       const retry: string[] = [];
       let scanned = false;
       const members = host.members;
-      if (
-        members &&
-        !(
-          round === retryDelay.length &&
-          pending.length <= 20 &&
-          reason.includes("分頁")
-        )
-      ) {
+      if (members && !(drift && pending.length <= 20)) {
         try {
           const matched = await verifyPages(
             plan,
@@ -189,7 +201,11 @@ export class AlbumVerifier {
           }
         } catch (e) {
           if (stop()) return;
-          reason = String(e);
+          reason = e instanceof Error ? e.message : String(e);
+          if (paginationError(reason)) {
+            drift = true;
+            break rounds;
+          }
           if (/重新連線並確認授權/.test(reason)) break rounds;
           job.rateLimited = limited(reason);
           // A failed or incomplete page cannot establish absence. Do not
@@ -243,7 +259,7 @@ export class AlbumVerifier {
       }
       if (stop()) return;
       pending = retry.filter((id) => live.has(id));
-      if (!pending.length || round >= retryDelay.length) break;
+      if (!pending.length || drift || round >= retryDelay.length) break;
       round++;
       if (!job.rateLimited) {
         report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 張`);
@@ -259,7 +275,28 @@ export class AlbumVerifier {
         (id) => !ok.has(id) && (plan.mode === "add" || !unsent.has(id)),
       ),
     );
-    host.finish(plan, ok, missing, unsent);
+    host.finish(plan, ok, missing, unsent, drift && missing.size > 0);
+    if (this.hidden === job && !unsent.size) return;
+    // Keep only unresolved IDs. A newer edit, logout or double click
+    // invalidates the prompt, and this queue has no write command.
+    let retry: (() => void) | undefined;
+    if (drift && missing.size && !unsent.size && this.jobs.length === 1) {
+      this.retryJob = job;
+      retry = () => {
+        if (this.retryJob !== job) return;
+        this.retryJob = undefined;
+        void this.add(
+          {
+            ...plan,
+            ids: missing,
+            remaining: [...missing],
+            confirmed: undefined,
+          },
+          job.cause,
+          true,
+        );
+      };
+    }
     if (unsent.size) {
       host.status({
         problem: true,
@@ -276,6 +313,7 @@ export class AlbumVerifier {
     } else if (missing.size) {
       host.status({
         problem: true,
+        retry,
         text:
           "已核實 " +
           ok.size +
