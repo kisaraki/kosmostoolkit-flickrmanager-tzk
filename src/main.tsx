@@ -1362,8 +1362,9 @@ function Library() {
               <summary>本機快取</summary>
               <div className="inside">
                 <p>
-                  依帳號快取縮圖 7 天、相簿歸屬與照片資訊 10
-                  分鐘。核實時直接讀取 Flickr。
+                  縮圖與照片清單保存 90 天，照片資訊與相簿歸屬保存 24
+                  小時。手動同步及管理變更會使相關舊資料失效，核實時直接讀取
+                  Flickr。
                 </p>
                 {weekly && (
                   <p>{cachePaused ? "每週快取已暫停" : weekly.text}</p>

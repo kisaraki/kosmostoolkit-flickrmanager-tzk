@@ -1,10 +1,24 @@
+import { deadline, expiresAt, type Stored } from "./retention";
 import { monday } from "./weekly";
 import type { Photo } from "./reload";
 import { invoke } from "@tauri-apps/api/core";
 
 // This cache is only for display and preparing a preview. Commit checks,
 // verification, manual sync and destructive previews always read Flickr.
-type Entry = { week?: string; key: string; expires: number; value: unknown };
+type Entry = Stored & { week?: string; value: unknown };
+const upgraded = (() => {
+  try {
+    const key = "tzk.cache.retention.v2";
+    const stamp = Number(localStorage.getItem(key));
+    if (Number.isFinite(stamp) && stamp > 0) return stamp;
+    const now = Date.now();
+    localStorage.setItem(key, String(now));
+    return now;
+  } catch {
+    return Date.now();
+  }
+})();
+
 let account = "";
 let generation = 0;
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -41,7 +55,12 @@ async function prune() {
   scan.onsuccess = () => {
     const item = scan.result;
     if (item) {
-      item.delete();
+      // Migrate lazily when the old deadline is reached, avoiding a full
+      // rewrite of the thumbnail database at launch.
+      const expires = expiresAt(item.value, upgraded);
+      if (expires > Date.now())
+        item.update({ ...item.value, policy: 2, expires });
+      else item.delete();
       item.continue();
     }
   };
@@ -108,7 +127,7 @@ export async function cached<T>(
       });
       if (
         value &&
-        value.expires > Date.now() &&
+        expiresAt(value, upgraded) > Date.now() &&
         ticket === generation &&
         (!validate || (await validate(value.value as T)))
       )
@@ -124,7 +143,7 @@ export async function cached<T>(
           key,
           value,
           week: kind === "thumb" ? monday() : undefined,
-          expires: Date.now() + (kind === "thumb" ? 7 * 86400000 : 600000),
+          ...deadline(kind),
         });
         if (++writes % 1000 === 0) void prune().catch(() => {});
       }
@@ -149,7 +168,11 @@ async function record(key: string) {
   return new Promise<Entry | undefined>((resolve, reject) => {
     const req = db.transaction("photos").objectStore("photos").get(key);
     req.onsuccess = () =>
-      resolve(req.result?.expires > Date.now() ? req.result : undefined);
+      resolve(
+        req.result && expiresAt(req.result, upgraded) > Date.now()
+          ? req.result
+          : undefined,
+      );
     req.onerror = () => reject(req.error);
   });
 }
@@ -176,15 +199,26 @@ export function weeklyStore(owner: string, week: string, signal: AbortSignal) {
     guard();
     return localStorage.getItem(epochKey()) || "";
   };
-  const expiry = () => Date.now() + 7 * 86400000;
+  // A resumed scan must not renew yesterday’s album data for another day.
+  let membershipExpiry = Infinity;
   return {
     version,
     async get<T>(id: string) {
       guard();
-      return (await record(key("weekly", id)))?.value as T | undefined;
+      if (id === "complete") membershipExpiry = Infinity;
+      const saved = await record(key("weekly", id));
+      if (saved && id !== "complete")
+        membershipExpiry = Math.min(
+          membershipExpiry,
+          expiresAt(saved, upgraded),
+        );
+      return saved?.value as T | undefined;
     },
     async put(id: string, value: unknown) {
-      await write([{ key: key("weekly", id), value, expires: expiry() }]);
+      const ttl = deadline(id === "complete" ? "complete" : "sets");
+      if (id !== "complete")
+        membershipExpiry = Math.min(membershipExpiry, ttl.expires);
+      await write([{ key: key("weekly", id), value, ...ttl }]);
     },
     async thumbnail(url: string, download: () => Promise<string>) {
       guard();
@@ -193,22 +227,24 @@ export function weeklyStore(owner: string, week: string, signal: AbortSignal) {
       if (old?.week === week) return;
       guard();
       const value = await download();
-      await write([{ key: k, week, value, expires: expiry() }]);
+      await write([{ key: k, week, value, ...deadline("thumb") }]);
     },
     async publish(photos: Photo[], sets: Map<string, string[]>, stamp: string) {
       for (let i = 0; i < photos.length; i += 250) {
         if (version() !== stamp) throw Error("快取版本已變動");
         const entries: Entry[] = [];
+        const membership = deadline("sets");
+        membership.expires = Math.min(membership.expires, membershipExpiry);
         for (const photo of photos.slice(i, i + 250)) {
           entries.push({
             key: key("basic", photo.id, stamp),
             value: photo,
-            expires: expiry(),
+            ...deadline("basic"),
           });
           entries.push({
             key: key("sets", photo.id, stamp),
             value: sets.get(photo.id) ?? [],
-            expires: Date.now() + 600000,
+            ...membership,
           });
         }
         await write(entries);
