@@ -94,6 +94,8 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
 // state with the result so that a delayed event cannot suppress verification.
 #[derive(serde::Serialize, Debug)]
 struct AlbumReceipt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removal: Option<RemovalProgress>,
     created: Option<String>,
     error: Option<String>,
 }
@@ -117,6 +119,7 @@ fn record_album(
         return Err("尚未送出相簿變更。".into());
     }
     Ok(AlbumReceipt {
+        removal: None,
         created: created.into_inner(),
         error: outcome.err(),
     })
@@ -285,6 +288,36 @@ fn validate_sources(
     }
     Ok(())
 }
+// Keep a server-side receipt even if the UI progress channel is closed.
+// A lost response leaves only the dispatched chunk uncertain.
+#[derive(Default, Debug, serde::Serialize)]
+struct RemovalProgress {
+    confirmed: Vec<String>,
+    attempted: Vec<String>,
+}
+impl RemovalProgress {
+    fn run(
+        &mut self,
+        ids: &[String],
+        report: &dyn Fn(AlbumProgress),
+        send: impl FnOnce(&dyn Fn(AlbumProgress)) -> Result<usize>,
+    ) -> Result<()> {
+        let sent = std::cell::Cell::new(0usize);
+        let result = send(&|event| {
+            if event.writing {
+                sent.set((sent.get() + flickr_core::REMOVE_BATCH).min(ids.len()));
+            }
+            report(event);
+        });
+        if let Err(error) = result {
+            self.attempted.extend_from_slice(&ids[..sent.get()]);
+            return Err(error);
+        }
+        self.confirmed.extend_from_slice(ids);
+        Ok(())
+    }
+}
+
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
@@ -301,7 +334,8 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
-        record_album(
+        let mut removal = RemovalProgress::default();
+        let mut receipt = record_album(
             |event| {
                 let _ = on_progress.send(event);
             },
@@ -313,7 +347,7 @@ async fn apply_batch(
                 };
                 let removes: usize = origins
                     .iter()
-                    .map(|(_, part)| part.len().div_ceil(50) + 1)
+                    .map(|(_, part)| part.len().div_ceil(flickr_core::REMOVE_BATCH) + 1)
                     .sum();
                 for (from, part) in &origins {
                     lib.api()?
@@ -362,8 +396,10 @@ async fn apply_batch(
                         created: None,
                         writing: false,
                     });
-                    lib.api()?
-                        .change("remove", from, "", part, &index, report)?;
+                    removal.run(part, report, |progress| {
+                        lib.api()?
+                            .change("remove", from, "", part, &index, progress)
+                    })?;
                     if *from == lib.source {
                         for id in part {
                             lib.ids.remove(id);
@@ -372,7 +408,11 @@ async fn apply_batch(
                 }
                 Ok(())
             },
-        )
+        )?;
+        if receipt.error.is_some() && !origins.is_empty() {
+            receipt.removal = Some(removal);
+        }
+        Ok(receipt)
     })
     .await
 }
@@ -385,6 +425,36 @@ struct SyncStatus {
 }
 // Read-only check also works for IDs which no longer appear in the library.
 // Do not grant write access by adding the queried ID to lib.ids.
+#[derive(serde::Serialize)]
+struct MemberPage {
+    ids: Vec<String>,
+    videos: Vec<String>,
+    total: u64,
+    pages: u64,
+}
+
+// One read per command so foreground edits can run between background pages.
+// Reader::page also checks the signed-in owner and the returned album ID.
+#[tauri::command]
+async fn member_page(
+    state: tauri::State<'_, Store>,
+    album: String,
+    page: u64,
+) -> Result<MemberPage> {
+    if album.is_empty() || !(1..=3000).contains(&page) {
+        return Err("相簿或頁碼無效。".into());
+    }
+    work(state, move |lib| {
+        let row = lib.api()?.page(&album, page, true)?;
+        Ok(MemberPage {
+            ids: row.photos.into_iter().map(|p| p.id).collect(),
+            videos: row.videos,
+            total: row.total,
+            pages: row.pages,
+        })
+    })
+    .await
+}
 #[tauri::command]
 async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<String>> {
     work(state, move |lib| {
@@ -554,6 +624,7 @@ fn main() {
             unfiled_step,
             reload_day,
             apply_batch,
+            member_page,
             photo_albums,
             check_sync,
             photo_info,
@@ -598,6 +669,27 @@ mod basket_tests {
         .unwrap();
         assert_eq!(after.created.as_deref(), Some("33"));
         assert_eq!(after.error.as_deref(), Some("delayed"));
+    }
+    #[test]
+    fn failed_removal_records_only_dispatched_ids() {
+        let mut progress = RemovalProgress::default();
+        let ids: Vec<String> = (1..=120).map(|i| i.to_string()).collect();
+        progress.run(&["121".into()], &|_| {}, |_| Ok(1)).unwrap();
+        assert!(progress
+            .run(&ids, &|_| {}, |report| {
+                for writing in [true, false, true] {
+                    report(AlbumProgress {
+                        writing,
+                        retry: false,
+                        created: None,
+                        text: String::new(),
+                    });
+                }
+                Err("lost response".into())
+            })
+            .is_err());
+        assert_eq!(progress.confirmed, ["121"]);
+        assert_eq!(progress.attempted, ids[..100]);
     }
     #[test]
     fn adding_to_existing_or_new_album_forbids_removing_any_source() {

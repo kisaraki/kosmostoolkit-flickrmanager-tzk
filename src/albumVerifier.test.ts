@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AlbumVerifier, type Verification } from "./albumVerifier";
-import { type AlbumIntent, type Membership } from "./albumChecks";
+import type { ReadMembers } from "./membershipPages";
+import {
+  resumeRemoval,
+  type AlbumIntent,
+  type Membership,
+} from "./albumChecks";
 function plan(count: number, mode = "add"): AlbumIntent {
   const remaining = Array.from({ length: count }, (_, i) => String(i + 1));
   return {
@@ -20,12 +25,14 @@ const photo = (...albums: string[]): Membership => ({
 function create(
   read: (id: string) => Promise<Membership>,
   usage = async () => 0,
+  members?: ReadMembers,
 ) {
   const waits: number[] = [],
     reads: string[] = [],
     results: { ok: string[]; missing: string[] }[] = [];
   const history: (Verification | null)[] = [];
   const v = new AlbumVerifier({
+    members,
     read: (id) => {
       reads.push(id);
       return read(id);
@@ -53,7 +60,7 @@ test("automatically drains the last page, only rechecking mismatches", async () 
   const p = plan(45, "move");
   await v.add(p, "delayed");
   assert.deepEqual(reads, [...p.remaining, "2"]);
-  assert.deepEqual(waits, [2500]);
+  assert.deepEqual(waits, [2000]);
   assert.equal(results[0].ok.length, 45);
   assert.equal(history.at(-1)?.success, true);
   assert.ok(history.some((s) => s?.text.includes("40 / 45")));
@@ -72,8 +79,8 @@ test("confirmed successes survive persistent conflicting membership without fals
   );
   await v.add(plan(3, "move"), "");
   assert.deepEqual(results, [{ ok: ["1", "3"], missing: ["2"] }]);
-  assert.deepEqual(reads, ["1", "2", "3", "2", "2", "2"]);
-  assert.deepEqual(waits, [2500, 8000, 20000]);
+  assert.deepEqual(reads, ["1", "2", "3", "2", "2"]);
+  assert.deepEqual(waits, [2000, 6000]);
   assert.match(history.at(-1)!.text, /已在目標，仍在來源/);
   assert.doesNotMatch(history.at(-1)!.text, /請再次|按下|點選/);
 });
@@ -91,7 +98,7 @@ test("limited requests wait for quota and resume where interrupted", async () =>
     async () => (n++ === 0 ? 2899 : 0),
   );
   await v.add(plan(3), "");
-  assert.deepEqual(waits, [60000, 60000, 2500]);
+  assert.deepEqual(waits, [60000, 60000, 2000]);
   assert.deepEqual(reads, ["1", "2", "3", "2"]);
   assert.equal(results[0].ok.length, 3);
 });
@@ -100,7 +107,7 @@ test("a persistent network error stops without discarding the remaining IDs", as
     throw Error("offline");
   });
   await v.add(plan(3), "");
-  assert.equal(reads.length, 4);
+  assert.equal(reads.length, 3);
   assert.deepEqual(results[0].missing, ["1", "2", "3"]);
   assert.match(history.at(-1)!.text, /offline/);
 });
@@ -177,7 +184,7 @@ test("a persistent failure gets at most one attempt per round alongside a mismat
     return id === "3" ? photo() : photo("22");
   });
   await v.add(plan(4), "");
-  assert.deepEqual(reads, ["1", "2", "3", "4", "2", "3", "2", "3", "2", "3"]);
+  assert.deepEqual(reads, ["1", "2", "3", "4", "2", "3", "2", "3"]);
   assert.deepEqual(results, [{ ok: ["1", "4"], missing: ["2", "3"] }]);
   assert.match(history.at(-1)!.text, /仍無法確認/);
 });
@@ -206,4 +213,128 @@ test("quota waits leave the cursor untouched and do not repeat the notification"
     history.filter((s) => s?.text.includes("保留操作額度")).length,
     1,
   );
+});
+
+const pageOf = (ids: string[], total = ids.length, pages = 1) => ({
+  ids,
+  total,
+  pages,
+  videos: [] as string[],
+});
+function indexed(n: number, mode = "add") {
+  return {
+    ...plan(n, mode),
+    pageCounts: new Map([
+      ["11", 1],
+      ["22", Math.ceil(n / 500)],
+      ["33", 1],
+    ]),
+  };
+}
+test("1,000 additions need two live pages and zero per-photo lookups", async () => {
+  const p = indexed(1000);
+  const calls: string[] = [];
+  const { v, reads, results, waits } = create(
+    async () => photo(),
+    undefined,
+    async (a, page) => {
+      calls.push(a + "/" + page);
+      return pageOf(p.remaining.slice((page - 1) * 500, page * 500), 1000, 2);
+    },
+  );
+  await v.add(p, "delayed");
+  assert.deepEqual(calls, ["22/1", "22/2"]);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(waits, []);
+  assert.equal(results[0].ok.length, 1000);
+});
+test("255 transfers use three pages for two sources, then recheck only the one stale ID", async () => {
+  const p = indexed(255, "move");
+  p.fromById = new Map([["255", "33"]]);
+  const calls: string[] = [];
+  const { v, reads, results } = create(
+    async () => photo("22"),
+    undefined,
+    async (a) => {
+      calls.push(a);
+      return a === "22"
+        ? pageOf(p.remaining)
+        : a === "33"
+          ? pageOf(["255"])
+          : { ...pageOf(["255"], 2), videos: ["999"] };
+    },
+  );
+  await v.add(p, "delayed");
+  assert.deepEqual(calls, ["22", "11", "33"]);
+  assert.deepEqual(reads, ["255"]);
+  assert.equal(results[0].ok.length, 255);
+});
+test("incomplete, duplicate or changing pages never prove source absence", async () => {
+  for (const last of [
+    pageOf([], 2, 2),
+    pageOf(["300"], 2, 2),
+    pageOf(["301"], 3, 2),
+  ]) {
+    const { v, reads, results } = create(
+      async () => photo(),
+      undefined,
+      async (_, page) => (page === 1 ? pageOf(["300"], 2, 2) : last),
+    );
+    await v.add(indexed(100, "remove"), "delayed");
+    assert.deepEqual(reads, []);
+    assert.equal(results[0].missing.length, 100);
+  }
+});
+test("smaller selection uses direct checks instead of a large album scan", async () => {
+  const p = indexed(2);
+  p.pageCounts.set("22", 30);
+  const { v, reads, results } = create(
+    async () => photo("22"),
+    undefined,
+    async () => {
+      throw Error("no scan");
+    },
+  );
+  await v.add(p, "");
+  assert.deepEqual(reads, ["1", "2"]);
+  assert.equal(results[0].ok.length, 2);
+});
+test("superseded jobs and quota waits apply between pages", async () => {
+  const p = indexed(600);
+  let calls = 0,
+    checks = 0;
+  const { v, waits, results } = create(
+    async () => photo(),
+    async () => (++checks === 2 ? 2900 : 0),
+    async (_, page) => {
+      calls++;
+      if (page === 2) v.clear();
+      return pageOf(p.remaining.slice((page - 1) * 500, page * 500), 600, 2);
+    },
+  );
+  await v.add(p, "");
+  assert.deepEqual(waits, [60000]);
+  assert.equal(calls, 2);
+  assert.deepEqual(results, []);
+});
+test("an unattempted removal never causes repeated verification or a successful transfer message", async () => {
+  const { v, reads, results, history } = create(async () => photo("22", "11"));
+  await v.add(
+    resumeRemoval(plan(3, "move"), { confirmed: [], attempted: [] }),
+    "target",
+  );
+  assert.deepEqual(reads, ["1", "2", "3"]);
+  assert.equal(results[0].ok.length, 3);
+  assert.match(history.at(-1)!.text, /3 張未送出解除/);
+  assert.ok(history.at(-1)?.problem);
+});
+test("completed sources and unsent chunks are excluded from follow-up queries", async () => {
+  const { v, reads, results, history } = create(async () => photo("22"));
+  await v.add(
+    resumeRemoval(plan(3, "move"), { confirmed: ["1"], attempted: ["2"] }),
+    "lost",
+  );
+  assert.deepEqual(reads, ["2"]);
+  assert.deepEqual(results, [{ ok: ["1", "2"], missing: [] }]);
+  assert.match(history.at(-1)!.text, /1 張未送出解除/);
 });

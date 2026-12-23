@@ -8,6 +8,9 @@ export type AlbumIntent = {
   to: string;
   ids: Set<string>;
   remaining: string[];
+  confirmed?: Set<string>;
+  unsent?: Set<string>;
+  pageCounts?: Map<string, number>;
   title: string;
 };
 export type Membership = {
@@ -87,4 +90,19 @@ export async function recheck(
     failure,
     pending: remaining.length ? { ...plan, remaining } : undefined,
   };
+}
+
+export type RemovalProgress = { confirmed: string[]; attempted: string[] };
+export function resumeRemoval(
+  plan: AlbumIntent,
+  progress: RemovalProgress,
+): AlbumIntent {
+  const confirmed = new Set(progress.confirmed);
+  const sent = new Set([...confirmed, ...progress.attempted]);
+  const unsent = new Set([...plan.ids].filter((id) => !sent.has(id)));
+  // The destination gate failed before any source write. Check only the
+  // destination and never mark the transfer itself as completed.
+  if (plan.mode === "move" && !sent.size)
+    return { ...plan, mode: "add", unsent };
+  return { ...plan, confirmed, unsent, remaining: progress.attempted };
 }

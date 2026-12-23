@@ -1,0 +1,75 @@
+import type { AlbumIntent } from "./albumChecks";
+
+// A page is a live, owner-checked set of IDs, never a thumbnail or cache hit.
+export type MemberPage = {
+  ids: string[];
+  videos: string[];
+  total: number;
+  pages: number;
+};
+export type ReadMembers = (album: string, page: number) => Promise<MemberPage>;
+
+// Compare the cost of scanning the affected albums with getInfo + getAllContexts.
+// Never infer absence from the catalogue count, a truncated list or mixed pages.
+export async function verifyPages(
+  plan: AlbumIntent,
+  pending: string[],
+  read: ReadMembers,
+) {
+  const counts = plan.pageCounts;
+  if (!counts || pending.length < 2) return;
+  const sources = new Map<string, string[]>();
+  if (plan.mode === "move" || plan.mode === "remove") {
+    for (const id of pending) {
+      const source = plan.fromById?.get(id) ?? plan.from;
+      if (!source) return;
+      if (!sources.has(source)) sources.set(source, []);
+      sources.get(source)!.push(id);
+    }
+  }
+  const target = plan.mode !== "remove" ? plan.to : "";
+  if ((!target && plan.mode !== "remove") || sources.has(target)) return;
+  const albums = [...sources.keys()];
+  if (target) albums.unshift(target);
+  const estimate = albums.reduce(
+    (n, id) => n + (counts.get(id) ?? Infinity),
+    0,
+  );
+  let budget = pending.length * 2 - 1;
+  if (estimate > budget) return;
+  const ok = new Set(pending);
+  for (const album of albums) {
+    const positive = album === target;
+    const ids = positive
+      ? pending
+      : sources.get(album)!.filter((id) => ok.has(id));
+    if (!ids.length) continue;
+    const wanted = new Set(ids);
+    const seen = new Set<string>();
+    let pages = 1,
+      total: number | undefined;
+    for (let page = 1; page <= pages; page++) {
+      if (budget-- <= 0) throw Error("相簿頁數增加，停止本輪分頁核實。");
+      const row = await read(album, page);
+      const count = Math.max(1, row.pages);
+      if (total !== undefined && (total !== row.total || pages !== count))
+        throw Error("相簿分頁總數變動。");
+      total = row.total;
+      pages = count;
+      counts.set(album, pages);
+      for (const id of [...row.ids, ...row.videos]) {
+        if (seen.has(id)) throw Error("相簿分頁含重複項目。");
+        seen.add(id);
+      }
+      if (seen.size > total || (page === pages && seen.size !== total))
+        throw Error("相簿分頁筆數不符。");
+      for (const id of row.ids) wanted.delete(id);
+      if (positive && !wanted.size) break;
+    }
+    for (const id of ids) {
+      const found = !wanted.has(id);
+      if (found !== positive) ok.delete(id);
+    }
+  }
+  return ok;
+}

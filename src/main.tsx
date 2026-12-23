@@ -18,7 +18,12 @@ import {
   ShieldCheck,
   FolderMinus,
 } from "lucide-react";
-import { type AlbumIntent, type Membership } from "./albumChecks";
+import {
+  resumeRemoval,
+  type RemovalProgress,
+  type AlbumIntent,
+  type Membership,
+} from "./albumChecks";
 import { AlbumVerifier, type Verification } from "./albumVerifier";
 import { Progress, Result, type Notice } from "./feedback";
 import { Find, Dates, Modal, Cover } from "./shared";
@@ -289,19 +294,19 @@ function Library() {
   const [verifier] = useState(
     () =>
       new AlbumVerifier({
+        members: (album, page) => invoke("member_page", { album, page }),
         read: (id) => invoke<Membership>("check_sync", { id }),
         usage: () => invoke<number>("usage"),
         blocked: () => lock.current,
         status: showVerification,
-        finish: (plan, confirmed, missing) => {
+        finish: (plan, confirmed, missing, unsent) => {
+          // In a partially dispatched transfer every target ID was verified
+          // before the first source write. Keep unsent IDs in their sources.
+          if (plan.mode === "move" && unsent.size)
+            index.verifiedAlbum({ ...plan, mode: "add" }, unsent);
           invalidateCache();
           if (confirmed.size) commitAlbum(plan, confirmed);
-          if (missing.size)
-            index.changed({
-              kind: "uncertain",
-              ids: missing,
-              error: "相簿歸屬未完全核實。",
-            });
+          if (missing.size) index.unresolvedAlbum(plan, missing);
         },
       }),
   );
@@ -567,7 +572,7 @@ function Library() {
         keys.map((key) => [key, source] as const),
       ),
     );
-    const plan: AlbumIntent = {
+    let plan: AlbumIntent = {
       photos: chosen.filter((p) => ids.has(p.id)),
       mode,
       from: removal ? removal[0][0] : from,
@@ -592,6 +597,7 @@ function Library() {
       let error: string | undefined;
       try {
         type Receipt = {
+          removal?: RemovalProgress;
           created: string | null;
           error: string | null;
         };
@@ -614,6 +620,8 @@ function Library() {
           setSearch("");
         }
         error = receipt.error ?? undefined;
+        if (error && receipt.removal)
+          plan = resumeRemoval(plan, receipt.removal);
       } catch (e) {
         error = String(e);
       } finally {
@@ -658,6 +666,13 @@ function Library() {
         // A name cannot identify the created album. Only reload the catalogue.
         await refresh({ kind: "uncertain", ids: new Set(), error });
       } else {
+        plan.pageCounts = new Map(
+          albums.map((a) => [
+            a.id,
+            Math.max(1, Math.ceil((a.count + (a.videos ?? 0)) / 500)),
+          ]),
+        );
+        if (creating) plan.pageCounts.set(plan.to, Math.ceil(ids.size / 500));
         void verifier.add(plan, error);
       }
     } finally {
@@ -1596,7 +1611,7 @@ function Library() {
                 次讀回核對，實際依相簿頁數而定。本程式近一小時尚餘{" "}
                 {Math.max(0, 3000 - used)} 次
                 {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
-                。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。
+                。完成後會同步相簿清單，直接更新已核實的歸屬。補查及同步另計讀取用量。
                 若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少張數或稍後再試。</strong>

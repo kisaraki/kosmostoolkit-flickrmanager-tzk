@@ -62,11 +62,25 @@ type Host = {
 type PhotoPage = [Photo[], number, number, string[]];
 const obsolete = Symbol("obsolete");
 class PaginationDrift extends Error {}
+class CatalogDrift extends PaginationDrift {}
 const dayBudget = Symbol("daily search would exceed album cost");
 const retryDelays = [2500, 8000, 20000];
 const age = 120_000;
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// Only the target, actual sources and the virtual membership list can change.
+// In particular, album writes never change the all-photos inventory.
+function affectedAlbums(plan: AlbumIntent, ids: Set<string>) {
+  const affected = new Set([unfiled]);
+  if (plan.to) affected.add(plan.to);
+  if (plan.mode === "move" || plan.mode === "remove")
+    for (const id of ids) {
+      const source = plan.fromById?.get(id) ?? plan.from;
+      if (source) affected.add(source);
+    }
+  return affected;
+}
 
 // One worker per account. Every await is a cancellation boundary, including
 // the last page: a slow response must never paint a different album.
@@ -214,10 +228,25 @@ export class LibraryIndex {
         ? (plan.photos ?? []).filter((p) => ids.has(p.id))
         : [];
     this.changed(
-      { kind: "album", ids, automatic, leave, leaving },
+      {
+        kind: "album",
+        ids,
+        automatic,
+        leave,
+        leaving,
+        affectedAlbums: affectedAlbums(plan, ids),
+      },
       added,
       plan.mode === "remove" || (plan.mode === "move" && automatic),
     );
+  }
+  unresolvedAlbum(plan: AlbumIntent, ids: Set<string>) {
+    this.changed({
+      kind: "uncertain",
+      ids,
+      error: "相簿歸屬未完全核實。",
+      affectedAlbums: affectedAlbums(plan, ids),
+    });
   }
   // Only verified local changes are projected. Coalesce their readbacks, never
   // replay writes. Keep a dirty catalogue across navigation and new edits.
@@ -237,6 +266,8 @@ export class LibraryIndex {
           scan: entry.view.scan && { ...entry.view.scan, photos },
         };
       }
+    } else if ("affectedAlbums" in change && change.affectedAlbums) {
+      for (const id of change.affectedAlbums) this.cache.delete(id);
     } else this.cache.clear();
     const indexed = includeAdded(before.photos, added);
     const photos = project(indexed, change);
@@ -274,12 +305,18 @@ export class LibraryIndex {
     // A rename or EXIF edit does not change the album's pagination. Let
     // a running full read finish and overlay verified values on older pages.
     if (metadata && this.full && this.timer && !this.stopped) return;
-    const days = affectedDays(indexed, change);
+    // A membership-only write leaves photo metadata unchanged. Keep pending
+    // manual day refreshes and metadata work, but do not create duplicate ones.
+    const membership =
+      change.kind === "album" ||
+      (change.kind === "uncertain" && change.affectedAlbums);
+    const days = membership ? new Set<string>() : affectedDays(indexed, change);
     for (const d of days) this.days.add(d);
     this.full ||=
       !this.synced ||
       before.loaded < before.pages ||
-      change.kind === "uncertain" ||
+      (change.kind === "uncertain" &&
+        (!change.affectedAlbums || change.affectedAlbums.has(before.src))) ||
       (special && rescan) ||
       (!special && !!days.size && before.pages <= 1 && !this.overlays.size);
     this.schedule(750);
@@ -316,7 +353,10 @@ export class LibraryIndex {
             // discarding the verified membership or replaying the mutation.
             if (!this.changedAt || retry === retryDelays.length - 1)
               this.full = true;
-            this.needList = true;
+            // A failed photo page doesn't invalidate a successful catalogue
+            // read. Only repeat the catalogue for count drift or a virtual scan.
+            this.needList ||=
+              e instanceof CatalogDrift || this.current.src === unfiled;
             this.schedule(retryDelays[retry], retry + 1);
             return;
           }
@@ -385,19 +425,24 @@ export class LibraryIndex {
       for (const edit of this.pendingCatalog.values())
         list = applyCatalog(list, edit);
       this.pendingCatalog.clear();
-      const changed =
-        list.length !== this.albums.length ||
-        list.some((a, i) => {
-          const b = this.albums[i];
-          return (
-            !b ||
-            a.id !== b.id ||
-            a.count !== b.count ||
-            a.videos !== b.videos ||
-            (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
-          );
-        });
-      if (changed) this.cache.clear();
+      const old = new Map(this.albums.map((a) => [a.id, a]));
+      let changed = false;
+      for (const a of list) {
+        const b = old.get(a.id);
+        old.delete(a.id);
+        if (
+          !b ||
+          a.count !== b.count ||
+          a.videos !== b.videos ||
+          (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
+        ) {
+          changed = true;
+          this.cache.delete(a.id);
+        }
+      }
+      for (const id of old.keys()) this.cache.delete(id);
+      changed ||= old.size > 0;
+      if (changed) this.cache.delete(unfiled);
       this.albums = list;
       this.needList = false;
       host.catalog(list);
@@ -419,7 +464,7 @@ export class LibraryIndex {
         // A new album and the source count can propagate at different times.
         // Retry the catalogue alone before requesting every source page.
         if (!countsMatch && this.overlays.size && !this.full)
-          throw new PaginationDrift(
+          throw new CatalogDrift(
             `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${this.current.photos.length} 張。`,
           );
         if (!countsMatch) this.full = true;

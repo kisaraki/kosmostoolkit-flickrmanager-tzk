@@ -1,3 +1,4 @@
+import { verifyPages, type ReadMembers } from "./membershipPages";
 import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
 
 export type Verification = {
@@ -7,6 +8,7 @@ export type Verification = {
   success?: boolean;
 };
 type Host = {
+  members?: ReadMembers;
   read: (id: string) => Promise<Membership>;
   usage: () => Promise<number>;
   blocked: () => boolean;
@@ -15,6 +17,7 @@ type Host = {
     plan: AlbumIntent,
     verified: Set<string>,
     unresolved: Set<string>,
+    unsent: Set<string>,
   ) => void;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
@@ -24,6 +27,7 @@ type Job = {
   verified: Set<string>;
   controller: AbortController;
   rateLimited: boolean;
+  cause: string;
 };
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -37,7 +41,7 @@ function wait(ms: number, signal: AbortSignal) {
     signal.addEventListener("abort", done, { once: true });
   });
 }
-const retryDelay = [2500, 8000, 20000];
+const retryDelay = [2000, 6000];
 const limited = (s: string) =>
   /HTTP 429\b|限流|每小時最多|請求額度不足/.test(s);
 
@@ -76,9 +80,10 @@ export class AlbumVerifier {
     const job = {
       plan,
       live: new Set(plan.ids),
-      verified: new Set<string>(),
+      verified: new Set(plan.confirmed),
       controller: new AbortController(),
       rateLimited: limited(error),
+      cause: error,
     };
     this.jobs.push(job);
     if (this.jobs.length === 1 && plan.remaining.length)
@@ -122,6 +127,22 @@ export class AlbumVerifier {
     const ready = async () => {
       while (!stop() && host.blocked()) await sleep(250);
     };
+    const reserve = async () => {
+      await ready();
+      if (stop()) return;
+      if (job.rateLimited) {
+        report("Flickr 限流，稍後自動繼續");
+        await sleep(60000);
+        job.rateLimited = false;
+      }
+      if (!stop() && (await host.usage()) >= 2899) {
+        report("保留操作額度，稍後自動繼續");
+        do {
+          await sleep(60000);
+        } while (!stop() && (await host.usage()) >= 2899);
+      }
+      await ready();
+    };
     let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
     let reason = "";
     let failures = 0;
@@ -132,26 +153,57 @@ export class AlbumVerifier {
       // A round has a fixed order and a forward-only cursor. Only the next
       // round may revisit a failed read, even when it produced no row.
       const retry: string[] = [];
+      let scanned = false;
+      const members = host.members;
+      if (
+        members &&
+        !(
+          round === retryDelay.length &&
+          pending.length <= 20 &&
+          reason.includes("分頁")
+        )
+      ) {
+        try {
+          const matched = await verifyPages(
+            plan,
+            pending,
+            async (album, page) => {
+              await reserve();
+              if (stop()) throw Error("已取消");
+              report(`第 ${round + 1} 輪 · 核對相簿 ${album} 第 ${page} 頁`);
+              return members(album, page);
+            },
+          );
+          if (stop()) return;
+          if (matched) {
+            scanned = true;
+            for (const id of pending) {
+              if (!live.has(id)) continue;
+              if (matched.has(id)) verified.add(id);
+              else retry.push(id);
+            }
+            reason = retry.length ? "相簿歸屬與預期不符。" : "";
+          }
+        } catch (e) {
+          if (stop()) return;
+          reason = String(e);
+          if (/重新連線並確認授權/.test(reason)) break rounds;
+          job.rateLimited = limited(reason);
+          // A failed or incomplete page cannot establish absence. Do not
+          // fan out into hundreds of individual reads on a transient error.
+          scanned = true;
+          retry.push(...pending);
+        }
+      }
       let cursor = 0;
-      while (cursor < pending.length && !stop()) {
+      while (!scanned && cursor < pending.length && !stop()) {
         const batch = pending.slice(cursor, cursor + 20);
         const result = await recheck(
           { ...plan, remaining: batch },
           async (id, position) => {
             await ready();
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
-            if (job.rateLimited) {
-              report("Flickr 限流，稍後自動繼續");
-              await sleep(60000);
-              job.rateLimited = false;
-            }
-            if (!stop() && (await host.usage()) >= 2899) {
-              report("保留操作額度，稍後自動繼續");
-              do {
-                await sleep(60000);
-              } while (!stop() && (await host.usage()) >= 2899);
-            }
-            await ready();
+            await reserve();
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
             this.show(
               job,
@@ -198,9 +250,27 @@ export class AlbumVerifier {
     await ready();
     if (stop()) return;
     const ok = verified;
-    const missing = new Set([...live].filter((id) => !ok.has(id)));
-    host.finish(plan, ok, missing);
-    if (missing.size) {
+    const unsent = new Set([...live].filter((id) => plan.unsent?.has(id)));
+    const missing = new Set(
+      [...live].filter(
+        (id) => !ok.has(id) && (plan.mode === "add" || !unsent.has(id)),
+      ),
+    );
+    host.finish(plan, ok, missing, unsent);
+    if (unsent.size) {
+      host.status({
+        problem: true,
+        text:
+          (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
+          ok.size +
+          " 張。" +
+          unsent.size +
+          " 張未送出解除，請核對目標後再處理來源。" +
+          (missing.size ? missing.size + " 張仍無法確認。" + reason : "") +
+          " 技術原因　" +
+          job.cause,
+      });
+    } else if (missing.size) {
       host.status({
         problem: true,
         text:

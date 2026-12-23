@@ -12,9 +12,14 @@ mod quota;
 use quota::pace;
 pub use quota::used;
 pub type Result<T> = std::result::Result<T, String>;
+pub const REMOVE_BATCH: usize = 50;
 fn needed(mode: &str, count: usize) -> usize {
     let adds = if mode == "remove" { 0 } else { count };
-    adds + if mode == "add" { 0 } else { count.div_ceil(50) }
+    adds + if mode == "add" {
+        0
+    } else {
+        count.div_ceil(REMOVE_BATCH)
+    }
 }
 pub struct Api {
     http: Client,
@@ -592,11 +597,11 @@ impl AlbumProgress {
 // Short consistency delays are common. Bound foreground retries by both
 // request count and attempts. A longer wait belongs to the background queue.
 fn confirm_read(mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
-    for attempt in 0..3 {
+    for attempt in 0..2 {
         let (result, calls) = read(attempt);
         match result {
             Err(reason)
-                if attempt < 2
+                if attempt == 0
                     && calls < 4
                     && (reason.starts_with("目標仍有")
                         || reason.starts_with("來源仍列出")
@@ -721,8 +726,9 @@ fn perform(
             .map_err(|e| format!("目標尚未核實，未解除來源。{e} 未重送變更。"))?;
     }
     if mode != "add" {
-        for (i, part) in ids.chunks(50).enumerate() {
-            send(Step::Remove, part).map_err(|e| format!("已收到 {} 張解除的回應。{e}", i * 50))?;
+        for (i, part) in ids.chunks(REMOVE_BATCH).enumerate() {
+            send(Step::Remove, part)
+                .map_err(|e| format!("已收到 {} 張解除的回應。{e}", i * REMOVE_BATCH))?;
         }
         send(Step::Source, ids)
             .map_err(|e| format!("Flickr 已接受解除，尚未核實。{e} 未重送變更。"))?;
@@ -900,7 +906,7 @@ mod tests {
         for (msg, calls, expected) in [
             ("Flickr HTTP 429", 1, 1),
             ("目標仍有 2 張未查到。", 5, 1),
-            ("來源仍列出照片 1。", 1, 3),
+            ("來源仍列出照片 1。", 1, 2),
         ] {
             let mut n = 0;
             assert!(confirm_read(|_| {

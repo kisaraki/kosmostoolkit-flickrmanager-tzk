@@ -143,13 +143,7 @@ test("duplicate page auto-repairs without requiring a button or resubmitting a w
   await idle();
   assert.equal(pass, 2);
   assert.equal(h.view.photos.length, 2);
-  assert.deepEqual(h.calls, [
-    "photos",
-    "photos",
-    "refresh",
-    "photos",
-    "photos",
-  ]);
+  assert.deepEqual(h.calls, ["photos", "photos", "photos", "photos"]);
   index.close();
 });
 test("a group refresh only asks for that day, album count drift schedules full rebuild", async () => {
@@ -333,7 +327,7 @@ const detach = {
   ids: new Set(["1"]),
   photos: [photo("1")],
 };
-test("new album with automatic removal waits for catalogue lag and avoids rescanning the source", async (t) => {
+test("verified transfer waits for catalogue lag without rescanning the source or date", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let lists = 0;
   const { index, h } = setup((cmd, a) => {
@@ -370,7 +364,6 @@ test("new album with automatic removal waits for catalogue lag and avoids rescan
     "refresh",
     "refresh",
     "refresh",
-    "reload_day",
   ]);
   index.close();
 });
@@ -390,6 +383,7 @@ test("account-wide day search over budget never commits partial results or flags
   index.open("11");
   t.mock.timers.tick(80);
   await flush();
+  index.sync(["2026-01-02"]); // An explicit day refresh must still run.
   index.verifiedAlbum(detach, detach.ids);
   t.mock.timers.tick(750);
   await flush();
@@ -425,12 +419,50 @@ test("repeated mixed pages stop after three retries and retain verified removals
   }
   assert.ok(h.activity?.pagination && h.activity.error);
   assert.match(h.activity.text, /累計 2 筆/);
-  assert.equal(h.calls.filter((c) => c === "refresh").length, 4);
+  assert.equal(h.calls.filter((c) => c === "refresh").length, 1);
   stale = false;
   index.sync([], true);
   t.mock.timers.tick(100);
   await flush();
   assert.equal(h.activity, null);
   assert.deepEqual(h.view.photos, [photo("2")]);
+  index.close();
+});
+test("album changes coalesce, retain unrelated warm views and skip redundant day searches", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { index, h } = setup((cmd, a) => {
+    if (cmd === "refresh") return [album, { ...album, id: "33", count: 3 }];
+    return [[photo("1")], 1, 1, []];
+  });
+  index.start([album]);
+  for (const src of ["11", ""]) {
+    index.open(src);
+    t.mock.timers.tick(80);
+    await flush();
+  }
+  const change = { ...detach, mode: "add" };
+  index.verifiedAlbum(change, change.ids);
+  index.verifiedAlbum(change, change.ids);
+  t.mock.timers.tick(750);
+  await flush();
+  index.open("11");
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
+  assert.equal(h.view.photos.length, 1);
+  index.close();
+});
+test("unconfirmed album membership does not rebuild all photos", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { index, h } = setup((cmd) =>
+    cmd === "refresh" ? [album] : [[photo("1")], 1, 1, []],
+  );
+  index.open("");
+  t.mock.timers.tick(80);
+  await flush();
+  index.unresolvedAlbum(detach, detach.ids);
+  t.mock.timers.tick(750);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "refresh"]);
   index.close();
 });

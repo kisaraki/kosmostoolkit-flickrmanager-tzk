@@ -28,8 +28,14 @@ export type Mutation =
       leave: boolean;
       automatic: boolean;
       leaving?: Set<string>;
+      affectedAlbums?: Set<string>;
     }
-  | { kind: "uncertain"; ids: Set<string>; error: string };
+  | {
+      kind: "uncertain";
+      ids: Set<string>;
+      error: string;
+      affectedAlbums?: Set<string>;
+    };
 
 export function cameraDay(value: string) {
   const day = value.slice(0, 10);
