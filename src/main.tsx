@@ -18,12 +18,7 @@ import {
   ShieldCheck,
   FolderMinus,
 } from "lucide-react";
-import {
-  resumeCleanup,
-  type CleanupReceipt,
-  type AlbumIntent,
-  type Membership,
-} from "./albumChecks";
+import { type AlbumIntent, type Membership } from "./albumChecks";
 import { AlbumVerifier, type Verification } from "./albumVerifier";
 import { Progress, Result, type Notice } from "./feedback";
 import { Find, Dates, Modal, Cover } from "./shared";
@@ -185,7 +180,6 @@ function Library() {
     [find, setFind] = useState(""),
     [step, confirm] = useState(false);
   const [verification, showVerification] = useState<Verification | null>(null);
-  const [detach, setDetach] = useState(false);
   const [usageError, setUsageError] = useState("");
   const [used, setUsed] = useState(0);
   const special = src === unfiled;
@@ -531,7 +525,6 @@ function Library() {
   }
   function begin(m: string, draft?: Album) {
     notify("");
-    setDetach(false);
     action(m);
     nameAlbum(draft?.title ?? "");
     describe("");
@@ -555,23 +548,12 @@ function Library() {
     : from === "@origins"
       ? [...groupsBySource]
       : [[from, [...selected]]];
-  const showDetach = mode === "add" || (mode === "create" && !draftTarget);
-  const canDetach =
-    showDetach &&
-    autoAlbums.length === 1 &&
-    to !== autoAlbums[0].id &&
-    (!creating || title.trim() !== "自動上傳");
-  const autoSource = canDetach && detach ? autoAlbums[0] : undefined;
   const applying = useRef(false);
   async function apply(removal?: Origins) {
     if (applying.current || busy || (mode === "remove" && !removal?.length))
       return;
     const batchOrigins = removal ?? origins;
     applying.current = true;
-    const sequential = creating && !!autoSource;
-    const release = sequential ? index.holdForAlbumCreation() : undefined;
-    let verificationDone: Promise<void> | undefined;
-    let sourceNotSent = false;
     action("");
     showVerification((current) => (current?.running ? current : null));
     const ids = new Set(
@@ -585,10 +567,10 @@ function Library() {
         keys.map((key) => [key, source] as const),
       ),
     );
-    let plan: AlbumIntent = {
+    const plan: AlbumIntent = {
       photos: chosen.filter((p) => ids.has(p.id)),
-      mode: autoSource ? "move" : mode,
-      from: autoSource?.id ?? (removal ? removal[0][0] : from),
+      mode,
+      from: removal ? removal[0][0] : from,
       fromById,
       to: creating ? "" : to,
       ids,
@@ -601,7 +583,6 @@ function Library() {
       writing: boolean;
     }>();
     let writing = false;
-    let detachedCount = 0;
     onProgress.onmessage = (event) => {
       if (event.created) plan.to = event.created;
       writing ||= event.writing;
@@ -613,13 +594,10 @@ function Library() {
         type Receipt = {
           created: string | null;
           error: string | null;
-          cleanup?: CleanupReceipt | null;
-          retries: number;
         };
         const receipt = await invoke<Receipt>("apply_batch", {
           mode: mode === "create" ? "add" : mode,
           origins: batchOrigins,
-          detachAuto: autoSource?.id ?? null,
           target: creating
             ? { kind: "create", title, description }
             : mode === "remove"
@@ -636,15 +614,6 @@ function Library() {
           setSearch("");
         }
         error = receipt.error ?? undefined;
-        if (autoSource && receipt.cleanup) {
-          detachedCount = receipt.cleanup.matched.length;
-          sourceNotSent =
-            sequential &&
-            receipt.cleanup.target_confirmed &&
-            !receipt.cleanup.attempted;
-          if (error)
-            plan = resumeCleanup(plan, receipt.cleanup, receipt.retries, error);
-        }
       } catch (e) {
         error = String(e);
       } finally {
@@ -666,28 +635,21 @@ function Library() {
         verifier.supersede(ids);
         commitAlbum(plan, ids);
         setNotice({
-          text: autoSource
-            ? (creating ? "已建立「" + title + "」，" : "") +
-              "已核實加入 " +
+          text: removal
+            ? "已核實解除 " +
               ids.size +
-              " 張，其中解除「自動上傳」" +
-              detachedCount +
+              " 張，作業區保留 " +
+              (selected.size - ids.size) +
               " 張。"
-            : removal
-              ? "已核實解除 " +
-                ids.size +
-                " 張，作業區保留 " +
-                (selected.size - ids.size) +
-                " 張。"
-              : creating
-                ? mode === "move"
-                  ? "已核實轉移 " +
-                    ids.size +
-                    " 張照片至新相簿「" +
-                    title +
-                    "」。"
-                  : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
-                : "已核實 " + ids.size + " 張的相簿歸屬變更。",
+            : creating
+              ? mode === "move"
+                ? "已核實轉移 " +
+                  ids.size +
+                  " 張照片至新相簿「" +
+                  title +
+                  "」。"
+                : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
+              : "已核實 " + ids.size + " 張的相簿歸屬變更。",
           success: true,
         });
       } else if (!writing) {
@@ -695,40 +657,11 @@ function Library() {
       } else if (creating && !plan.to) {
         // A name cannot identify the created album. Only reload the catalogue.
         await refresh({ kind: "uncertain", ids: new Set(), error });
-      } else if (sourceNotSent) {
-        verifier.supersede(ids);
-        commitAlbum({ ...plan, mode: "add" }, ids);
-        notify(
-          "已建立「" +
-            title +
-            "」並確認全部照片已加入。未送出解除自動上傳，請勿重複新增。" +
-            error,
-          true,
-        );
       } else {
-        // All target checks for this operation ran inside the serial Rust
-        // gate. Never enqueue another add-only job that could report false success.
-        if (sequential && plan.mode === "add") {
-          verifier.supersede(ids);
-          await refresh({
-            kind: "uncertain",
-            ids,
-            error:
-              "已建立「" +
-              title +
-              "」，但未能確認全部選片。已保留自動上傳歸屬，請勿重複新增。" +
-              error,
-          });
-          return;
-        }
-        verificationDone = verifier.add(plan, error);
+        void verifier.add(plan, error);
       }
     } finally {
       applying.current = false;
-      if (release) {
-        if (verificationDone) void verificationDone.then(release, release);
-        else release();
-      }
     }
   }
   lock.current = !!(
@@ -758,22 +691,13 @@ function Library() {
     origins.some(([source]) => source === to);
   const calls =
     (mode === "remove" ? 0 : selected.size) +
-    (autoSource ? Math.ceil(selected.size / 50) : 0) +
     origins.reduce(
       (sum, [, keys]) => sum + batchCost("remove", keys.length),
       0,
     );
   const minReads =
     (mode === "remove" ? 0 : Math.ceil(selected.size / 500)) +
-    origins.length * 2 +
-    (autoSource
-      ? 2 +
-        Math.min(
-          selected.size,
-          Math.ceil((autoSource.count + (autoSource.videos ?? 0)) / 500),
-        ) *
-          2
-      : 0);
+    origins.length * 2;
   const link = (p: Photo) =>
     void invoke("view_photo", { id: p.id }).catch((e) =>
       notify(String(e), true),
@@ -1664,15 +1588,6 @@ function Library() {
                     <br />
                   </>
                 )}
-                {autoSource && (
-                  <>
-                    <strong>
-                      核實全部加入後，僅解除同時屬於「自動上傳」的照片（來源{" "}
-                      {autoSource.id}）。
-                    </strong>
-                    <br />
-                  </>
-                )}
                 只改變相簿歸屬，保留照片原檔。
                 {mode === "move" ? "讀回核實全數加入目標後，才解除來源。" : ""}
               </p>
@@ -1682,9 +1597,7 @@ function Library() {
                 {Math.max(0, 3000 - used)} 次
                 {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
                 。完成後會同步清單並重新載入相關拍攝日，另計讀取用量。
-                {creating && autoSource
-                  ? "若分頁延遲，將在第一階段補查，逐張查詢每張每輪另計 1 次。全部確認後會自動進入第二階段，請勿重複新增。"
-                  : "若回應延遲，將自動在背景核實，請勿重送變更。"}
+                若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少張數或稍後再試。</strong>
                 )}
@@ -1776,8 +1689,6 @@ function Library() {
                       maxLength={255}
                       onChange={(e) => {
                         nameAlbum(e.target.value);
-                        if (e.target.value.trim() === "自動上傳")
-                          setDetach(false);
                       }}
                     />
                   </label>
@@ -1810,43 +1721,17 @@ function Library() {
                     />
                   )}
                   <p>
-                    {autoSource
+                    {mode === "move"
                       ? "將建立 Flickr 相簿並加入全部 " +
                         selected.size +
-                        " 張照片。其他相簿歸屬不變。"
-                      : mode === "move"
-                        ? "將建立 Flickr 相簿並加入全部 " +
-                          selected.size +
-                          " 張照片。核實全數加入後才解除來源。"
-                        : "將加入全部 " +
-                          selected.size +
-                          " 張已選照片，保留原有相簿歸屬。"}
+                        " 張照片。核實全數加入後才解除來源。"
+                      : "將加入全部 " +
+                        selected.size +
+                        " 張已選照片，保留原有相簿歸屬。"}
                   </p>
                   {albums.some((a) => a.title === title) && (
                     <p className="risk">已有同名相簿，會另外建立一本。</p>
                   )}
-                </>
-              )}
-              {showDetach && (
-                <>
-                  <label className="detach">
-                    <input
-                      type="checkbox"
-                      disabled={!canDetach}
-                      checked={!!autoSource}
-                      onChange={(e) => setDetach(e.target.checked)}
-                    />
-                    移除自動上傳相簿
-                  </label>
-                  <small>
-                    {canDetach
-                      ? creating
-                        ? "新相簿分頁延遲時會自動補查，全部核實後自動比對及解除自動上傳。兩階段結束後才同步，原檔保留。"
-                        : "確認所有照片已加入目標後，才解除這些照片在「自動上傳」的歸屬，保留相簿及原檔。"
-                      : autoAlbums.length !== 1
-                        ? "需有唯一的「自動上傳」相簿。"
-                        : "請選擇其他目標相簿。"}
-                  </small>
                 </>
               )}
               {selected.size > 2900 && (

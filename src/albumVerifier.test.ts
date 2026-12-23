@@ -1,11 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AlbumVerifier, type Verification } from "./albumVerifier";
-import {
-  resumeCleanup,
-  type AlbumIntent,
-  type Membership,
-} from "./albumChecks";
+import { type AlbumIntent, type Membership } from "./albumChecks";
 function plan(count: number, mode = "add"): AlbumIntent {
   const remaining = Array.from({ length: count }, (_, i) => String(i + 1));
   return {
@@ -210,114 +206,4 @@ test("quota waits leave the cursor untouched and do not repeat the notification"
     history.filter((s) => s?.text.includes("保留操作額度")).length,
     1,
   );
-});
-
-test("auto detach keeps prior successes and only retries stale source IDs within four rounds", async () => {
-  const { v, reads, history, results } = create(async () => photo("11", "22"));
-  const p = resumeCleanup(
-    plan(100, "move"),
-    {
-      matched: Array.from({ length: 30 }, (_, i) => String(i + 1)),
-      target_confirmed: true,
-      attempted: 30,
-      pending: ["3", "7"],
-    },
-    0,
-    "stale",
-  );
-  await v.add(p, "stale");
-  assert.deepEqual(reads, ["3", "7", "3", "7"]);
-  assert.equal(results[0].ok.length, 98);
-  assert.deepEqual(results[0].missing, ["3", "7"]);
-  assert.deepEqual(
-    history.flatMap((s) => s?.text.match(/第 (\d+) 輪 · 檢查/)?.slice(1) ?? []),
-    ["3", "3", "4", "4"],
-  );
-});
-test("foreground retries reduce the automatic cleanup budget even with zero background rounds left", async () => {
-  for (const n of [0, 1, 2]) {
-    const { v, reads, results, history } = create(async () =>
-      photo("11", "22"),
-    );
-    await v.add(
-      resumeCleanup(
-        plan(3, "move"),
-        {
-          matched: ["1"],
-          target_confirmed: true,
-          attempted: 1,
-          pending: ["1"],
-        },
-        n,
-        "delayed",
-      ),
-      "",
-    );
-    assert.equal(reads.length, 2 - n);
-    assert.deepEqual(results[0].missing, ["1"]);
-    assert.ok(history.at(-1)?.problem);
-  }
-});
-test("target gate failure checks additions only and reports unsent removal", async () => {
-  const { v, reads, results, history } = create(async () => photo("11", "22"));
-  await v.add(
-    resumeCleanup(
-      plan(3, "move"),
-      {
-        matched: ["1", "3"],
-        target_confirmed: false,
-        attempted: 0,
-        pending: [],
-      },
-      2,
-      "delayed",
-    ),
-    "",
-  );
-  assert.deepEqual(reads, ["1", "2", "3"]);
-  assert.equal(results[0].ok.length, 3);
-  assert.match(history.at(-1)!.text, /2 張未送出解除/);
-  assert.ok(history.at(-1)?.problem);
-});
-test("interrupted source write never retries unsubmitted photos", async () => {
-  const { v, reads, results, history } = create(async () => photo("22"));
-  const p = plan(121, "move");
-  await v.add(
-    resumeCleanup(
-      p,
-      {
-        matched: p.remaining.slice(0, 120),
-        target_confirmed: true,
-        attempted: 50,
-        pending: p.remaining.slice(0, 50),
-      },
-      0,
-      "offline",
-    ),
-    "offline",
-  );
-  assert.equal(reads.length, 50);
-  assert.equal(results[0].ok.length, 51);
-  assert.equal(results[0].missing.length, 70);
-  assert.match(history.at(-1)!.text, /70 張未送出解除/);
-});
-test("a delayed response can resolve without rechecking already verified photos", async () => {
-  const { v, reads, results, history } = create(async () => photo("22"));
-  await v.add(
-    resumeCleanup(
-      plan(255, "move"),
-      {
-        matched: ["53", "54"],
-        target_confirmed: true,
-        attempted: 2,
-        pending: ["54"],
-      },
-      0,
-      "stale",
-    ),
-    "",
-  );
-  assert.deepEqual(reads, ["54"]);
-  assert.equal(results[0].ok.length, 255);
-  assert.equal(history.at(-1)?.success, true);
 });

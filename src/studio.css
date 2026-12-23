@@ -1208,13 +1208,3 @@ kbd {
 .signal.red i {
   background: #ff676f;
 }
-dialog label.detach {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-dialog label.detach input {
-  width: 16px;
-  height: 16px;
-  accent-color: #ff0084;
-}

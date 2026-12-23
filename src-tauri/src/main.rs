@@ -5,7 +5,7 @@ use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
     edits::Info,
     metadata::{Draft, Fields, Preview, Saved},
-    Access, Album, AlbumProgress, Api, AutoCleanup, Photo, Result,
+    Access, Album, AlbumProgress, Api, Photo, Result,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -94,8 +94,6 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
 // state with the result so that a delayed event cannot suppress verification.
 #[derive(serde::Serialize, Debug)]
 struct AlbumReceipt {
-    cleanup: Option<AutoCleanup>,
-    retries: usize,
     created: Option<String>,
     error: Option<String>,
 }
@@ -103,13 +101,9 @@ fn record_album(
     send: impl Fn(AlbumProgress),
     run: impl FnOnce(&dyn Fn(AlbumProgress)) -> Result<()>,
 ) -> Result<AlbumReceipt> {
-    let retries = std::cell::Cell::new(0);
     let writing = std::cell::Cell::new(false);
     let created = std::cell::RefCell::new(None);
     let outcome = run(&|event| {
-        if event.retry {
-            retries.set(retries.get() + 1);
-        }
         if event.writing {
             writing.set(true);
         }
@@ -123,8 +117,6 @@ fn record_album(
         return Err("尚未送出相簿變更。".into());
     }
     Ok(AlbumReceipt {
-        cleanup: None,
-        retries: retries.get(),
         created: created.into_inner(),
         error: outcome.err(),
     })
@@ -293,54 +285,12 @@ fn validate_sources(
     }
     Ok(())
 }
-fn automatic_source<'a>(
-    mode: &str,
-    target: Option<&Destination>,
-    id: &str,
-    index: &'a [Album],
-) -> Result<&'a Album> {
-    let mut autos = index.iter().filter(|a| flickr_core::unfiled::automatic(a));
-    let source = autos.next().ok_or("未找到自動上傳相簿。")?;
-    let other = match target {
-        Some(Destination::Existing { id }) => id != &source.id,
-        Some(Destination::Create { title, .. }) => title.trim() != "自動上傳",
-        None => false,
-    };
-    if mode != "add" || id != source.id || autos.next().is_some() || !other {
-        return Err("請確認唯一的自動上傳來源，並選擇其他目標相簿。".into());
-    }
-    Ok(source)
-}
-// One exclusive library operation. The first closure returns only after
-// Flickr has confirmed the complete target, including its cover.
-fn create_then_cleanup<T>(
-    context: &mut T,
-    state: &mut AutoCleanup,
-    create: impl FnOnce(&mut T) -> Result<()>,
-    compare: impl FnOnce(&mut T) -> Result<Vec<String>>,
-    detach: impl FnOnce(&mut T, &mut AutoCleanup) -> Result<()>,
-) -> Result<()> {
-    create(context)?;
-    state.target_confirmed = true;
-    state.matched = compare(context)?;
-    if !state.matched.is_empty() {
-        detach(context, state)?;
-    }
-    Ok(())
-}
-
-fn phase(report: &dyn Fn(AlbumProgress), number: u8, mut event: AlbumProgress) {
-    event.text = format!("第 {number}/2 階段 · {}", event.text);
-    report(event);
-}
-
 #[tauri::command]
 async fn apply_batch(
     state: tauri::State<'_, Store>,
     mode: String,
     origins: Vec<(String, Vec<String>)>,
     target: Option<Destination>,
-    detach_auto: Option<String>,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<AlbumReceipt> {
@@ -351,66 +301,7 @@ async fn apply_batch(
         }
         lib.basket.extend(ids.iter().cloned());
         let index = lib.index.clone();
-        if let (Some(source), Some(Destination::Create { title, description })) =
-            (&detach_auto, &target)
-        {
-            // Validate the cached ID locally. No source request precedes creation.
-            let album = automatic_source(&mode, target.as_ref(), source, &index)?;
-            let mut state = AutoCleanup::default();
-            let mut receipt = record_album(
-                |event| {
-                    let _ = on_progress.send(event);
-                },
-                |report| {
-                    create_then_cleanup(
-                        lib,
-                        &mut state,
-                        |lib| {
-                            lib.api()?
-                                .create_album(title, description, &ids, true, &|event| {
-                                    phase(report, 1, event)
-                                })?;
-                            if lib.source == SOURCE {
-                                for id in &ids {
-                                    lib.ids.remove(id);
-                                }
-                            }
-                            Ok(())
-                        },
-                        |lib| {
-                            let status = |text| {
-                                phase(
-                                    report,
-                                    2,
-                                    AlbumProgress {
-                                        text,
-                                        created: None,
-                                        writing: false,
-                                        retry: false,
-                                    },
-                                )
-                            };
-                            status("新相簿已核實，正在比對自動上傳…".into());
-                            lib.api()?.automatic_matches(album, &ids, &status)
-                        },
-                        |lib, state| {
-                            lib.api()?
-                                .detach_automatic(album, state, &|event| phase(report, 2, event))?;
-                            if lib.source == *source {
-                                for id in &state.matched {
-                                    lib.ids.remove(id);
-                                }
-                            }
-                            Ok(())
-                        },
-                    )
-                },
-            )?;
-            receipt.cleanup = Some(state);
-            return Ok(receipt);
-        }
-        let mut cleanup = detach_auto.as_ref().map(|_| AutoCleanup::default());
-        let mut receipt = record_album(
+        record_album(
             |event| {
                 let _ = on_progress.send(event);
             },
@@ -420,49 +311,11 @@ async fn apply_batch(
                 } else {
                     ids.len() + ids.len().div_ceil(500)
                 };
-                let mut origins = origins;
-                if let Some(source) = &detach_auto {
-                    let album = automatic_source(&mode, target.as_ref(), source, &index)?;
-                    let matched = lib.api()?.automatic_matches(album, &ids, &|text| {
-                        report(AlbumProgress {
-                            retry: false,
-                            text,
-                            created: None,
-                            writing: false,
-                        })
-                    })?;
-                    if let Some(state) = &mut cleanup {
-                        state.matched.clone_from(&matched);
-                    }
-                    if !matched.is_empty() {
-                        origins.push((source.clone(), matched));
-                    }
-                }
                 let removes: usize = origins
                     .iter()
-                    .map(|(from, part)| {
-                        let reads = if detach_auto.is_some() {
-                            index
-                                .iter()
-                                .find(|a| &a.id == from)
-                                .map(|a| {
-                                    part.len().min(
-                                        a.count.saturating_add(a.videos.unwrap_or(0)).div_ceil(500)
-                                            as usize,
-                                    )
-                                })
-                                .unwrap_or(1)
-                                .max(1)
-                        } else {
-                            1
-                        };
-                        part.len().div_ceil(50) + reads
-                    })
+                    .map(|(_, part)| part.len().div_ceil(50) + 1)
                     .sum();
                 for (from, part) in &origins {
-                    if detach_auto.is_some() {
-                        continue;
-                    }
                     lib.api()?
                         .check_members(from, part, true, &index, "正在檢查來源相簿", report)
                         .map_err(|e| {
@@ -472,8 +325,7 @@ async fn apply_batch(
                             )
                         })?;
                 }
-                if flickr_core::used()? + adds + removes + usize::from(detach_auto.is_some()) > 3000
-                {
+                if flickr_core::used()? + adds + removes > 3000 {
                     return Err("本小時剩餘額度不足，尚未變更。".into());
                 }
                 // Both paths read back every selected ID (including the cover)
@@ -481,13 +333,9 @@ async fn apply_batch(
                 if let Some(destination) = target {
                     let (to, regular) = match destination {
                         Destination::Create { title, description } => {
-                            let id = lib.api()?.create_album(
-                                &title,
-                                &description,
-                                &ids,
-                                false,
-                                report,
-                            )?;
+                            let id = lib
+                                .api()?
+                                .create_album(&title, &description, &ids, report)?;
                             (id, title.trim() != "自動上傳")
                         }
                         Destination::Existing { id } => {
@@ -498,9 +346,6 @@ async fn apply_batch(
                             (id, regular)
                         }
                     };
-                    if let Some(state) = &mut cleanup {
-                        state.target_confirmed = true;
-                    }
                     if lib.source == SOURCE && regular {
                         for id in &ids {
                             lib.ids.remove(id);
@@ -511,22 +356,14 @@ async fn apply_batch(
                     }
                 }
                 for (i, (from, part)) in origins.iter().enumerate() {
-                    if let Some(state) = &mut cleanup {
-                        let album = index
-                            .iter()
-                            .find(|a| a.id == *from)
-                            .ok_or("找不到自動上傳相簿")?;
-                        lib.api()?.detach_automatic(album, state, report)?;
-                    } else {
-                        report(AlbumProgress {
-                            retry: false,
-                            text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
-                            created: None,
-                            writing: false,
-                        });
-                        lib.api()?
-                            .change("remove", from, "", part, &index, report)?;
-                    }
+                    report(AlbumProgress {
+                        retry: false,
+                        text: format!("正在解除來源相簿 {} / {}", i + 1, origins.len()),
+                        created: None,
+                        writing: false,
+                    });
+                    lib.api()?
+                        .change("remove", from, "", part, &index, report)?;
                     if *from == lib.source {
                         for id in part {
                             lib.ids.remove(id);
@@ -535,9 +372,7 @@ async fn apply_batch(
                 }
                 Ok(())
             },
-        )?;
-        receipt.cleanup = cleanup;
-        Ok(receipt)
+        )
     })
     .await
 }
@@ -739,50 +574,6 @@ fn main() {
 mod basket_tests {
     use super::*;
     #[test]
-    fn creation_must_finish_before_even_reading_auto_upload() {
-        for fail in ["create", "compare", "empty", "ok"] {
-            let mut state = AutoCleanup::default();
-            let mut calls = vec![];
-            let result = create_then_cleanup(
-                &mut calls,
-                &mut state,
-                |log| {
-                    log.push("create");
-                    if fail == "create" {
-                        Err("failed".into())
-                    } else {
-                        Ok(())
-                    }
-                },
-                |log| {
-                    log.push("compare");
-                    match fail {
-                        "compare" => Err("offline".into()),
-                        "empty" => Ok(vec![]),
-                        _ => Ok(vec!["7".into()]),
-                    }
-                },
-                |log, state| {
-                    assert!(state.target_confirmed);
-                    assert_eq!(state.matched, ["7"]);
-                    log.push("detach");
-                    Ok(())
-                },
-            );
-            assert_eq!(state.target_confirmed, fail != "create");
-            assert_eq!(result.is_ok(), matches!(fail, "ok" | "empty"));
-            assert_eq!(
-                calls,
-                match fail {
-                    "create" => vec!["create"],
-                    "ok" => vec!["create", "compare", "detach"],
-                    _ => vec!["create", "compare"],
-                }
-            );
-        }
-    }
-
-    #[test]
     fn receipt_distinguishes_preflight_and_write_failures_without_progress_delivery() {
         let before = record_album(|_| {}, |_| Err("preflight".into()));
         assert_eq!(before.unwrap_err(), "preflight");
@@ -805,32 +596,30 @@ mod basket_tests {
             },
         )
         .unwrap();
-        assert_eq!(after.retries, 1);
         assert_eq!(after.created.as_deref(), Some("33"));
         assert_eq!(after.error.as_deref(), Some("delayed"));
     }
     #[test]
-    fn auto_cleanup_needs_unique_source_and_different_destination() {
-        let a = Album {
-            id: "11".into(),
-            title: "自動上傳".into(),
-            count: 1,
-            videos: Some(0),
-        };
-        let other = Destination::Existing { id: "22".into() };
-        let same = Destination::Existing { id: a.id.clone() };
-        let one = std::slice::from_ref(&a);
-        let create = |title: &str| Destination::Create {
-            title: title.into(),
-            description: String::new(),
-        };
-        assert!(automatic_source("add", Some(&create("旅行")), "11", one).is_ok());
-        assert!(automatic_source("add", Some(&create(" 自動上傳 ")), "11", one).is_err());
-        assert!(automatic_source("add", Some(&other), "11", one).is_ok());
-        assert!(automatic_source("move", Some(&other), "11", one).is_err());
-        assert!(automatic_source("add", Some(&same), "11", one).is_err());
-        assert!(automatic_source("add", Some(&other), "22", one).is_err());
-        assert!(automatic_source("add", Some(&other), "11", &[a.clone(), a]).is_err());
+    fn adding_to_existing_or_new_album_forbids_removing_any_source() {
+        let albums = HashSet::from(["11".into(), "22".into()]);
+        let ids = vec!["1".into()];
+        for target in [
+            Destination::Existing { id: "22".into() },
+            Destination::Create {
+                title: "旅行".into(),
+                description: String::new(),
+            },
+        ] {
+            assert!(validate_sources("add", Some(&target), &ids, &[], &albums).is_ok());
+            assert!(validate_sources(
+                "add",
+                Some(&target),
+                &ids,
+                &[("11".into(), ids.clone())],
+                &albums
+            )
+            .is_err());
+        }
     }
     #[test]
     fn selection_cannot_import_unloaded_ids() {
