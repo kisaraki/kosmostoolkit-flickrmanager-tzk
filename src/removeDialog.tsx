@@ -83,21 +83,21 @@ export function RemoveDialog({
     left >= min &&
     groups.every(([id]) => names.has(id));
   return (
-    <Modal title={"解除相簿 · 作業區 " + snapshot.size + " 張"} close={close}>
+    <Modal title={"解除相簿 · 作業區 " + snapshot.size + " 筆"} close={close}>
       {!ready ? (
         <>
           <p role="status">
-            比對 Flickr 相簿歸屬　{done} / {snapshot.size} 張
+            比對 Flickr 相簿歸屬　{done} / {snapshot.size} 筆
           </p>
           <progress max={snapshot.size} value={done} />
           <p>
             最多使用 {snapshot.size} 次 Flickr
-            查詢。快取有效時直接比對，否則約每秒一張。關閉視窗可停止，不會變更照片。
+            查詢。快取有效時直接比對，否則約每秒一筆。關閉視窗可停止，不會變更選片。
           </p>
           {error && (
             <Problem
               reason={error}
-              summary="來源比對未完成，尚未解除任何照片。請排除原因後繼續比對。"
+              summary="來源比對未完成，尚未解除任何選片。請排除原因後繼續比對。"
             />
           )}
         </>
@@ -105,7 +105,7 @@ export function RemoveDialog({
         <p>
           {union.size
             ? "相簿清單已變動，請關閉並同步後再試。"
-            : "這些照片都沒有相簿歸屬，無需解除。"}
+            : "這些選片都沒有相簿歸屬，無需解除。"}
         </p>
       ) : (
         <>
@@ -117,7 +117,7 @@ export function RemoveDialog({
                 {multiple && <option value="@origins">依作業區各自來源</option>}
                 {options.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} · {union.get(a.id)?.length} 張
+                    {a.title} · {union.get(a.id)?.length} 筆
                   </option>
                 ))}
               </select>
@@ -130,24 +130,24 @@ export function RemoveDialog({
             <>
               <p role="status">
                 <strong>
-                  符合來源 {matched.size} 張，不符合來源{" "}
-                  {snapshot.size - matched.size} 張
+                  符合來源 {matched.size} 筆，不符合來源{" "}
+                  {snapshot.size - matched.size} 筆
                 </strong>
               </p>
               {preview &&
                 groups.map(([id, ids]) => (
                   <p key={id}>
-                    「{names.get(id)}」（{id}）解除 {ids.length} 張
+                    「{names.get(id)}」（{id}）解除 {ids.length} 筆
                   </p>
                 ))}
               <p>
-                只解除符合來源的照片。核實成功後移出作業區，其餘選片保留。照片原檔與其他相簿歸屬不變。
+                只解除符合來源的選片。核實成功後移出作業區，其餘選片保留。原檔與其他相簿歸屬不變。
               </p>
               {[true, false].map((hit) => (
                 <details key={String(hit)} className="manifest">
                   <summary>
                     {hit ? "將解除" : "保留在作業區"} ·{" "}
-                    {hit ? matched.size : snapshot.size - matched.size} 張
+                    {hit ? matched.size : snapshot.size - matched.size} 筆
                   </summary>
                   <div>
                     {[...snapshot]
@@ -178,7 +178,7 @@ export function RemoveDialog({
         </button>
         {error && (
           <button
-            title="接續查詢未完成的照片歸屬"
+            title="接續查詢未完成的選片歸屬"
             onClick={() => {
               fail("");
               retry((n) => n + 1);
@@ -199,14 +199,14 @@ export function RemoveDialog({
           <button
             title={
               preview
-                ? "只解除已比對相符的照片，保留原檔"
-                : "核對來源、符合張數及保留張數"
+                ? "只解除已比對相符的選片，保留原檔"
+                : "核對來源、符合筆數及保留筆數"
             }
             className="cta"
             disabled={!valid}
             onClick={() => (preview ? submit(groups) : confirm(true))}
           >
-            {preview ? "確認解除 " + matched.size + " 張" : "預覽變更"}
+            {preview ? "確認解除 " + matched.size + " 筆" : "預覽變更"}
           </button>
         )}
       </div>

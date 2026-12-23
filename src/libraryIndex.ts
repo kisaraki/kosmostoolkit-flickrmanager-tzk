@@ -513,8 +513,9 @@ export class LibraryIndex {
         return;
       }
       if (album) {
+        const photoCount = this.current.photos.filter((p) => !p.video).length;
         const countsMatch =
-          album.count === this.current.photos.length &&
+          album.count === photoCount &&
           (album.videos == null ||
             this.current.total === album.count + album.videos);
         const gap = this.current.gap;
@@ -547,7 +548,7 @@ export class LibraryIndex {
         // Retry the catalogue alone before requesting every source page.
         if (!countsMatch && this.overlays.size && !this.full && retry < 2)
           throw new CatalogDrift(
-            `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${this.current.photos.length} 張。`,
+            `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${photoCount} 張。`,
           );
         // A persistent stale catalogue should get one actual listing,
         // not send the user back through the same catalogue retry loop.
@@ -761,7 +762,15 @@ export class LibraryIndex {
                 reported: total,
                 received: seen.size,
                 retained,
-                tail: { ids: part.map((p) => p.id), videos, total, pages },
+                tail: {
+                  ids: part.filter((p) => !p.video).map((p) => p.id),
+                  videos: [
+                    ...videos,
+                    ...part.filter((p) => p.video).map((p) => p.id),
+                  ],
+                  total,
+                  pages,
+                },
               }
             : undefined;
           this.display(

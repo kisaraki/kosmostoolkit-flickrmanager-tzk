@@ -150,6 +150,9 @@ impl Scan {
             }
             self.expected = Some((total, pages));
             for id in videos {
+                if self.checking {
+                    self.candidates.remove(&id);
+                }
                 if !self.seen.insert(id) {
                     return Err(CHANGED.into());
                 }
@@ -206,7 +209,7 @@ impl Scan {
         let automatic = self.candidates.len();
         let mut photos = None;
         let status = if !self.contexts.is_empty() {
-            format!("核對自動上傳照片，剩 {} 張", self.contexts.len())
+            format!("核對自動上傳，剩 {} 筆", self.contexts.len())
         } else if let Some(album) = self.sources.front() {
             if self.checking {
                 format!("排除其他相簿，剩 {} 本", self.sources.len())

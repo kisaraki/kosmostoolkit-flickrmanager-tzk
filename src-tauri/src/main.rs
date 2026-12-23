@@ -169,7 +169,7 @@ async fn refresh(state: tauri::State<'_, Store>) -> Result<Vec<Album>> {
 #[tauri::command]
 async fn index_head(state: tauri::State<'_, Store>) -> Result<(u64, Vec<String>)> {
     work(state, |lib| {
-        let head = lib.api()?.inventory_page(1)?;
+        let head = lib.api()?.index_page("", 1)?;
         Ok((head.total, head.photos.into_iter().map(|p| p.id).collect()))
     })
     .await
@@ -483,7 +483,7 @@ async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<
 async fn check_sync(state: tauri::State<'_, Store>, id: String) -> Result<SyncStatus> {
     work(state, move |lib| {
         let api = lib.api()?;
-        let info = api.lookup(&id)?;
+        let info = api.lookup_media(&id)?;
         let (albums, warning) = if info.is_some() {
             match api.sets(&id) {
                 Ok(sets) => (Some(sets), None),

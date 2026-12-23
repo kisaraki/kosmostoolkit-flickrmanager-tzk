@@ -90,6 +90,7 @@ export async function rebuild(week: string, h: Host) {
       const group = list.slice(i, i + 4);
       const results = await Promise.allSettled(
         group.map(async (p) => {
+          if (p.video && !p.thumb) return;
           if (!p.thumb) throw Error("缺少縮圖網址");
           await h.warm(p.thumb);
         }),
@@ -128,6 +129,7 @@ export async function rebuild(week: string, h: Host) {
     if (version !== h.version())
       throw Error("操作期間清單變動，將重新核對相簿");
     const key = JSON.stringify([
+      "media",
       week,
       version,
       album.id,
@@ -150,10 +152,13 @@ export async function rebuild(week: string, h: Host) {
         });
         const page = await h.members(album.id, n);
         return [
-          page.ids.map((id) => ({ id })),
+          [
+            ...page.ids.map((id) => ({ id, video: false })),
+            ...page.videos.map((id) => ({ id, video: true })),
+          ],
           page.total,
           page.pages,
-          page.videos,
+          [],
         ];
       }).catch((error: unknown) => {
         if (error instanceof ShortTail) return null;
@@ -164,7 +169,11 @@ export async function rebuild(week: string, h: Host) {
         continue;
       }
       ids = rows.map((p) => p.id);
-      if (ids.length !== album.count)
+      const count = rows.filter((p) => p.video).length;
+      if (
+        ids.length - count !== album.count ||
+        (album.videos != null && count !== album.videos)
+      )
         throw Error("相簿張數已變動，請同步相簿清單");
       await h.put(key, ids);
     }
@@ -195,6 +204,6 @@ export async function rebuild(week: string, h: Host) {
   h.status({
     done: true,
     text:
-      "本週快取完成 · " + photos.length + " 張，" + albums.length + " 本相簿",
+      "本週快取完成 · " + photos.length + " 筆，" + albums.length + " 本相簿",
   });
 }

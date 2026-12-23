@@ -170,3 +170,20 @@ test("short album tail leaves memberships unpublished, finishes other checkpoint
   assert.equal(records.get("complete"), "w");
   assert.deepEqual(calls, ["A1", "A2", "B1", "A1", "A2"]);
 });
+
+test("mixed inventory warms covers only and publishes video membership", async () => {
+  const { h, all, downloads } = setup(3);
+  h.inventory = () => [
+    all[0],
+    { ...all[1], video: true },
+    { ...all[2], video: true, thumb: "" },
+  ];
+  h.albums = () => [{ id: "A", title: "mix", count: 1, videos: 1 }];
+  h.members = async () => ({ ids: ["0"], videos: ["1"], total: 2, pages: 1 });
+  h.publish = async (p, sets) => {
+    assert.equal(p[1].video, true);
+    assert.deepEqual(sets?.get("1"), ["A"]);
+  };
+  await rebuild("2026-04-06", h);
+  assert.deepEqual([...downloads], ["url0", "url1"]);
+});

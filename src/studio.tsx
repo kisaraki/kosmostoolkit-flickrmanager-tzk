@@ -292,6 +292,7 @@ type StudioProps<T extends Asset> = {
   ranked?: boolean;
   rank?: (i: number) => string;
   caption?: (i: number) => string;
+  photoLocked?: boolean;
   openDetails?: (it: T, i: number) => void;
   onPhotoAction?: (item: T, op: PhotoAction) => void;
   info?: string;
@@ -395,7 +396,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     : !!item && library.flags.has(item.id);
   const flagTitle =
     (flagged ? "取消待複核" : "標為待複核") +
-    (p.batchStrip ? " · " + selected.size + " 張" : "");
+    (p.batchStrip ? " · " + selected.size + " 筆" : "");
   const ratings = p.batchStrip
     ? new Set([...selected].map((id) => options.stars[String(id)] || 0))
     : undefined;
@@ -427,6 +428,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     pop(null);
   }
   function open() {
+    if (item?.video && p.openDetails) return p.openDetails(item, index);
     if (item) change(reviewing ? last.current : "view");
   }
   function pick(n: number, toggle = false, range = false, look = false) {
@@ -735,7 +737,11 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             <span>{modeInfo}</span>
             <ChevronRight size={13} />
             <strong title={p.title}>{p.title}</strong>
-            {!p.hideCount && <small>{items.length.toLocaleString()} 張</small>}
+            {!p.hideCount && (
+              <small>
+                {items.length.toLocaleString()} {local ? "張" : "筆"}
+              </small>
+            )}
             <div className="grow" />
             {ranked ? (
               <span className="badge">{p.info} · 評審排名</span>
@@ -801,7 +807,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <input
                       disabled={busy}
                       aria-label="搜尋相片檔名"
-                      placeholder={local ? "搜尋檔名" : "搜尋照片標題"}
+                      placeholder={local ? "搜尋檔名" : "搜尋標題"}
                       value={options.text}
                       onChange={(e) => alter({ text: e.target.value })}
                     />
@@ -878,7 +884,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           ) : !items.length ? (
             <div className="empty">
               <Search size={32} />
-              <strong>沒有符合條件的照片</strong>
+              <strong>沒有符合條件的項目</strong>
               {ranked ? (
                 <button
                   title="取消篩選並查看所有評審結果"
@@ -1029,14 +1035,21 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       aria-label={name}
                       onClick={(e) => click(n, e)}
                       onDoubleClick={() => {
-                        if (!busy) change("view");
+                        if (busy) return;
+                        if (it.video && p.openDetails) p.openDetails(it, n);
+                        else change("view");
                       }}
                       onContextMenu={(e) => context(e, n)}
                     >
                       <button
-                        title={name + " · 雙擊看單張，右鍵開啟操作選單"}
+                        title={
+                          name +
+                          (it.video
+                            ? " · 雙擊在 Flickr 播放影片"
+                            : " · 雙擊看單張，右鍵開啟操作選單")
+                        }
                         className="photo"
-                        aria-label={name}
+                        aria-label={it.video ? "影片 · " + name : name}
                         aria-pressed={checked}
                         disabled={busy}
                         onFocus={() => {
@@ -1049,6 +1062,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         }}
                       >
                         <Thumb src={p.image(it)} name={name} />
+                        {it.video && (
+                          <span className="video-label">▶ 影片</span>
+                        )}
                       </button>
                       {mode === "grid" && (
                         <span className="serial">
@@ -1060,7 +1076,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           title={
                             checked
                               ? "取消選取，保留原檔"
-                              : "將這張照片加入選取"
+                              : "將這個項目加入選取"
                           }
                           className="tick"
                           disabled={busy}
@@ -1225,10 +1241,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <button
                       className="navigator"
                       onContextMenu={(e) => context(e, index)}
-                      title="切換單張檢視"
+                      title={item.video ? "在 Flickr 播放影片" : "切換單張檢視"}
                       onClick={open}
                     >
                       <Thumb src={thumb} name={label} />
+                      {item.video && (
+                        <span className="video-label">▶ 在 Flickr 播放</span>
+                      )}
                     </button>
                     {local && thumb && <Histogram src={thumb} />}
                     <div className="filename" title={label}>
@@ -1241,13 +1260,17 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             key={op}
                             className={op === "delete" ? "danger" : ""}
                             disabled={
-                              busy || (!!p.batchStrip && !selected.size)
+                              busy ||
+                              p.photoLocked ||
+                              (!!p.batchStrip && !selected.size)
                             }
                             title={
-                              actionNames[op] +
-                              (p.batchStrip
-                                ? " · 作業區 " + selected.size + " 張"
-                                : "")
+                              p.photoLocked
+                                ? "請先移出作業區內的影片"
+                                : actionNames[op] +
+                                  (p.batchStrip
+                                    ? " · 作業區 " + selected.size + " 筆"
+                                    : "")
                             }
                             aria-label={actionNames[op]}
                             onClick={() => p.onPhotoAction?.(item, op)}
@@ -1405,7 +1428,14 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             style={{ left: menu.x, top: menu.y }}
             onClick={() => pop(null)}
           >
-            <button title="切換單張及瀏覽畫面（Enter）" onClick={open}>
+            <button
+              title={
+                item?.video
+                  ? "在 Flickr 播放影片（Enter）"
+                  : "切換單張及瀏覽畫面（Enter）"
+              }
+              onClick={open}
+            >
               {reviewing ? "回到瀏覽" : "單張檢視"}
               <kbd>Enter</kbd>
             </button>
@@ -1450,20 +1480,24 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             {p.onPhotoAction &&
               photoCommands.map(([op, Icon, , key]) => (
                 <button
-                  title={actionNames[op] + " · 請核對作業區範圍"}
+                  title={
+                    p.photoLocked
+                      ? "請先移出作業區內的影片"
+                      : actionNames[op] + " · 請核對作業區範圍"
+                  }
                   key={op}
                   className={
                     op === "rename"
                       ? "photo-command"
                       : "photo-item" + (op === "delete" ? " danger" : "")
                   }
-                  disabled={!!p.batchStrip && !selected.size}
+                  disabled={p.photoLocked || (!!p.batchStrip && !selected.size)}
                   onClick={() => p.onPhotoAction?.(item, op)}
                 >
                   <span>
                     <Icon size={14} />
                     {actionNames[op]}
-                    {p.batchStrip ? " · " + selected.size + " 張" : ""}…
+                    {p.batchStrip ? " · " + selected.size + " 筆" : ""}…
                   </span>
                   <kbd>{key}</kbd>
                 </button>
@@ -1471,11 +1505,19 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             {p.openDetails && (
               <button
                 title={
-                  local ? "查看這張照片的評分細節" : "在瀏覽器查看這張照片"
+                  local
+                    ? "查看這張照片的評分細節"
+                    : item.video
+                      ? "使用瀏覽器播放影片"
+                      : "在瀏覽器查看這張照片"
                 }
                 onClick={() => p.openDetails?.(item, index)}
               >
-                {local ? "評分明細" : "在 Flickr 開啟"}
+                {local
+                  ? "評分明細"
+                  : item.video
+                    ? "在 Flickr 播放影片"
+                    : "在 Flickr 開啟"}
               </button>
             )}
             <Rating disabled={emptyBasket} value={ratingValue} change={rate} />

@@ -16,8 +16,9 @@ impl Reader for Mock {
             photos: items
                 .iter()
                 .copied()
-                .filter(|id| !self.videos.contains(id))
+                .filter(|id| !ids_only || !self.videos.contains(id))
                 .map(|id| Photo {
+                    video: self.videos.contains(id),
                     album: None,
                     id: id.to_string(),
                     title: String::new(),
@@ -30,7 +31,7 @@ impl Reader for Mock {
             videos: items
                 .iter()
                 .copied()
-                .filter(|id| self.videos.contains(id))
+                .filter(|id| ids_only && self.videos.contains(id))
                 .map(String::from)
                 .collect(),
             total: list.iter().map(|v| v.len() as u64).sum(),
@@ -78,23 +79,21 @@ fn explicit_auto_membership_overrides_not_in_set_and_still_checks_other_albums()
     );
 }
 #[test]
-fn mixed_media_pages_check_every_id_but_count_only_photos() {
+fn mixed_media_pages_include_videos_and_exclude_other_albums() {
     let mut m = Mock::default();
     m.videos.extend(["31", "32", "33"]);
     m.albums.insert("".into(), vec![vec!["31"], vec!["1"]]);
     m.albums
         .insert("7".into(), vec![vec!["2", "32"], vec!["3"]]);
-    m.albums.insert("8".into(), vec![vec!["33", "2"]]);
+    m.albums.insert("8".into(), vec![vec!["33", "2", "32"]]);
     let albums = [album("7", "自動上傳"), album("8", "其他")];
     let r = finish(&mut Scan::new(&albums), &mut m).unwrap();
-    assert_eq!((r.plain, r.automatic), (1, 1));
+    assert_eq!((r.plain, r.automatic), (2, 1));
+    let rows = r.photos.unwrap();
+    assert!(rows.iter().any(|p| p.video && p.id == "31"));
     assert_eq!(
-        r.photos
-            .unwrap()
-            .iter()
-            .map(|p| p.id.as_str())
-            .collect::<Vec<_>>(),
-        ["1", "3"]
+        rows.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["1", "3", "31"]
     );
     m.albums
         .insert("7".into(), vec![vec!["2", "32"], vec!["32"]]);
@@ -175,6 +174,7 @@ fn upload_order_is_identical_above_and_below_parallel_threshold() {
         let mut rows: Vec<_> = (0..n)
             .rev()
             .map(|i| Photo {
+                video: false,
                 album: None,
                 id: i.to_string(),
                 title: String::new(),

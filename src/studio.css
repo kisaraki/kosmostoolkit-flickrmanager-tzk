@@ -1214,3 +1214,29 @@ kbd {
 .signal.red i {
   background: #ff676f;
 }
+
+.media-filter {
+  margin: 4px 10px 6px;
+  width: calc(100% - 20px);
+}
+.grid .photo, .navigator {
+  position: relative;
+}
+.video-label {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(12, 14, 19, 0.88);
+  color: white;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.grid.list .video-label {
+  bottom: 0;
+  padding: 0 3px;
+}

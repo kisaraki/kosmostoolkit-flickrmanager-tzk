@@ -91,7 +91,7 @@ export async function verifyPages(
         throw Error(
           `相簿分頁筆數不符。第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
         );
-      for (const id of row.ids) wanted.delete(id);
+      for (const id of [...row.ids, ...row.videos]) wanted.delete(id);
       if (positive && !wanted.size) break;
     }
     for (const id of ids) {

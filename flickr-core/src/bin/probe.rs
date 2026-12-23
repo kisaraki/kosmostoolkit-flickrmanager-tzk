@@ -37,20 +37,21 @@ impl Reader for Audit {
     fn page(&mut self, album: &str, page: u64, ids_only: bool) -> Result<Page> {
         let p = read(|| self.api.page(album, page, ids_only))?;
         let target = if album.is_empty() {
-            self.plain_videos += p.videos.len();
+            self.plain_videos += p.videos.len() + p.photos.iter().filter(|p| p.video).count();
             &mut self.plain
         } else if self.auto_ids.contains(album) {
-            self.auto_videos += p.videos.len();
+            self.auto_videos += p.videos.len() + p.photos.iter().filter(|p| p.video).count();
             &mut self.auto
         } else {
             &mut self.ordinary
         };
+        target.extend(p.videos.iter().cloned());
         target.extend(p.photos.iter().map(|photo| photo.id.clone()));
         if ids_only && page >= p.pages {
             self.checked.insert(album.to_owned());
         } else if !ids_only && page >= p.pages {
             println!(
-                "source={} total={} pages={} distinct_photos={} videos={}",
+                "source={} total={} pages={} distinct_media={} videos={}",
                 if album.is_empty() {
                     "getNotInSet"
                 } else {
@@ -96,15 +97,15 @@ fn verify_inventory(audit: &mut Audit) -> Result<()> {
             println!("inventory_page={page}/{}", p.pages);
         }
         if page >= p.pages {
-            if photos.len() + videos.len() != p.total as usize
-                || !photos.is_disjoint(&videos)
-                || !audit.auto.is_subset(&photos)
-                || !audit.ordinary.is_subset(&photos)
-            {
+            if photos.len() + videos.len() != p.total as usize || !photos.is_disjoint(&videos) {
+                return Err("圖庫媒體筆數不一致。".into());
+            }
+            photos.extend(videos.iter().cloned());
+            if !audit.auto.is_subset(&photos) || !audit.ordinary.is_subset(&photos) {
                 return Err("圖庫與相簿內容不一致。".into());
             }
             println!(
-                "all_photos={} all_videos={} ordinary_union={}",
+                "all_media={} all_videos={} ordinary_union={}",
                 photos.len(),
                 videos.len(),
                 audit.ordinary.len()
@@ -247,7 +248,7 @@ fn main() -> Result<()> {
         let mut dates = 0;
         let mut present = 0;
         for p in photos.iter().take(5) {
-            if let Some(info) = api.lookup(&p.id)? {
+            if let Some(info) = api.lookup_media(&p.id)? {
                 present += 1;
                 titles += usize::from(info.title == p.title);
                 dates += usize::from(info.date == p.date);
@@ -286,7 +287,8 @@ fn main() -> Result<()> {
                     {
                         return Err("相簿分頁已變動。".into());
                     }
-                    videos += current.videos.len();
+                    videos +=
+                        current.videos.len() + current.photos.iter().filter(|p| p.video).count();
                 }
                 println!(
                     "auto_distinct={} photos={} videos={videos}",
@@ -300,7 +302,7 @@ fn main() -> Result<()> {
             .filter(|s| s != "--count-media")
             .enumerate()
         {
-            let info = api.lookup(&id)?;
+            let info = api.lookup_media(&id)?;
             println!(
                 "specified_index={index} visible={} listed_first_page={}",
                 info.is_some(),
@@ -315,7 +317,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("--photo-check") {
-        let p = photos.first().ok_or("第一頁沒有照片。")?;
+        let p = photos.iter().find(|p| !p.video).ok_or("第一頁沒有照片。")?;
         let info = api.check_photo_source(&p.id)?;
         println!("verified_owner=true matching_original=true title_matches={} supported_format={} stable_revision={} read_only={} downloads=0 writes=0 calls={}",p.title==info.title,matches!(info.format.as_str(),"jpg"|"jpeg"|"png"),info.revision==api.info(&p.id)?.revision,api.access()==flickr_core::Access::Read,api.calls);
         return Ok(());

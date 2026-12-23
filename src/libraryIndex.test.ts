@@ -827,3 +827,31 @@ test("cold start uses actual pages, including full last pages, single pages and 
     index.close();
   }
 });
+
+test("ordered mixed rows count once and match the album catalogue on sync", async () => {
+  const entries = [
+    photo("1", "2026-01-03"),
+    { ...photo("2"), video: true, album: undefined },
+  ];
+  const mixed = { ...album, videos: 1 };
+  const { h, index, idle } = setup((cmd, a) => {
+    if (cmd === "refresh") return [mixed];
+    if (cmd === "reload_day") {
+      assert.deepEqual(a.scope, ["2"]);
+      return [[entries[1]], 1, 1, 1];
+    }
+    return [[entries[a.page === 1 ? 0 : 1]], 2, 2, []];
+  });
+  index.start([mixed]);
+  await idle();
+  index.open("11");
+  await idle();
+  assert.equal(h.view.total, 2);
+  assert.deepEqual(h.view.photos, entries);
+  h.calls.length = 0;
+  index.sync(["2026-01-02"]);
+  await idle();
+  assert.deepEqual(h.calls, ["refresh", "reload_day"]);
+  assert.deepEqual(h.view.photos, entries);
+  index.close();
+});

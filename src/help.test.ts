@@ -40,3 +40,8 @@ test("HELP explains sync, review flags, verification and indexing together", () 
     assert.ok(searchHelp(sections, term).some((s) => s.title.startsWith("10")));
   }
 });
+
+test("HELP covers video playback, filters and batch restrictions", () => {
+  for (const term of ["只看影片", "在 Flickr 播放影片", "影片批次管理"])
+    assert.ok(searchHelp(sections, term).length);
+});

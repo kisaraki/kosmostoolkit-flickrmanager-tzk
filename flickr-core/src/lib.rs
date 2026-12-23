@@ -61,6 +61,7 @@ pub struct Album {
 }
 #[derive(Serialize, Clone)]
 pub struct Photo {
+    pub video: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub album: Option<&'static str>,
     pub id: String,
@@ -265,8 +266,8 @@ impl Api {
                 },
             ),
         ];
-        // Fetch mixed media consistently. Verify the server's full page totals
-        // before excluding video IDs from the virtual album.
+        // Browsing preserves the exact mixed-media order. ID-only reads
+        // distinguish video IDs for album deletion previews.
         let owner = self.user.clone();
         let (method, key) = if album.is_empty() && unfiled {
             ("flickr.photos.getNotInSet", "photos")
@@ -287,7 +288,15 @@ impl Api {
         {
             return Err("無法驗證相簿擁有者".into());
         }
-        self.decode_page(root, total, pages, unfiled || ids_only, ids_only, None)
+        Self::decode_page(
+            &self.user,
+            root,
+            total,
+            pages,
+            unfiled || ids_only,
+            ids_only,
+            None,
+        )
     }
 
     /// Read only the owner's camera-day metadata, without retrieving image bytes.
@@ -300,7 +309,7 @@ impl Api {
             "flickr.photos.search",
             &[
                 ("user_id", "me"),
-                ("media", "photos"),
+                ("media", "all"),
                 ("min_taken_date", &start),
                 ("max_taken_date", &end),
                 ("sort", "date-taken-desc"),
@@ -311,11 +320,11 @@ impl Api {
         )?;
         let root = &v["photos"];
         let (total, pages) = page_count(root, page)?;
-        self.decode_page(root, total, pages, true, false, Some(day))
+        Self::decode_page(&self.user, root, total, pages, true, false, Some(day))
     }
 
     fn decode_page(
-        &self,
+        owner: &str,
         root: &Value,
         total: u64,
         pages: u64,
@@ -332,15 +341,15 @@ impl Api {
         for a in records.into_iter().flatten() {
             let id = txt(&a["id"]);
             check_id(&id)?;
-            if a["media"] == "video" {
+            let video = a["media"] == "video";
+            if video && ids_only {
                 videos.push(id);
                 continue;
             }
-            if day.is_some_and(|d| a["owner"] != self.user || !txt(&a["datetaken"]).starts_with(d))
-            {
+            if day.is_some_and(|d| a["owner"] != owner || !txt(&a["datetaken"]).starts_with(d)) {
                 return Err("日期查詢回傳了其他帳號或日期的資料，已保留原索引。".into());
             }
-            if strict && a["media"] != "photo" {
+            if strict && !video && a["media"] != "photo" {
                 return Err("Flickr 未提供可核對的媒體類型。".into());
             }
             let thumb = if ids_only {
@@ -356,8 +365,9 @@ impl Api {
                         .to_string()
                 })
                 .unwrap_or_default();
-            let link = format!("https://www.flickr.com/photos/{}/{id}/", self.user);
+            let link = format!("https://www.flickr.com/photos/{owner}/{id}/");
             out.push(Photo {
+                video,
                 album: None,
                 id,
                 title: txt(&a["title"]),
@@ -686,17 +696,16 @@ fn verify_members(
         if expected
             .replace((p.total, p.pages))
             .is_some_and(|prev| prev != (p.total, p.pages))
-            || p.videos.into_iter().any(|id| !seen.insert(id))
         {
             return Err("相簿分頁變動或重複。".into());
         }
-        for item in p.photos {
+        for id in p.photos.into_iter().map(|item| item.id).chain(p.videos) {
             if present {
-                pending.remove(item.id.as_str());
-            } else if pending.contains(item.id.as_str()) {
-                return Err(format!("來源仍列出照片 {}。", item.id));
+                pending.remove(id.as_str());
+            } else if pending.contains(id.as_str()) {
+                return Err(format!("來源仍列出項目 {id}。"));
             }
-            if !seen.insert(item.id) {
+            if !seen.insert(id) {
                 return Err("相簿分頁有重複項目。".into());
             }
         }
@@ -1012,11 +1021,39 @@ mod tests {
         assert_eq!(calls, 1);
     }
     #[test]
+    fn video_covers_preserve_order_and_membership_checks_include_videos() {
+        let root = serde_json::json!({"photo":[{"media":"photo","id":"6"},{"media":"video","id":"7","url_n":"https://live.staticflickr.com/1/7_x_n.jpg"},{"media":"photo","id":"8"}]});
+        let page = Api::decode_page("me", &root, 3, 1, true, false, None).unwrap();
+        assert!(page.videos.is_empty());
+        assert_eq!(
+            page.photos
+                .iter()
+                .map(|p| (p.id.as_str(), p.video))
+                .collect::<Vec<_>>(),
+            [("6", false), ("7", true), ("8", false)]
+        );
+        assert_eq!(
+            page.photos[1].thumb,
+            "https://live.staticflickr.com/1/7_x_n.jpg"
+        );
+        let read = |_| Api::decode_page("me", &root, 3, 1, true, true, None);
+        let ids = vec!["7".to_string()];
+        assert!(verify_members(&ids, true, read).is_ok());
+        assert!(verify_members(&ids, false, read).is_err());
+        assert!(verify_members(&ids, true, |_| {
+            let mut p = read(1)?;
+            p.videos.push("6".into());
+            Ok(p)
+        })
+        .is_err());
+    }
+    #[test]
     fn verify_complete_membership() {
         let ids = vec!["7".into()];
         let read = |n: u64| {
             Ok(unfiled::Page {
                 photos: vec![Photo {
+                    video: false,
                     id: (n + 5).to_string(),
                     album: None,
                     title: String::new(),

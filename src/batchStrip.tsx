@@ -5,14 +5,25 @@ import { Modal } from "./shared";
 import { stripRange, type Basket } from "./basket";
 import type { PhotoAction } from "./photoActions";
 import "./batchStrip.css";
+import type { Photo } from "./reload";
 type Props = {
+  photoLocked: boolean;
+  play: (item: Photo) => void;
   basket: Basket;
   label: (key: string) => string;
   busy: boolean;
   drop: (ids: Set<string>) => void;
   run: (op: PhotoAction) => void;
 };
-export function BatchStrip({ basket, label, busy, drop, run }: Props) {
+export function BatchStrip({
+  basket,
+  label,
+  busy,
+  drop,
+  run,
+  play,
+  photoLocked,
+}: Props) {
   const [preview, view] = useState("");
   const picked = basket.get(preview);
   const rows = useMemo(() => [...basket.values()], [basket]);
@@ -132,10 +143,12 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
     >
       <div className="batch-count">
         <strong>膠片批次作業區</strong>
-        <span aria-live="polite">{rows.length.toLocaleString()} 張</span>
+        <span aria-live="polite">
+          {rows.length.toLocaleString()} {photoLocked ? "筆" : "張"}
+        </span>
       </div>
       <button
-        title="向左瀏覽較早加入的照片"
+        title="向左瀏覽較早加入的項目"
         className="plain"
         aria-label="向左捲動作業區"
         disabled={!rows.length}
@@ -145,7 +158,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
       </button>
       <div ref={rail} className="batch-rail">
         {!rows.length && (
-          <small>點選照片加入，可跨相簿累積。再次點選即可移出。</small>
+          <small>點選照片或影片加入，可跨相簿累積。再次點選即可移出。</small>
         )}
         {!!rows.length && (
           <div className="batch-track" style={{ width: rows.length * stride }}>
@@ -158,7 +171,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
                 <button
                   className="batch-preview"
                   aria-pressed={marked.has(p.id)}
-                  aria-label={"選取作業區照片 " + (p.title || p.id)}
+                  aria-label={"選取作業區項目 " + (p.title || p.id)}
                   title={
                     (p.title || p.id) +
                     " · " +
@@ -183,19 +196,22 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
                   ) : (
                     <Images size={16} />
                   )}
-                  <small>{start + i + 1}</small>
+                  <small>
+                    {p.video ? "▶ " : ""}
+                    {start + i + 1}
+                  </small>
                 </button>
                 <button
                   className="batch-drop"
                   disabled={busy}
                   title={
                     marked.has(p.id)
-                      ? "移出選取的 " + marked.size + " 張，保留原檔"
-                      : "移出這一張，保留原檔"
+                      ? "移出選取的 " + marked.size + " 筆，保留原檔"
+                      : "移出這一筆，保留原檔"
                   }
                   aria-label={
                     marked.has(p.id)
-                      ? "移出選取的 " + marked.size + " 張"
+                      ? "移出選取的 " + marked.size + " 筆"
                       : "移出作業區 " + (p.title || p.id)
                   }
                   onClick={() =>
@@ -210,7 +226,7 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
         )}
       </div>
       <button
-        title="向右瀏覽後加入的照片"
+        title="向右瀏覽後加入的項目"
         className="plain"
         aria-label="向右捲動作業區"
         disabled={!rows.length}
@@ -225,10 +241,10 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
             disabled={busy}
             onClick={() => remove(marked)}
           >
-            移出 {marked.size} 張
+            移出 {marked.size} 筆
           </button>
           <button
-            title="取消範圍，保留作業區全部照片（Esc）"
+            title="取消範圍，保留作業區全部選片（Esc）"
             onClick={() => mark(null)}
           >
             取消連選
@@ -237,29 +253,41 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
       ) : (
         <div className="batch-ops">
           <button
-            title="修改作業區照片的 Flickr 標題（F2）"
-            disabled={!rows.length || busy}
+            title={
+              photoLocked
+                ? "請先移出作業區內的影片"
+                : "修改作業區照片的 Flickr 標題（F2）"
+            }
+            disabled={!rows.length || busy || photoLocked}
             onClick={() => run("rename")}
           >
             更名
           </button>
           <button
-            title="逐張編輯原檔的 EXIF，可只保留本機副本"
-            disabled={!rows.length || busy}
+            title={
+              photoLocked
+                ? "請先移出作業區內的影片"
+                : "逐張編輯原檔的 EXIF，可只保留本機副本"
+            }
+            disabled={!rows.length || busy || photoLocked}
             onClick={() => run("exif")}
           >
             EXIF
           </button>
           <button
-            title="核對作業區全部照片後才可永久刪除"
+            title={
+              photoLocked
+                ? "請先移出作業區內的影片"
+                : "核對作業區全部照片後才可永久刪除"
+            }
             className="danger"
-            disabled={!rows.length || busy}
+            disabled={!rows.length || busy || photoLocked}
             onClick={() => run("delete")}
           >
             刪除照片
           </button>
           <button
-            title="清空作業區，不刪除照片"
+            title="清空作業區，不刪除原檔"
             disabled={!rows.length || busy}
             onClick={() => remove(new Set(basket.keys()))}
           >
@@ -282,8 +310,16 @@ export function BatchStrip({ basket, label, busy, drop, run }: Props) {
             </div>
           </div>
           <div className="buttons">
+            {picked.photo.video && (
+              <button
+                title="在瀏覽器開啟影片"
+                onClick={() => play(picked.photo)}
+              >
+                在 Flickr 播放影片
+              </button>
+            )}
             <button
-              title="只取消這張選片，保留原檔"
+              title="只取消這筆選片，保留原檔"
               onClick={() => {
                 remove(new Set([preview]));
               }}

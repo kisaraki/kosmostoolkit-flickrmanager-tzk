@@ -1,4 +1,5 @@
 export type Asset = {
+  video?: boolean;
   id: string | number;
   title: string;
   date: string;

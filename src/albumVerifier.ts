@@ -105,7 +105,7 @@ export class AlbumVerifier {
     };
     this.jobs.push(job);
     if (this.jobs.length === 1 && plan.remaining.length)
-      this.show(job, "準備在背景核實 " + plan.remaining.length + " 張相片…");
+      this.show(job, "準備在背景核實 " + plan.remaining.length + " 筆選片…");
     this.tail = this.tail.then(async () => {
       if (job.controller.signal.aborted) return;
       try {
@@ -140,7 +140,7 @@ export class AlbumVerifier {
     const report = (suffix: string) =>
       this.show(
         job,
-        "背景核實 · " + verified.size + " / " + live.size + " 張　" + suffix,
+        "背景核實 · " + verified.size + " / " + live.size + " 筆　" + suffix,
       );
     const ready = async () => {
       while (!stop() && host.blocked()) await sleep(250);
@@ -202,7 +202,7 @@ export class AlbumVerifier {
           if (this.hidden !== job)
             host.status({
               running: true,
-              text: `逐張核實歸屬 · ${i + 1} / ${pending.length} 張，已確認解除 ${verified.size} 張`,
+              text: `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認解除 ${verified.size} 筆`,
               stopReads: () => {
                 halted = true;
               },
@@ -214,9 +214,9 @@ export class AlbumVerifier {
             !Array.isArray(albums) ||
             !albums.every((a) => typeof a === "string" && a.length > 0)
           )
-            throw Error("照片歸屬回應不完整");
+            throw Error("相簿歸屬回應不完整");
           if (!albums.includes(source)) verified.add(id);
-          else reason = "部分照片仍在來源相簿。";
+          else reason = "部分選片仍在來源相簿。";
         } catch (e) {
           reason = e instanceof Error ? e.message : String(e);
           break;
@@ -283,7 +283,7 @@ export class AlbumVerifier {
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
             this.show(
               job,
-              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 張 · 已確認 ${verified.size} / ${live.size} 張`,
+              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 筆 · 已確認 ${verified.size} / ${live.size} 筆`,
             );
             const row = await host.read(id);
             await ready();
@@ -319,7 +319,7 @@ export class AlbumVerifier {
       if (!pending.length || drift || round >= retryDelay.length) break;
       round++;
       if (!job.rateLimited) {
-        report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 張`);
+        report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 筆`);
         await sleep(retryDelay[round - 1]);
       }
     }
@@ -360,10 +360,10 @@ export class AlbumVerifier {
         text:
           (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
           ok.size +
-          " 張。" +
+          " 筆。" +
           unsent.size +
-          " 張未送出解除，請核對目標後再處理來源。" +
-          (missing.size ? missing.size + " 張仍無法確認。" + reason : "") +
+          " 筆未送出解除，請核對目標後再處理來源。" +
+          (missing.size ? missing.size + " 筆仍無法確認。" + reason : "") +
           " 技術原因　" +
           job.cause,
       });
@@ -380,9 +380,9 @@ export class AlbumVerifier {
           ok.size +
           " / " +
           live.size +
-          " 張。" +
+          " 筆。" +
           missing.size +
-          " 張仍無法確認。" +
+          " 筆仍無法確認。" +
           reason +
           " 已停止查詢，未重送變更。",
       });
@@ -392,7 +392,7 @@ export class AlbumVerifier {
         text:
           (job.manual ? "已核實 " : "已自動核實 ") +
           ok.size +
-          " 張照片的相簿歸屬。",
+          " 筆選片的相簿歸屬。",
       });
     }
   }

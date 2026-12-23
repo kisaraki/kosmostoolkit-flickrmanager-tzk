@@ -156,7 +156,7 @@ test("progress counts the entire round across page boundaries, even when nothing
   assert.deepEqual(reads, [...p.remaining, ...p.remaining]);
   for (const round of [1, 2]) {
     const steps = history.flatMap((entry) => {
-      const match = entry?.text.match(/第 (\d+) 輪 · 檢查 (\d+) \/ (\d+) 張/);
+      const match = entry?.text.match(/第 (\d+) 輪 · 檢查 (\d+) \/ (\d+) 筆/);
       return match && Number(match[1]) === round
         ? [match[2] + "/" + match[3]]
         : [];
@@ -178,7 +178,7 @@ test("thrown reads wait for the next round, including at batch boundaries", asyn
   await v.add(p, "");
   assert.deepEqual(reads, [...p.ids, "4", "20", "21", "45"]);
   assert.equal(results[0].ok.length, 45);
-  assert.ok(history.some((s) => s?.text.includes("第 2 輪 · 檢查 4 / 4 張")));
+  assert.ok(history.some((s) => s?.text.includes("第 2 輪 · 檢查 4 / 4 筆")));
 });
 test("a persistent failure gets at most one attempt per round alongside a mismatch", async () => {
   const { v, reads, results, history } = create(async (id) => {
@@ -199,7 +199,7 @@ test("a change during a read drops old confirmations without restarting the roun
   assert.deepEqual(reads, ["1", "2", "3", "5"]);
   assert.deepEqual(results, [{ ok: ["3", "5"], missing: [] }]);
   assert.ok(
-    history.some((s) => s?.text.includes("檢查 5 / 5 張 · 已確認 1 / 2 張")),
+    history.some((s) => s?.text.includes("檢查 5 / 5 筆 · 已確認 1 / 2 筆")),
   );
 });
 test("quota waits leave the cursor untouched and do not repeat the notification", async () => {
@@ -327,7 +327,7 @@ test("an unattempted removal never causes repeated verification or a successful 
   );
   assert.deepEqual(reads, ["1", "2", "3"]);
   assert.equal(results[0].ok.length, 3);
-  assert.match(history.at(-1)!.text, /3 張未送出解除/);
+  assert.match(history.at(-1)!.text, /3 筆未送出解除/);
   assert.ok(history.at(-1)?.problem);
 });
 test("completed sources and unsent chunks are excluded from follow-up queries", async () => {
@@ -338,7 +338,7 @@ test("completed sources and unsent chunks are excluded from follow-up queries", 
   );
   assert.deepEqual(reads, ["2"]);
   assert.deepEqual(results, [{ ok: ["1", "2"], missing: [] }]);
-  assert.match(history.at(-1)!.text, /1 張未送出解除/);
+  assert.match(history.at(-1)!.text, /1 筆未送出解除/);
 });
 
 test("143 Auto Upload removals with 6334/6403 entries stop after one delayed pass and a manual read can recover", async () => {
@@ -489,4 +489,15 @@ test("individual removal checks keep pending IDs on quota, stop, invalid data an
     assert.equal(history.at(-1)!.directCount, 329);
     assert.equal(calls, ["bad", "offline"].includes(state) ? 2 : 1);
   }
+});
+
+test("a live mixed page confirms both photo and video without per-item calls", async () => {
+  const { v, reads, results } = create(
+    async () => photo(),
+    undefined,
+    async () => ({ ...pageOf(["1"], 2), videos: ["2"] }),
+  );
+  await v.add(indexed(2), "delayed");
+  assert.deepEqual(reads, []);
+  assert.equal(results[0].ok.length, 2);
 });

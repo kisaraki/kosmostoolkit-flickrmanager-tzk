@@ -20,8 +20,17 @@ pub struct Info {
 }
 
 fn snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
+    if v["photo"]["media"] != "photo" {
+        return Err("影片僅支援相簿管理，無法進行照片編輯或刪除。".into());
+    }
+    media_snapshot(v, id, owner)
+}
+fn media_snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
     let p = &v["photo"];
-    if p["id"] != id || p["owner"]["nsid"] != owner || p["media"] != "photo" {
+    if p["id"] != id
+        || p["owner"]["nsid"] != owner
+        || !matches!(p["media"].as_str(), Some("photo" | "video"))
+    {
         return Err("不是目前帳號的照片，已停止。".into());
     }
     let title = txt(&p["title"]);
@@ -144,6 +153,14 @@ impl Api {
     pub fn info(&mut self, id: &str) -> Result<Info> {
         self.lookup(id)?
             .ok_or_else(|| "Flickr 找不到照片或無權讀取，請重新整理。".into())
+    }
+    // Read-only library verification. All editor and deletion paths keep
+    // using the photo-only snapshot, including before writes.
+    pub fn lookup_media(&mut self, id: &str) -> Result<Option<Info>> {
+        check_id(id)?;
+        self.request_optional("flickr.photos.getInfo", false, &[("photo_id", id)])?
+            .map(|v| media_snapshot(&v, id, &self.user))
+            .transpose()
     }
     pub fn lookup(&mut self, id: &str) -> Result<Option<Info>> {
         Ok(self.version(id)?.map(|(info, _)| info))
@@ -332,6 +349,8 @@ mod tests {
         v["photo"]["title"]["_content"] = json!("新標題");
         assert_ne!(a.revision, snapshot(&v, "7", "me").unwrap().revision);
         v["photo"]["media"] = json!("video");
+        assert!(media_snapshot(&v, "7", "me").is_ok());
+        assert!(media_snapshot(&v, "7", "other").is_err());
         assert!(snapshot(&v, "7", "me").is_err());
         assert_eq!(valid_title(" 新標題 ").unwrap(), "新標題");
         for s in [" ", "a\nb", &"x".repeat(256)] {

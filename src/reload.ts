@@ -3,6 +3,7 @@ import type { CatalogChange } from "./albumAdmin";
 export const UNKNOWN = "日期不詳";
 export const ALL = "*";
 export type Photo = {
+  video?: boolean;
   id: string;
   title: string;
   date: string;

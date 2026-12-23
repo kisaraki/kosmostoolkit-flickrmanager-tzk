@@ -109,12 +109,17 @@ function Library() {
   const [search, setSearch] = useState(""),
     [kind, setKind] = useState<"date" | "uploaded">("date"),
     [range, setRange] = useState(["", ""]);
+  const [media, setMedia] = useState<"all" | "photo" | "video">("all");
   const [basket, setBasket] = useState<Basket>(new Map());
   const [multi, setMulti] = useState<"rename" | "delete" | null>(null);
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
   const catalogue = useMemo(() => albumList(albums, drafts), [albums, drafts]);
+  const hasVideo = useMemo(
+    () => [...basket.values()].some(({ photo }) => photo.video),
+    [basket],
+  );
   const selected = useMemo(() => new Set(basket.keys()), [basket]);
   const groupsBySource = useMemo(() => sources(basket), [basket]);
   function select(ids: Set<string>) {
@@ -129,6 +134,7 @@ function Library() {
     verifier.clear();
     index.close();
     setFrame(emptyFrame());
+    setMedia("all");
     setBasket(new Map());
     setDrafts([]);
     draftKey.current = "";
@@ -141,9 +147,13 @@ function Library() {
   }
   function batchPhotos(op: PhotoAction) {
     if (!session || busy) return;
+    if (hasVideo) {
+      notify("作業區含影片。請先移出影片，再使用更名、EXIF 或刪除照片。");
+      return;
+    }
     const list = [...basket.values()].map((x) => x.photo);
     if (!list.length) {
-      notify("請先將照片加入膠片批次作業區。");
+      notify("請先將選片加入膠片批次作業區。");
       return;
     }
     notify("");
@@ -230,17 +240,33 @@ function Library() {
   const incomplete = loaded < pages || !!frame.gap,
     match = (id: string) => albums.find((a) => a.id === id),
     label = (id: string) =>
-      id === unfiled ? "待處理照片" : match(id)?.title || "所有照片";
+      id === unfiled ? "待處理照片" : match(id)?.title || "所有照片與影片";
   const activeAlbum = match(src);
   const autoAlbums = albums.filter((a) => a.title.trim() === "自動上傳");
   const [preferredDay, pickDay] = useState("");
+  const videoCount = useMemo(
+    () => photos.reduce((n, p) => n + Number(!!p.video), 0),
+    [photos],
+  );
+  const shownMedia = useMemo(
+    () =>
+      media === "all"
+        ? photos
+        : photos.filter((p) => !!p.video === (media === "video")),
+    [media, photos],
+  );
   const grouped = needsGroups(
-    activeAlbum?.count ?? (!src && incomplete ? total : 0),
-    photos.length,
+    activeAlbum
+      ? (media === "video" ? 0 : activeAlbum.count) +
+          (media === "photo" ? 0 : (activeAlbum.videos ?? 0))
+      : !src && incomplete && media === "all"
+        ? total
+        : 0,
+    shownMedia.length,
   );
   const { groups, day, filtered, pending, threads, fallback } = usePhotoView(
     src,
-    photos,
+    shownMedia,
     grouped,
     preferredDay,
     kind,
@@ -250,9 +276,9 @@ function Library() {
   const retained = useMemo(
     () =>
       day && day !== ALL && basket.size
-        ? groupPicks(basket, photos, day)
+        ? groupPicks(basket, shownMedia, day)
         : null,
-    [basket, photos, day],
+    [basket, shownMedia, day],
   );
   const available = useMemo(
     () => new Map(filtered.map((p) => [p.id, p])),
@@ -588,7 +614,7 @@ function Library() {
       removal ? removal.flatMap(([, keys]) => keys) : selected,
     );
     lastId.current = [...ids][0] ?? "";
-    setBusy("批次處理並核對 " + ids.size + " 張，請勿關閉程式");
+    setBusy("批次處理並核對 " + ids.size + " 筆，請勿關閉程式");
     notify("");
     const fromById = new Map(
       batchOrigins.flatMap(([source, keys]) =>
@@ -669,18 +695,18 @@ function Library() {
           text: removal
             ? "已核實解除 " +
               ids.size +
-              " 張，作業區保留 " +
+              " 筆，作業區保留 " +
               (selected.size - ids.size) +
-              " 張。"
+              " 筆。"
             : creating
               ? mode === "move"
                 ? "已核實轉移 " +
                   ids.size +
-                  " 張照片至新相簿「" +
+                  " 筆選片至新相簿「" +
                   title +
                   "」。"
-                : "已核實新增相簿「" + title + "」，共 " + ids.size + " 張。"
-              : "已核實 " + ids.size + " 張的相簿歸屬變更。",
+                : "已核實新增相簿「" + title + "」，共 " + ids.size + " 筆。"
+              : "已核實 " + ids.size + " 筆的相簿歸屬變更。",
           success: true,
         });
       } else if (!writing) {
@@ -758,6 +784,7 @@ function Library() {
   return (
     <>
       <Studio<Photo>
+        photoLocked={hasVideo}
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
         pending={pending}
@@ -768,6 +795,7 @@ function Library() {
         setOptions={setOptions}
         scope={JSON.stringify([
           src,
+          media,
           !!session,
           kind,
           range,
@@ -777,6 +805,8 @@ function Library() {
         batchStrip={
           session ? (
             <BatchStrip
+              play={link}
+              photoLocked={hasVideo}
               basket={basket}
               label={label}
               busy={!!busy}
@@ -805,7 +835,7 @@ function Library() {
             {session ? (
               <>
                 <button
-                  title="用照片 ID 或網址查詢雲端狀態，不重送變更"
+                  title="用照片或影片 ID 或網址查詢雲端狀態，不重送變更"
                   disabled={!!busy}
                   onClick={() => showSync(true)}
                 >
@@ -844,8 +874,23 @@ function Library() {
         left={
           <>
             <div className="sectiontitle">圖庫</div>
+            <select
+              className="media-filter"
+              aria-label="媒體類型"
+              title="只篩選目前清單，不會清除作業區選片"
+              disabled={!session || !!busy}
+              value={media}
+              onChange={(e) => {
+                setMedia(e.target.value as typeof media);
+                changeDay("");
+              }}
+            >
+              <option value="all">全部媒體</option>
+              <option value="photo">只看照片</option>
+              <option value="video">只看影片</option>
+            </select>
             <button
-              title="瀏覽帳號圖庫，包括未加入相簿的照片"
+              title="瀏覽帳號圖庫，包括未加入相簿的照片與影片"
               className={"nav " + (!src ? "current" : "")}
               onClick={() => {
                 notify("");
@@ -854,7 +899,7 @@ function Library() {
               disabled={!session || !!busy}
             >
               <Images size={16} />
-              所有照片
+              所有照片與影片
             </button>
             <button
               className={"nav virtual-album " + (special ? "current" : "")}
@@ -879,7 +924,9 @@ function Library() {
                 >
                   <Folder size={16} />
                   自動上傳{autoAlbums.length > 1 ? " · " + a.id : ""}
-                  <small>{a.count} 張</small>
+                  <small>
+                    {a.count} 張{a.videos ? " · " + a.videos + " 部" : ""}
+                  </small>
                 </button>
               ))
             ) : (
@@ -968,7 +1015,9 @@ function Library() {
                   >
                     <Folder size={15} />
                     <span>{a.title}</span>
-                    <small>{a.count} 張</small>
+                    <small>
+                      {a.count} 張{a.videos ? " · " + a.videos + " 部" : ""}
+                    </small>
                   </button>
                 ),
               )}
@@ -1052,7 +1101,7 @@ function Library() {
                   >
                     {groups.map(([key, n]) => (
                       <option value={key} key={key}>
-                        {key}　·　{n.toLocaleString()} 張
+                        {key}　·　{n.toLocaleString()} 筆
                       </option>
                     ))}
                     <option value={ALL}>全部日期 · 跨日選取</option>
@@ -1098,7 +1147,7 @@ function Library() {
                           day +
                           " 已選的 " +
                           retained.size +
-                          " 張，照片原檔不變。",
+                          " 筆，原檔不變。",
                       });
                     }}
                   >
@@ -1134,7 +1183,7 @@ function Library() {
                 {scanning
                   ? "只讀取相片資訊，完成後才顯示縮圖。"
                   : scan?.photos
-                    ? "目前沒有符合這兩項條件的照片。"
+                    ? "目前沒有符合條件的照片或影片。"
                     : "請查看背景同步狀態。"}
               </p>
             </div>
@@ -1216,22 +1265,18 @@ function Library() {
                   {scan?.photos
                     ? "完全無相簿 " +
                       scan.plain.toLocaleString() +
-                      " 張　·　僅自動上傳 " +
+                      " 筆　·　僅自動上傳 " +
                       scan.automatic.toLocaleString() +
-                      " 張"
+                      " 筆"
                     : "完全無相簿 ＋ 僅「自動上傳」"}
                 </span>
               ) : (
                 <span>
                   {frame.gap?.retained ? "保留原清單" : "已載入"}{" "}
-                  {photos.length.toLocaleString()} 張　／　
-                  {total.toLocaleString()} 筆
-                  {frame.gap
-                    ? "（影片 " + (total - photos.length) + " 部）"
-                    : activeAlbum?.videos != null
-                      ? "（影片 " + activeAlbum.videos + " 部）"
-                      : "（含影片）"}
-                  　·　{frame.gap?.retained ? "本次讀取 " : ""}
+                  {(photos.length - videoCount).toLocaleString()} 張照片、
+                  {videoCount.toLocaleString()} 部影片　／　
+                  {total.toLocaleString()} 筆 　·　
+                  {frame.gap?.retained ? "本次讀取 " : ""}
                   {loaded} / {pages || 1} 頁
                 </span>
               )}
@@ -1338,11 +1383,17 @@ function Library() {
                   {canWrite
                     ? "膠片批次作業區共 " +
                       selected.size +
-                      " 張。解除相簿時只處理符合來源的選片。"
+                      " 筆。解除相簿時只處理符合來源的選片。"
                     : session
                       ? "切換至管理模式後即可編輯相簿。"
                       : "管理模式可批次調整相簿歸屬，保留原始相片。"}
                 </p>
+                {hasVideo && (
+                  <p>
+                    作業區含影片，可整理相簿。移出影片後才能更名、修改 EXIF
+                    或刪除照片。
+                  </p>
+                )}
                 {special && (
                   <p>
                     這是虛擬相簿。加入「自動上傳」以外的相簿後，照片會從這裡移出。
@@ -1355,14 +1406,14 @@ function Library() {
                         !canWrite
                           ? "請先切換到編輯與管理"
                           : !selected.size
-                            ? "請先將照片加入膠片批次作業區"
+                            ? "請先將選片加入膠片批次作業區"
                             : {
                                 add: "加入目標相簿，預設保留原歸屬",
                                 create:
                                   "以作業區選片建立 Flickr 相簿並指定封面",
                                 move: "核實全部加入目標後，才解除原相簿歸屬",
                                 remove:
-                                  "只解除符合來源的照片，保留原檔及其他相簿",
+                                  "只解除符合來源的選片，保留原檔及其他相簿",
                               }[m]
                       }
                       key={m}
@@ -1445,11 +1496,16 @@ function Library() {
         openDetails={link}
         details={(it) => (
           <button
-            title="在瀏覽器查看這張 Flickr 照片"
+            title={
+              it.video
+                ? "在預設瀏覽器開啟 Flickr 播放影片"
+                : "在瀏覽器查看這張 Flickr 照片"
+            }
             className="openlink"
             onClick={() => link(it)}
           >
-            <ExternalLink size={13} />在 Flickr 開啟相片
+            <ExternalLink size={13} />
+            {it.video ? "在 Flickr 播放影片" : "在 Flickr 開啟相片"}
           </button>
         )}
         footer={
@@ -1649,14 +1705,15 @@ function Library() {
       )}
       {mode && mode !== "remove" && (
         <Modal
-          title={actions[mode] + " · " + selected.size + " 張"}
+          title={actions[mode] + " · " + selected.size + " 筆"}
           close={() => action("")}
         >
           <details className="manifest">
-            <summary>膠片批次作業區 · 全部 {chosen.length} 張</summary>
+            <summary>膠片批次作業區 · 全部 {chosen.length} 筆</summary>
             <div>
               {chosen.map((p) => (
                 <span key={p.id}>
+                  {p.video && "▶ 影片 · "}
                   {p.title || "未命名"} · {p.id}　來源{" "}
                   {label(basket.get(p.id)?.source ?? "")}
                 </span>
@@ -1681,7 +1738,7 @@ function Library() {
                     {origins
                       .map(
                         ([id, keys]) =>
-                          label(id) + "（" + id + "）" + keys.length + " 張",
+                          label(id) + "（" + id + "）" + keys.length + " 筆",
                       )
                       .join("、")}
                     <br />
@@ -1693,7 +1750,7 @@ function Library() {
                     <br />
                   </>
                 )}
-                只改變相簿歸屬，保留照片原檔。
+                只改變相簿歸屬，保留原檔。
                 {mode === "move" ? "讀回核實全數加入目標後，才解除來源。" : ""}
               </p>
               <p>
@@ -1704,7 +1761,7 @@ function Library() {
                 。完成後會同步相簿清單，直接更新已核實的歸屬。補查及同步另計讀取用量。
                 若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
-                  <strong>目前額度不足，請減少張數或稍後再試。</strong>
+                  <strong>目前額度不足，請減少選取數量或稍後再試。</strong>
                 )}
               </p>
               <div className="buttons">
@@ -1736,7 +1793,7 @@ function Library() {
                       if (!draftTarget) target("");
                     }}
                   >
-                    <option value="">請選擇所有照片共同的來源相簿</option>
+                    <option value="">請選擇所有選片共同的來源相簿</option>
                     {allKnown && groupsBySource.size > 1 && (
                       <option value="@origins">
                         依作業區各自來源 · {groupsBySource.size} 本相簿
@@ -1746,7 +1803,7 @@ function Library() {
                       .filter((a) => !isDraft(a))
                       .map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.title} · {a.count}
+                          {a.title} · {a.count + (a.videos ?? 0)} 筆
                         </option>
                       ))}
                   </select>
@@ -1777,7 +1834,10 @@ function Library() {
                       <option value="">請選擇</option>
                       {filterAlbums(catalogue, find, origins).map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.title} · {isDraft(a) ? "本機空相簿" : a.count}
+                          {a.title} ·{" "}
+                          {isDraft(a)
+                            ? "本機空相簿"
+                            : a.count + (a.videos ?? 0) + " 筆"}
                         </option>
                       ))}
                     </select>
@@ -1813,6 +1873,7 @@ function Library() {
                     >
                       {chosen.map((p) => (
                         <option key={p.id} value={p.id}>
+                          {p.video && "▶ 影片 · "}
                           {p.title || "未命名"} · {p.id}
                         </option>
                       ))}
@@ -1829,10 +1890,10 @@ function Library() {
                     {mode === "move"
                       ? "將建立 Flickr 相簿並加入全部 " +
                         selected.size +
-                        " 張照片。核實全數加入後才解除來源。"
+                        " 筆選片。核實全數加入後才解除來源。"
                       : "將加入全部 " +
                         selected.size +
-                        " 張已選照片，保留原有相簿歸屬。"}
+                        " 筆選片，保留原有相簿歸屬。"}
                   </p>
                   {albums.some((a) => a.title === title) && (
                     <p className="risk">已有同名相簿，會另外建立一本。</p>
