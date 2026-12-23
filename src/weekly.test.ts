@@ -41,6 +41,7 @@ function setup(n = 4) {
     },
     publish: async (p, sets) => {
       assert.equal(p.length, n);
+      assert.ok(sets);
       assert.deepEqual(sets.get("0"), ["A", "B"]);
       assert.equal(sets.has("3"), false);
     },
@@ -128,4 +129,44 @@ test("changes during browsing and failed storage commits never mark a week compl
   };
   await assert.rejects(rebuild("week", h), /變動/);
   assert.ok(!records.has("complete"));
+});
+test("short album tail leaves memberships unpublished, finishes other checkpoints and resumes just the affected album", async () => {
+  const { h, calls, records } = setup();
+  const statuses: string[] = [];
+  let stale = true;
+  h.status = (s) => statuses.push(s.text);
+  h.albums = () => [
+    { id: "A", title: "自動上傳", count: 502, videos: 0 },
+    { id: "B", title: "B", count: 2, videos: 0 },
+  ];
+  h.members = async (a, n) => {
+    calls.push(a + n);
+    if (a === "B") return { ids: ["0", "1"], videos: [], total: 2, pages: 1 };
+    return {
+      ids:
+        n === 1
+          ? Array.from({ length: 500 }, (_, i) => String(i))
+          : stale
+            ? ["500"]
+            : ["500", "501"],
+      videos: [],
+      total: 502,
+      pages: 2,
+    };
+  };
+  let published = 0;
+  h.publish = async (_, sets) => {
+    published++;
+    if (stale) assert.equal(sets, null);
+    else assert.deepEqual(sets?.get("0"), ["A", "B"]);
+  };
+  await rebuild("w", h);
+  assert.equal(published, 1);
+  assert.equal(records.has("complete"), false);
+  assert.match(statuses.at(-1)!, /下次連線/);
+  stale = false;
+  await rebuild("w", h);
+  assert.equal(published, 2);
+  assert.equal(records.get("complete"), "w");
+  assert.deepEqual(calls, ["A1", "A2", "B1", "A1", "A2"]);
 });

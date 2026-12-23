@@ -587,3 +587,133 @@ test("manual retry of an incomplete multi-page album does not trigger another fu
   assert.ok(h.activity?.pagination && h.activity.error);
   index.close();
 });
+
+test("Auto Upload 6334/6403 shows all 13 pages and probes the tail before a full retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  const rows = Array.from({ length: 6287 }, (_, i) => photo(String(i + 1)));
+  const videos = Array.from({ length: 47 }, (_, i) => "v" + i);
+  const auto = { ...album, title: "自動上傳", count: 6356, videos: 47 };
+  let reported = 6403;
+  const { h, index } = setup((cmd, args) => {
+    if (cmd === "refresh") return [auto];
+    if (cmd === "member_page") {
+      assert.deepEqual(args, { album: "11", page: 13 });
+      return {
+        ids: rows.slice(5953).map((p) => p.id),
+        videos: [],
+        total: reported,
+        pages: 13,
+      };
+    }
+    if (cmd === "photos") {
+      const page = Number(args.page);
+      const part = rows.slice(
+        Math.max(0, (page - 1) * 500 - 47),
+        page * 500 - 47,
+      );
+      return [part, reported, 13, page === 1 ? videos : []];
+    }
+    throw Error("unexpected " + cmd);
+  });
+  index.start([auto]);
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  assert.equal(h.view.loaded, 13);
+  assert.equal(h.view.pages, 13);
+  assert.equal(h.view.total, 6334);
+  assert.equal(h.view.photos.length, 6287);
+  assert.equal(h.view.photos.at(-1)?.id, "6287");
+  assert.equal(h.view.gap?.reported, 6403);
+  assert.equal(h.view.gap?.received, 6334);
+  assert.equal(h.activity, null);
+  assert.equal(index.inventory(), undefined);
+  for (const ms of [2500, 8000, 20000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+  }
+  assert.equal(h.calls.length, 13);
+  t.mock.timers.tick(300000);
+  index.onFocus([]);
+  index.onFocus([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls.slice(13), ["refresh", "member_page"]);
+  assert.equal(h.view.gap?.reported, 6403);
+  assert.equal(h.activity, null);
+  reported = 6334;
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.calls.filter((x) => x === "photos").length, 26);
+  assert.equal(h.view.gap, undefined);
+  assert.equal(h.view.photos.length, 6287);
+  assert.equal(h.activity, null);
+  index.close();
+});
+test("short tail never replaces previously known photos with an incomplete set", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const rows = Array.from({ length: 504 }, (_, i) => photo(String(i)));
+  let short = false;
+  const { h, index } = setup((cmd, a) =>
+    cmd === "refresh"
+      ? [{ ...album, count: 504 }]
+      : [
+          a.page === 1
+            ? rows.slice(0, 500)
+            : rows.slice(500, short ? 502 : 504),
+          504,
+          2,
+          [],
+        ],
+  );
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  short = true;
+  index.sync([], true);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.view.photos.length, 504);
+  assert.ok(h.view.gap?.retained);
+  assert.equal(h.view.gap?.received, 502);
+  assert.equal(h.activity, null);
+  index.close();
+});
+test("short-tail handling never accepts missing earlier pages, mixed or duplicate IDs, overflows, or incomplete account inventory", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Array.from({ length: 500 }, (_, i) => photo(String(i)));
+  for (const problem of [
+    "prefix",
+    "duplicate",
+    "video",
+    "empty",
+    "changed",
+    "excess",
+    "account",
+  ]) {
+    const { h, index } = setup((_, a) =>
+      a.page === 1
+        ? [problem === "prefix" ? first.slice(1) : first, 502, 2, []]
+        : [
+            problem === "empty"
+              ? []
+              : problem === "excess"
+                ? [photo("501"), photo("502"), photo("503")]
+                : [photo(problem === "duplicate" ? "1" : "501")],
+            problem === "changed" ? 503 : 502,
+            2,
+            problem === "video" ? ["1"] : [],
+          ],
+    );
+    index.open(problem === "account" ? "" : "11");
+    for (const ms of [80, 2500, 8000, 20000]) {
+      t.mock.timers.tick(ms);
+      await flush();
+    }
+    assert.ok(h.activity?.error, problem);
+    assert.equal(h.view.gap, undefined);
+    assert.equal(index.inventory(), undefined);
+    index.close();
+  }
+});

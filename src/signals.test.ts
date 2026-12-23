@@ -13,3 +13,16 @@ test("separate index and sync lights track automatic work and manual recovery", 
   assert.equal(signal({ ...sync, error: true }, "index").color, "green");
   assert.equal(signal({ ...sync, error: true }, "sync").color, "red");
 });
+test("an incomplete display has a neutral warning without hiding real errors", () => {
+  for (const kind of ["index", "sync"] as const) {
+    assert.equal(signal(null, kind, true).color, "amber");
+    assert.equal(
+      signal(
+        { rebuilding: true, syncing: true, text: "", error: true },
+        kind,
+        true,
+      ).color,
+      "red",
+    );
+  }
+});

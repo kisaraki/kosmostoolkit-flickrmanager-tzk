@@ -1,6 +1,6 @@
 import type { Photo } from "./reload";
 import type { Album } from "./albumAdmin";
-import type { MemberPage } from "./membershipPages";
+import { shortAlbumTail, type MemberPage } from "./membershipPages";
 
 // Calendar arithmetic in local time, including year boundaries and DST.
 export function monday(date = new Date()) {
@@ -11,7 +11,12 @@ export function monday(date = new Date()) {
     .join("-");
 }
 export type Inventory = [Photo[], number, number, string[]];
-export type CacheStatus = { text: string; error?: boolean; done?: boolean };
+export type CacheStatus = {
+  text: string;
+  error?: boolean;
+  done?: boolean;
+  deferred?: boolean;
+};
 type Host = {
   ready: (api: boolean) => Promise<void>;
   status: (v: CacheStatus) => void;
@@ -25,10 +30,11 @@ type Host = {
   put: (key: string, value: unknown) => Promise<void>;
   publish: (
     photos: Photo[],
-    sets: Map<string, string[]>,
+    sets: Map<string, string[]> | null,
     version: string,
   ) => Promise<void>;
 };
+class ShortTail extends Error {}
 async function collect<T extends { id: string }>(
   read: (n: number) => Promise<[T[], number, number, string[]]>,
 ) {
@@ -36,6 +42,7 @@ async function collect<T extends { id: string }>(
   const seen = new Set<string>();
   let total: number | undefined,
     pages = 1;
+  let fullPrefix = true;
   for (let n = 1; n <= pages; n++) {
     const [part, size, count, videos] = await read(n);
     if (total !== undefined && (total !== size || pages !== Math.max(1, count)))
@@ -46,6 +53,14 @@ async function collect<T extends { id: string }>(
       if (seen.has(id)) throw Error("分頁出現重複項目");
       seen.add(id);
     }
+    const length = part.length + videos.length;
+    if (n < pages && length !== 500) fullPrefix = false;
+    if (
+      n === pages &&
+      fullPrefix &&
+      shortAlbumTail(pages, size, seen.size, length)
+    )
+      throw new ShortTail("清單分頁筆數不符");
     rows.push(...part);
   }
   if (seen.size !== total) throw Error("清單分頁筆數不符");
@@ -107,6 +122,7 @@ export async function rebuild(week: string, h: Host) {
   await thumbnails(photos);
   const memberships = new Map<string, string[]>();
   const albums = h.albums();
+  let deferred = 0;
   for (const [i, album] of albums.entries()) {
     await h.ready(false);
     if (version !== h.version())
@@ -139,7 +155,14 @@ export async function rebuild(week: string, h: Host) {
           page.pages,
           page.videos,
         ];
+      }).catch((error: unknown) => {
+        if (error instanceof ShortTail) return null;
+        throw error;
       });
+      if (!rows) {
+        deferred++;
+        continue;
+      }
       ids = rows.map((p) => p.id);
       if (ids.length !== album.count)
         throw Error("相簿張數已變動，請同步相簿清單");
@@ -156,9 +179,18 @@ export async function rebuild(week: string, h: Host) {
   }
   await h.ready(false);
   if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
-  await h.publish(photos, memberships, version);
+  // One missing album makes negative memberships unsafe for every photo.
+  // Keep thumbnail/basic data and the other albums' resumable checkpoints.
+  await h.publish(photos, deferred ? null : memberships, version);
   if (missing.length) throw Error(missing.length + " 張縮圖未完成");
   if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
+  if (deferred) {
+    h.status({
+      deferred: true,
+      text: `每週快取 · 已保存進度，${deferred} 本相簿筆數待確認，下次連線接續。`,
+    });
+    return;
+  }
   await h.put("complete", week);
   h.status({
     done: true,

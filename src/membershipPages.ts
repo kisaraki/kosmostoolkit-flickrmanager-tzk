@@ -7,6 +7,23 @@ export type MemberPage = {
   total: number;
   pages: number;
 };
+// Only for browsing and deferring cache writes. Never evidence of
+// membership or absence. Call after checking stable page counts and unique IDs.
+export function shortAlbumTail(
+  pages: number,
+  total: number,
+  received: number,
+  lastSize: number,
+) {
+  return (
+    pages > 1 &&
+    Math.ceil(total / 500) === pages &&
+    lastSize > 0 &&
+    received - lastSize === (pages - 1) * 500 &&
+    received < total
+  );
+}
+
 export type ReadMembers = (album: string, page: number) => Promise<MemberPage>;
 
 // Compare the cost of scanning the affected albums with getInfo + getAllContexts.

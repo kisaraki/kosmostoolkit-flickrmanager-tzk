@@ -227,7 +227,7 @@ function Library() {
     };
   }, [!!busy]);
   const [options, setOptions] = useState(initialOptions);
-  const incomplete = loaded < pages,
+  const incomplete = loaded < pages || !!frame.gap,
     match = (id: string) => albums.find((a) => a.id === id),
     label = (id: string) =>
       id === unfiled ? "待處理照片" : match(id)?.title || "所有照片";
@@ -1183,7 +1183,7 @@ function Library() {
                 aria-label="索引與同步狀態"
               >
                 {(["index", "sync"] as const).map((kind) => {
-                  const state = signal(activity, kind);
+                  const state = signal(activity, kind, !!frame.gap);
                   const rebuild = kind === "index";
                   const name = rebuild ? "索引" : "同步";
                   return (
@@ -1223,10 +1223,25 @@ function Library() {
                 <span>
                   已載入 {photos.length.toLocaleString()} 張　／　
                   {total.toLocaleString()} 筆
-                  {activeAlbum?.videos != null
-                    ? "（影片 " + activeAlbum.videos + " 部）"
-                    : "（含影片）"}
+                  {frame.gap
+                    ? "（影片 " + (total - photos.length) + " 部）"
+                    : activeAlbum?.videos != null
+                      ? "（影片 " + activeAlbum.videos + " 部）"
+                      : "（含影片）"}
                   　·　{loaded} / {pages || 1} 頁
+                </span>
+              )}
+              {frame.gap && (
+                <span
+                  className="count-gap"
+                  role="status"
+                  title="各頁的照片與影片 ID 均未重複，最後一頁筆數少於預期。缺少的項目不會視為已解除。"
+                >
+                  {frame.gap.retained ? "保留原清單 · " : ""}
+                  實收 {frame.gap.received.toLocaleString()} 筆，Flickr 回報{" "}
+                  {frame.gap.reported.toLocaleString()} 筆，相差{" "}
+                  {frame.gap.reported - frame.gap.received}{" "}
+                  筆。可繼續瀏覽，無須重試。
                 </span>
               )}
               <PreviewRetry />
@@ -1239,7 +1254,7 @@ function Library() {
                   {cachePaused ? "每週快取已暫停" : weekly.text}
                 </span>
               )}
-              {weekly && !weekly.done && !weekly.error && (
+              {weekly && !weekly.done && !weekly.error && !weekly.deferred && (
                 <button
                   title="只暫停或接續每週背景快取，不影響目前瀏覽"
                   onClick={() => pauseCache((p) => !p)}

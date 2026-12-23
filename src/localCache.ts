@@ -229,7 +229,11 @@ export function weeklyStore(owner: string, week: string, signal: AbortSignal) {
       const value = await download();
       await write([{ key: k, week, value, ...deadline("thumb") }]);
     },
-    async publish(photos: Photo[], sets: Map<string, string[]>, stamp: string) {
+    async publish(
+      photos: Photo[],
+      sets: Map<string, string[]> | null,
+      stamp: string,
+    ) {
       for (let i = 0; i < photos.length; i += 250) {
         if (version() !== stamp) throw Error("快取版本已變動");
         const entries: Entry[] = [];
@@ -241,11 +245,12 @@ export function weeklyStore(owner: string, week: string, signal: AbortSignal) {
             value: photo,
             ...deadline("basic"),
           });
-          entries.push({
-            key: key("sets", photo.id, stamp),
-            value: sets.get(photo.id) ?? [],
-            ...membership,
-          });
+          if (sets)
+            entries.push({
+              key: key("sets", photo.id, stamp),
+              value: sets.get(photo.id) ?? [],
+              ...membership,
+            });
         }
         await write(entries);
       }

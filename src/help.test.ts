@@ -33,6 +33,7 @@ test("HELP explains sync, review flags, verification and indexing together", () 
     "未送出解除",
     "三輪",
     "只重查歸屬",
+    "末頁筆數偏少",
     "逐張查詢",
   ]) {
     assert.ok(searchHelp(sections, term).some((s) => s.title.startsWith("10")));

@@ -1,3 +1,4 @@
+import { shortAlbumTail, type MemberPage } from "./membershipPages";
 import type { AlbumIntent } from "./albumChecks";
 import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
 import { includeAdded } from "./basket";
@@ -24,7 +25,16 @@ type ScanReport = {
   plain: number;
   automatic: number;
 };
+// Display-only evidence. Never feed a short album into membership checks,
+// the account inventory or a destructive preview.
+type CountGap = {
+  reported: number;
+  received: number;
+  tail: MemberPage;
+  retained: boolean;
+};
 export type Frame = {
+  gap?: CountGap;
   src: string;
   photos: Photo[];
   total: number;
@@ -185,6 +195,10 @@ export class LibraryIndex {
     }
     this.display(hit?.view ?? emptyFrame(src));
     this.full = !hit || Date.now() - hit.time >= age;
+    if (this.full && hit?.view.gap) {
+      this.needList = true;
+      this.full = false;
+    }
     if (src === unfiled && this.full) this.needList = true;
     if (this.full || this.needList) this.schedule(80);
     else this.host.status(null);
@@ -471,7 +485,8 @@ export class LibraryIndex {
         list = applyCatalog(list, edit);
       this.pendingCatalog.clear();
       const old = new Map(this.albums.map((a) => [a.id, a]));
-      let changed = false;
+      let changed = false,
+        currentChanged = false;
       for (const a of list) {
         const b = old.get(a.id);
         old.delete(a.id);
@@ -482,6 +497,7 @@ export class LibraryIndex {
           (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
         ) {
           changed = true;
+          if (a.id === src) currentChanged = true;
           this.cache.delete(a.id);
         }
       }
@@ -501,7 +517,28 @@ export class LibraryIndex {
           album.count === this.current.photos.length &&
           (album.videos == null ||
             this.current.total === album.count + album.videos);
+        const gap = this.current.gap;
+        if (gap && !this.full) {
+          // A stale reported total alone must not trigger another full scan.
+          // Recheck the end cheaply, and rescan if the server view changed.
+          if (this.overlays.size || currentChanged) this.full = true;
+          else {
+            const last = await read<MemberPage>("member_page", {
+              album: src,
+              page: gap.tail.pages,
+            });
+            valid();
+            const same = (a: string[], b: string[]) =>
+              a.length === b.length && a.every((id, i) => id === b[i]);
+            this.full =
+              last.pages !== gap.tail.pages ||
+              last.total !== gap.reported ||
+              !same(last.ids, gap.tail.ids) ||
+              !same(last.videos, gap.tail.videos);
+          }
+        }
         matchedProjection =
+          !gap &&
           countsMatch &&
           !!this.overlays.size &&
           !!this.synced &&
@@ -512,7 +549,7 @@ export class LibraryIndex {
           throw new CatalogDrift(
             `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${this.current.photos.length} 張。`,
           );
-        if (!countsMatch) this.full = true;
+        if (!countsMatch && !gap) this.full = true;
       }
       if (special && changed && !this.changedAt) this.full = true;
       if (!src && !this.full && !this.changedAt) {
@@ -654,6 +691,7 @@ export class LibraryIndex {
       const rows: Photo[] = [];
       const progressive = !this.current.loaded;
       let videoCount = 0;
+      let fullPrefix = true;
       let expected: number | undefined,
         pages = 1;
       for (let page = 1; page <= pages; page++) {
@@ -680,14 +718,23 @@ export class LibraryIndex {
             throw new PaginationDrift(`第 ${page} 頁出現重複影片 ID ${id}。`);
           seen.add(id);
         }
-        if (seen.size > total || (page === pages && seen.size !== total)) {
+        const done = page === pages;
+        const length = part.length + videos.length;
+        if (!done && length !== 500) fullPrefix = false;
+        // All earlier pages must be full, unique and from one stable set
+        // of totals. Only tolerate a nonempty short tail of a real album.
+        const short =
+          !!src &&
+          done &&
+          fullPrefix &&
+          shortAlbumTail(pages, total, seen.size, length);
+        if (seen.size > total || (done && seen.size !== total && !short)) {
           const reason = `第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`;
           if (src && this.synced && page > 1) throw new IncompleteAlbum(reason);
           throw new PaginationDrift(reason);
         }
         rows.push(...(await clean(part)).map(keepPreview));
         valid();
-        const done = page === pages;
         if (done || (progressive && (page === 1 || page % 4 === 0))) {
           let photos = host.waiting.size
             ? rows.map((p) => {
@@ -701,16 +748,35 @@ export class LibraryIndex {
               [...this.overlays.values()].filter((p): p is Photo => !!p),
             );
           }
+          const retained =
+            short &&
+            !!this.synced &&
+            this.current.photos.some(
+              (p) => !seen.has(p.id) && !this.overlays.has(p.id),
+            );
+          const gap = short
+            ? {
+                reported: total,
+                received: seen.size,
+                retained,
+                tail: { ids: part.map((p) => p.id), videos, total, pages },
+              }
+            : undefined;
           this.display(
             {
               src,
-              photos,
+              photos: retained ? this.current.photos : photos,
               loaded: page,
               pages,
-              total: Math.max(
-                0,
-                total + photos.length - (seen.size - videoCount),
-              ),
+              ...(gap && { gap }),
+              total: retained
+                ? this.current.total
+                : Math.max(
+                    0,
+                    (short ? seen.size : total) +
+                      photos.length -
+                      (seen.size - videoCount),
+                  ),
               scan: null,
             },
             done,

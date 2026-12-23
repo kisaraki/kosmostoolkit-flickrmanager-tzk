@@ -1205,6 +1205,12 @@ kbd {
   background: #5aaaff;
   box-shadow: 0 0 5px #2975c5;
 }
+.signal.amber i {
+  background: #edbb64;
+}
+.summary .count-gap {
+  color: #efca8f;
+}
 .signal.red i {
   background: #ff676f;
 }
