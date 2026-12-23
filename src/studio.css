@@ -1181,8 +1181,15 @@ kbd {
 .nav.virtual-album.current {
   box-shadow: inset 3px 0 #ff0084;
 }
+.summary .signal-group {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  white-space: nowrap;
+}
 .summary .signal {
-  gap: 5px;
+  gap: 4px;
+  padding-inline: 5px;
   background: #1c1d20;
   color: #e6e7e8;
   opacity: 1;

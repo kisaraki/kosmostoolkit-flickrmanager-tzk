@@ -322,3 +322,115 @@ test("late verification projects against the album that is open now", async () =
   );
   index.close();
 });
+
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+const detach = {
+  mode: "move",
+  from: "11",
+  to: "33",
+  title: "新相簿",
+  remaining: ["1"],
+  ids: new Set(["1"]),
+  photos: [photo("1")],
+};
+test("new album with automatic removal waits for catalogue lag and avoids rescanning the source", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let lists = 0;
+  const { index, h } = setup((cmd, a) => {
+    if (cmd === "refresh")
+      return [
+        { ...album, title: "自動上傳", count: ++lists < 3 ? 3 : 2 },
+        { ...album, id: "33" },
+      ];
+    if (cmd === "reload_day") {
+      assert.deepEqual(a.scope, ["2"]);
+      return [[photo("2")], 1, 1, 1];
+    }
+    return a.page === 1
+      ? [[photo("1"), photo("2")], 3, 2, []]
+      : [[photo("3", "2026-01-03")], 3, 2, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.verifiedAlbum(detach, detach.ids);
+  for (const ms of [750, 2500, 8000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+    assert.deepEqual(
+      h.view.photos.map((p) => p.id),
+      ["2", "3"],
+    );
+    assert.ok(!h.activity?.error);
+  }
+  assert.equal(h.activity, null);
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "refresh",
+    "refresh",
+    "reload_day",
+  ]);
+  index.close();
+});
+test("account-wide day search over budget never commits partial results or flags false drift", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { index, h } = setup((cmd, a) => {
+    if (cmd === "refresh") return [{ ...album, count: 1 }];
+    if (cmd === "reload_day")
+      return [
+        a.page === 1 ? [{ ...photo("2"), title: "partial" }] : [],
+        3,
+        3,
+        1,
+      ];
+    return [[photo(String(a.page))], 2, 2, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.verifiedAlbum(detach, detach.ids);
+  t.mock.timers.tick(750);
+  await flush();
+  assert.equal(h.activity, null);
+  assert.deepEqual(h.view.photos, [photo("2")]);
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "reload_day",
+    "reload_day",
+  ]);
+  index.close();
+});
+test("repeated mixed pages stop after three retries and retain verified removals until recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stale = false;
+  const { index, h } = setup((cmd) => {
+    if (cmd === "refresh") return [album];
+    if (stale) return [[photo("1"), photo("2")], 1, 1, []];
+    return [[photo("1"), photo("2")], 2, 1, []];
+  });
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  stale = true;
+  index.sync([], true); // explicit rebuild already pending
+  index.verifiedAlbum(detach, detach.ids);
+  for (const ms of [750, 2500, 8000, 20000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+    assert.deepEqual(h.view.photos, [photo("2")]);
+  }
+  assert.ok(h.activity?.pagination && h.activity.error);
+  assert.match(h.activity.text, /累計 2 筆/);
+  assert.equal(h.calls.filter((c) => c === "refresh").length, 4);
+  stale = false;
+  index.sync([], true);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.activity, null);
+  assert.deepEqual(h.view.photos, [photo("2")]);
+  index.close();
+});

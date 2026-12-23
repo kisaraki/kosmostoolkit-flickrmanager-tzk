@@ -46,6 +46,7 @@ export type Activity = {
   waiting?: boolean;
   text: string;
   error?: boolean;
+  pagination?: boolean;
   paused?: boolean;
 };
 type Host = {
@@ -60,7 +61,9 @@ type Host = {
 };
 type PhotoPage = [Photo[], number, number, string[]];
 const obsolete = Symbol("obsolete");
-const drift = Symbol("pagination changed");
+class PaginationDrift extends Error {}
+const dayBudget = Symbol("daily search would exceed album cost");
+const retryDelays = [2500, 8000, 20000];
 const age = 120_000;
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -278,17 +281,17 @@ export class LibraryIndex {
       before.loaded < before.pages ||
       change.kind === "uncertain" ||
       (special && rescan) ||
-      (!special && !!days.size && before.pages <= 1);
+      (!special && !!days.size && before.pages <= 1 && !this.overlays.size);
     this.schedule(750);
   }
-  private schedule(ms: number, retry = false) {
+  private schedule(ms: number, retry = 0) {
     this.cancel();
     const ticket = this.epoch;
     this.stopped = false;
     this.syncing = this.needList || this.days.size > 0 || !this.full;
     this.report({
       text: retry
-        ? "清單有變動，稍後自動重試…"
+        ? `Flickr 清單更新中，保留目前畫面，${ms / 1000} 秒後自動重試（${retry}/${retryDelays.length}）。請勿重送變更。`
         : this.full
           ? "背景建立索引…"
           : "背景同步…",
@@ -305,20 +308,24 @@ export class LibraryIndex {
           this.host.status(null);
         } catch (e) {
           if (ticket !== this.epoch || e === obsolete) return;
-          if (
-            (e === drift || /分頁|日期不符|總數變動/.test(String(e))) &&
-            !retry
-          ) {
-            this.full = this.needList = true;
-            this.schedule(2500, true);
+          const pagination =
+            e instanceof PaginationDrift ||
+            /分頁|日期不符|總數變動|日期搜尋結果不完整/.test(String(e));
+          if (pagination && retry < retryDelays.length) {
+            // During write propagation retry the affected days first, without
+            // discarding the verified membership or replaying the mutation.
+            if (!this.changedAt || retry === retryDelays.length - 1)
+              this.full = true;
+            this.needList = true;
+            this.schedule(retryDelays[retry], retry + 1);
             return;
           }
           this.timer = undefined;
           this.stopped = true;
-          const message =
-            e === drift ? "Flickr 分頁仍在變動，已保留現有清單。" : String(e);
+          const message = e instanceof PaginationDrift ? e.message : String(e);
           if (/HTTP 429/.test(message)) this.retryAt = Date.now() + 60_000;
           this.report({
+            pagination,
             text: "背景同步未完成 · " + message,
             error: true,
           });
@@ -371,6 +378,7 @@ export class LibraryIndex {
       await wait(this);
       return result;
     };
+    let matchedProjection = false;
     if (this.needList) {
       let list = await read<Album[]>("refresh");
       valid();
@@ -398,12 +406,24 @@ export class LibraryIndex {
         this.open("");
         return;
       }
-      if (
-        album &&
-        album.count !== this.current.photos.length &&
-        !this.overlays.size
-      )
-        this.full = true;
+      if (album) {
+        const countsMatch =
+          album.count === this.current.photos.length &&
+          (album.videos == null ||
+            this.current.total === album.count + album.videos);
+        matchedProjection =
+          countsMatch &&
+          !!this.overlays.size &&
+          !!this.synced &&
+          this.current.loaded === this.current.pages;
+        // A new album and the source count can propagate at different times.
+        // Retry the catalogue alone before requesting every source page.
+        if (!countsMatch && this.overlays.size && !this.full)
+          throw new PaginationDrift(
+            `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${this.current.photos.length} 張。`,
+          );
+        if (!countsMatch) this.full = true;
+      }
       if (special && changed && !this.changedAt) this.full = true;
       if (!src && !this.full && !this.changedAt) {
         const [count, top] = await read<[number, string[]]>("index_head");
@@ -441,46 +461,57 @@ export class LibraryIndex {
       if (
         !special &&
         (scope.size >= limit || (scope.has(UNKNOWN) && !this.changedAt))
-      )
-        this.full = true;
-      else {
+      ) {
+        if (matchedProjection) this.display(this.current, true);
+        else this.full = true;
+      } else {
         let calls = 0;
         const fresh = await readDays(
           new Set(scope.keys()),
           async (day, page) => {
-            if (++calls > limit) throw drift;
+            if (++calls > limit) throw dayBudget;
             return read<DayPage>("reload_day", {
               day,
               page,
               scope: scope.get(day),
             });
           },
-        );
+        ).catch((error: unknown) => {
+          if (error !== dayBudget) throw error;
+          return null;
+        });
         valid();
-        if (days.has(UNKNOWN)) {
-          for (const p of this.current.photos)
-            if (cameraDay(p.date) === UNKNOWN) fresh.set(p.id, p);
-        }
-        const checked = await clean([...fresh.values()]);
-        valid();
-        const merged = mergeDays(
-          this.current.photos,
-          days,
-          new Map(checked.map((p) => [p.id, p])),
-        );
-        if (merged.missing && !this.changedAt) this.full = true;
-        else
-          this.display(
-            {
-              ...this.current,
-              photos: merged.items,
-              scan: this.current.scan && {
-                ...this.current.scan,
-                photos: merged.items,
-              },
-            },
-            true,
+        // An account-wide day search can exceed the size of this album.
+        // Discard the partial search, not the verified source membership.
+        if (!fresh) {
+          if (matchedProjection) this.display(this.current, true);
+          else this.full = true;
+        } else {
+          if (days.has(UNKNOWN)) {
+            for (const p of this.current.photos)
+              if (cameraDay(p.date) === UNKNOWN) fresh.set(p.id, p);
+          }
+          const checked = await clean([...fresh.values()]);
+          valid();
+          const merged = mergeDays(
+            this.current.photos,
+            days,
+            new Map(checked.map((p) => [p.id, p])),
           );
+          if (merged.missing && !this.changedAt) this.full = true;
+          else
+            this.display(
+              {
+                ...this.current,
+                photos: merged.items,
+                scan: this.current.scan && {
+                  ...this.current.scan,
+                  photos: merged.items,
+                },
+              },
+              true,
+            );
+        }
       }
     }
     if (this.full && special) {
@@ -493,7 +524,9 @@ export class LibraryIndex {
         valid();
         restart = false;
         if (report.photos) {
-          const photos = await clean(report.photos);
+          const photos = await clean(
+            report.photos.filter((p) => this.overlays.get(p.id) !== null),
+          );
           valid();
           this.display(
             {
@@ -527,20 +560,26 @@ export class LibraryIndex {
         });
         valid();
         if (expected !== undefined && (expected !== total || pages !== n))
-          throw drift;
+          throw new PaginationDrift(
+            `第 ${page} 頁的總筆數或頁數已變動（${expected} 筆 / ${pages} 頁 → ${total} 筆 / ${n} 頁）。`,
+          );
         expected = total;
         pages = Math.max(1, n);
         for (const p of part) {
-          if (seen.has(p.id)) throw drift;
+          if (seen.has(p.id))
+            throw new PaginationDrift(`第 ${page} 頁出現重複照片 ID ${p.id}。`);
           seen.add(p.id);
         }
         videoCount += videos.length;
         for (const id of videos) {
-          if (seen.has(id)) throw drift;
+          if (seen.has(id))
+            throw new PaginationDrift(`第 ${page} 頁出現重複影片 ID ${id}。`);
           seen.add(id);
         }
         if (seen.size > total || (page === pages && seen.size !== total))
-          throw drift;
+          throw new PaginationDrift(
+            `第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
+          );
         rows.push(...(await clean(part)));
         valid();
         const done = page === pages;

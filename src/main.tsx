@@ -1165,32 +1165,38 @@ function Library() {
         summary={
           session && (
             <div className="summary scan-summary">
-              {(["index", "sync"] as const).map((kind) => {
-                const state = signal(activity, kind);
-                const rebuild = kind === "index";
-                const name = rebuild ? "索引" : "同步";
-                return (
-                  <button
-                    key={kind}
-                    className={"signal " + state.color}
-                    title={name + " · " + state.text}
-                    aria-label={name + " · " + state.text}
-                    disabled={!!busy || state.color === "blue"}
-                    onClick={() => {
-                      if (rebuild) manageIndex(true);
-                      else void refresh();
-                    }}
-                  >
-                    <i />
-                    {name}
-                    {state.color === "red"
-                      ? rebuild
-                        ? "需重建"
-                        : "需重試"
-                      : ""}
-                  </button>
-                );
-              })}
+              <div
+                className="signal-group"
+                role="group"
+                aria-label="索引與同步狀態"
+              >
+                {(["index", "sync"] as const).map((kind) => {
+                  const state = signal(activity, kind);
+                  const rebuild = kind === "index";
+                  const name = rebuild ? "索引" : "同步";
+                  return (
+                    <button
+                      key={kind}
+                      className={"signal " + state.color}
+                      title={name + " · " + state.text}
+                      aria-label={name + " · " + state.text}
+                      disabled={!!busy || state.color === "blue"}
+                      onClick={() => {
+                        if (rebuild) manageIndex(true);
+                        else void refresh();
+                      }}
+                    >
+                      <i />
+                      {name}
+                      {state.color === "red"
+                        ? rebuild
+                          ? "需重建"
+                          : "需重試"
+                        : ""}
+                    </button>
+                  );
+                })}
+              </div>
               {special ? (
                 <span>
                   {scan?.photos
@@ -1226,7 +1232,11 @@ function Library() {
                   {activity.error ? (
                     <Problem
                       reason={activity.text}
-                      summary="同步未完成。請確認連線與可用額度，再重試同步。"
+                      summary={
+                        activity.pagination
+                          ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
+                          : "同步未完成。請確認連線與可用額度，再重試同步。"
+                      }
                     />
                   ) : (
                     activity.text
