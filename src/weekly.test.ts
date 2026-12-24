@@ -187,3 +187,18 @@ test("mixed inventory warms covers only and publishes video membership", async (
   await rebuild("2026-04-06", h);
   assert.deepEqual([...downloads], ["url0", "url1"]);
 });
+
+test("an unavailable album does not discard the weekly cache or publish false empty memberships", async () => {
+  const { h, records, calls } = setup();
+  const original = h.members;
+  h.members = async (a, n) => {
+    if (a === "A") throw Error("[flickr.photosets.getPhotos:1]");
+    return original(a, n);
+  };
+  h.publish = async (_, sets) => {
+    assert.equal(sets, null);
+  };
+  await rebuild("w", h);
+  assert.deepEqual(calls, ["B"]);
+  assert.equal(records.has("complete"), false);
+});

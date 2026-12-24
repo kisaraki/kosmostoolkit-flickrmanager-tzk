@@ -36,3 +36,26 @@ export function matchingSources(
 export function withoutPicks(basket: Basket, ids: Set<string>) {
   return new Map([...basket].filter(([id]) => !ids.has(id)));
 }
+
+// The live check intentionally bypasses disk cache. Do not let the ordinary
+// source picker default to an unrelated remaining album after a prior detach.
+export function automaticSources(
+  albums: { id: string; title: string }[],
+  live: string[],
+) {
+  const known = albums
+    .filter((a) => a.title.trim() === "自動上傳")
+    .map((a) => a.id);
+  if (!live.length)
+    throw Error(
+      "Flickr 目前未列出自動上傳相簿。無法確認歸屬，請先同步相簿清單。",
+    );
+  const ids = new Set(live);
+  if (
+    ids.size !== live.length ||
+    known.length !== ids.size ||
+    known.some((id) => !ids.has(id))
+  )
+    throw Error("自動上傳相簿 ID 已變動，請關閉視窗並同步。未改用同名相簿。");
+  return ids;
+}

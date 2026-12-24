@@ -13,6 +13,7 @@ use quota::pace;
 pub use quota::used;
 pub type Result<T> = std::result::Result<T, String>;
 pub const REMOVE_BATCH: usize = 50;
+const ALBUM_UNAVAILABLE: &str = "[flickr.photosets.getPhotos:1]";
 fn needed(mode: &str, count: usize) -> usize {
     let adds = if mode == "remove" { 0 } else { count };
     adds + if mode == "add" {
@@ -190,6 +191,10 @@ impl Api {
             (Some("ok"), _, _) | (Some("fail"), "flickr.photosets.addPhoto", Some(3)) => {
                 Ok(Some(v))
             }
+            // A failed read must never be decoded as an empty member list.
+            (Some("fail"), "flickr.photosets.getPhotos", Some(1)) => Err(format!(
+                "{ALBUM_UNAVAILABLE} Flickr 找不到相簿或目前無法讀取。"
+            )),
             (_, _, Some(98 | 99)) => Err("請重新連線並確認授權範圍。".into()),
             (_, _, code) => Err(format!(
                 "Flickr {m} 回應錯誤 {}，已暫停。請重新整理確認結果。",
@@ -280,7 +285,13 @@ impl Api {
             params.push(("photoset_id", album));
             ("flickr.photosets.getPhotos", "photoset")
         };
-        let v = self.get(method, &params)?;
+        let v = self.get(method, &params).map_err(|error| {
+            if !album.is_empty() {
+                format!("{error} 相簿 ID {album}，第 {page} 頁。")
+            } else {
+                error
+            }
+        })?;
         let root = &v[key];
         let (total, pages) = page_count(root, page)?;
         if !album.is_empty()
@@ -511,18 +522,21 @@ impl Api {
         use unfiled::Reader;
         check_id(album)?;
         let stage = "正在檢查來源相簿";
-        let unresolved = if albums
-            .iter()
-            .find(|a| a.id == album)
-            .is_some_and(|a| prefer_contexts(a, ids.len()))
-        {
+        let source = albums.iter().find(|a| a.id == album);
+        let unresolved = if source.is_some_and(|a| prefer_contexts(a, ids.len())) {
             ids.to_vec()
         } else {
-            scan_members(
+            let pages = scan_members(
                 ids,
                 Check::RemovalSource,
                 self.member_reader(album, albums, stage, report),
-            )?
+            );
+            resolve_auto_source(pages, source, ids, || {
+                report(AlbumProgress::step(
+                    "自動上傳清單暫時無法讀取，正在核對原相簿 ID…",
+                ));
+                self.albums()
+            })?
         };
         if !unresolved.is_empty() && used()? + unresolved.len() > 3000 {
             return Err(format!(
@@ -730,6 +744,34 @@ fn minimum_checks(mode: &str, n: usize) -> usize {
         n.div_ceil(500) + usize::from(mode == "move")
     }
 }
+// A failed getPhotos is not proof that the album disappeared. A fresh
+// owner catalogue must still contain the exact source before falling back
+// to per-item checks. Never substitute a different same-named album.
+fn resolve_auto_source(
+    pages: Result<Vec<String>>,
+    source: Option<&Album>,
+    ids: &[String],
+    refresh: impl FnOnce() -> Result<Vec<Album>>,
+) -> Result<Vec<String>> {
+    match (pages, source) {
+        (Err(reason), Some(original))
+            if unfiled::automatic(original) && reason.starts_with(ALBUM_UNAVAILABLE) =>
+        {
+            if refresh()?
+                .iter()
+                .any(|a| a.id == original.id && unfiled::automatic(a))
+            {
+                Ok(ids.to_vec())
+            } else {
+                Err(format!(
+                    "{reason} 原自動上傳相簿已不在目前帳號的自動上傳清單，未改用其他同名相簿。"
+                ))
+            }
+        }
+        (other, _) => other,
+    }
+}
+
 fn excluded_from_source(
     album: &str,
     unresolved: &[String],
@@ -977,6 +1019,51 @@ mod tests {
         ] {
             assert!(thumbnail(url).is_err());
         }
+    }
+    #[test]
+    fn auto_source_fallback_requires_same_live_album_then_positive_per_item_proof() {
+        let album = |id: &str, title: &str| Album {
+            id: id.into(),
+            title: title.into(),
+            count: 5322,
+            videos: Some(47),
+        };
+        let auto = album("11", "自動上傳");
+        let ids = vec!["1".to_string(), "2".to_string()];
+        let failed = || Err(ALBUM_UNAVAILABLE.to_string());
+        let check = resolve_auto_source(failed(), Some(&auto), &ids, || {
+            Ok(vec![album("22", "自動上傳"), album("11", " 自動上傳 ")])
+        })
+        .unwrap();
+        assert_eq!(check, ids);
+        let skipped = excluded_from_source("11", &check, |_, id| {
+            Ok(vec![if id == "1" { "11".into() } else { "22".into() }])
+        })
+        .unwrap();
+        assert_eq!(skipped, HashSet::from(["2".to_string()]));
+        for list in [
+            vec![],
+            vec![album("22", "自動上傳")],
+            vec![album("11", "其他")],
+        ] {
+            assert!(resolve_auto_source(failed(), Some(&auto), &ids, || Ok(list)).is_err());
+        }
+        assert!(
+            resolve_auto_source(failed(), Some(&auto), &ids, || Err("offline".into())).is_err()
+        );
+        assert!(
+            resolve_auto_source(failed(), Some(&album("11", "其他")), &ids, || panic!()).is_err()
+        );
+        for error in ["HTTP 429", "相簿分頁有重複項目。", "無法驗證相簿擁有者"] {
+            assert!(
+                resolve_auto_source(Err(error.into()), Some(&auto), &ids, || panic!()).is_err()
+            );
+        }
+        assert!(
+            resolve_auto_source(Ok(vec![]), Some(&auto), &ids, || panic!())
+                .unwrap()
+                .is_empty()
+        );
     }
     #[test]
     fn small_changes_in_large_albums_only_check_touched_ids() {
@@ -1253,6 +1340,31 @@ mod tests {
         assert!(verify_members(&["8".into()], false, read).is_ok());
         assert!(verify_members(&["8".into()], false, |_| read(1)).is_err());
         assert!(verify_members(&["8".into()], true, read).is_err());
+    }
+    #[test]
+    fn album_lookup_failure_is_not_an_empty_success_or_a_failed_write() {
+        for code in [serde_json::json!(1), serde_json::json!("1")] {
+            let err = serde_json::json!({"stat":"fail","code":code});
+            for method in [
+                "flickr.photosets.getPhotos",
+                "flickr.photosets.removePhotos",
+                "flickr.photosets.addPhoto",
+            ] {
+                let error = Api::parse_reply(method, err.clone()).unwrap_err();
+                assert_eq!(
+                    error.contains("[flickr.photosets.getPhotos:1]"),
+                    method == "flickr.photosets.getPhotos"
+                );
+            }
+        }
+        for err in [
+            serde_json::json!({"code":1}),
+            serde_json::json!({"stat":"fail","code":100}),
+        ] {
+            assert!(!Api::parse_reply("flickr.photosets.getPhotos", err)
+                .unwrap_err()
+                .contains("[flickr.photosets.getPhotos:1]"));
+        }
     }
     #[test]
     fn only_explicit_photo_not_found_means_missing() {

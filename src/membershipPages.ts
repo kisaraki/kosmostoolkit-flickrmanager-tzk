@@ -1,5 +1,10 @@
 import type { AlbumIntent } from "./albumChecks";
 
+// Match only the specific Flickr read failure, never code 1 from a write,
+// a permission error or an empty page. The marker survives Tauri error wrapping.
+export const albumUnavailable = (error: unknown) =>
+  String(error).includes("[flickr.photosets.getPhotos:1]");
+
 // A page is a live, owner-checked set of IDs, never a thumbnail or cache hit.
 export type MemberPage = {
   ids: string[];

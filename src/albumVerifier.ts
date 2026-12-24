@@ -1,4 +1,8 @@
-import { verifyPages, type ReadMembers } from "./membershipPages";
+import {
+  albumUnavailable,
+  verifyPages,
+  type ReadMembers,
+} from "./membershipPages";
 import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
 
 export type Verification = {
@@ -165,7 +169,8 @@ export class AlbumVerifier {
     let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
     // An incomplete list cannot prove absence. Give the service time to
     // settle, then allow one read-only pass instead of replaying whole scans.
-    let drift = job.manual || paginationError(job.cause);
+    let unavailable = albumUnavailable(job.cause);
+    let drift = job.manual || paginationError(job.cause) || unavailable;
     // Do not rescan the same incomplete listing for a bounded detach.
     // User-triggered retries can exceed the automatic budget.
     const direct =
@@ -179,7 +184,7 @@ export class AlbumVerifier {
     const stopReads = () => {
       halted = true;
     };
-    if (drift && !job.manual && pending.length) {
+    if (drift && !unavailable && !job.manual && pending.length) {
       if (direct && this.hidden !== job) {
         host.status({
           running: true,
@@ -193,7 +198,17 @@ export class AlbumVerifier {
       await sleep(15000);
     }
     let reason = "";
-    if (direct && host.contexts) {
+    // A source can disappear after its last member is removed. Verify the
+    // actual per-item result instead of treating a missing album as proof.
+    const checkContexts = async () => {
+      const read = host.contexts;
+      if (
+        !read ||
+        (unavailable && !job.manual && pending.length > automaticRemovalLimit)
+      ) {
+        reason = "Flickr 找不到相簿，尚未逐筆核對歸屬。";
+        return;
+      }
       for (const [i, id] of pending.entries()) {
         await ready();
         if (stop()) return;
@@ -203,8 +218,10 @@ export class AlbumVerifier {
         }
         if (!live.has(id)) continue;
         const source = plan.fromById?.get(id) ?? plan.from;
-        if (!source) {
-          reason = "缺少來源相簿 ID。";
+        const removing = plan.mode === "remove" || plan.mode === "move";
+        const adding = plan.mode !== "remove";
+        if ((removing && !source) || (adding && !plan.to)) {
+          reason = "缺少來源或目標相簿 ID。";
           break;
         }
         try {
@@ -222,24 +239,32 @@ export class AlbumVerifier {
           if (this.hidden !== job)
             host.status({
               running: true,
-              text: `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認解除 ${verified.size} 筆`,
+              text:
+                (unavailable ? "Flickr 找不到相簿，改查選片歸屬 · " : "") +
+                `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認 ${verified.size} 筆`,
               stopReads,
             });
-          const albums = await host.contexts(id);
+          const albums = await read(id);
           if (stop()) return;
           if (!live.has(id)) continue;
           if (
             !Array.isArray(albums) ||
-            !albums.every((a) => typeof a === "string" && a.length > 0)
+            !albums.every((a) => typeof a === "string" && /^\d+$/.test(a))
           )
             throw Error("相簿歸屬回應不完整");
-          if (!albums.includes(source)) verified.add(id);
-          else reason = "部分選片仍在來源相簿。";
+          if (adding && !albums.includes(plan.to))
+            reason = "部分選片尚未列在目標相簿。";
+          else if (removing && albums.includes(source))
+            reason = "部分選片仍在來源相簿。";
+          else verified.add(id);
         } catch (e) {
           reason = e instanceof Error ? e.message : String(e);
           break;
         }
       }
+    };
+    if (unavailable || direct) {
+      await checkContexts();
       pending = [];
     }
     let failures = 0;
@@ -277,6 +302,16 @@ export class AlbumVerifier {
         } catch (e) {
           if (stop()) return;
           reason = e instanceof Error ? e.message : String(e);
+          if (albumUnavailable(reason)) {
+            // Do not retry the same failed page or repeat earlier confirmations.
+            unavailable = true;
+            drift = true;
+            job.cause = reason;
+            pending = pending.filter((id) => live.has(id) && !verified.has(id));
+            reason = "";
+            await checkContexts();
+            break rounds;
+          }
           if (paginationError(reason)) {
             drift = true;
             break rounds;
@@ -399,7 +434,7 @@ export class AlbumVerifier {
         problem: true,
         retry,
         directCount:
-          retry && plan.mode === "remove" && host.contexts
+          retry && (unavailable || plan.mode === "remove") && host.contexts
             ? missing.size
             : undefined,
         text:
@@ -411,7 +446,8 @@ export class AlbumVerifier {
           missing.size +
           " 筆仍無法確認。" +
           reason +
-          " 已停止查詢，未重送變更。",
+          " 已停止查詢，未重送變更。" +
+          (unavailable ? " " + job.cause : ""),
       });
     } else if (this.hidden !== job) {
       host.status({

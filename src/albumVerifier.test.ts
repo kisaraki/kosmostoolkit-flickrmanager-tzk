@@ -546,3 +546,114 @@ test("direct automatic read keeps unconfirmed items on quota, cancellation and p
     assert.equal(results[0].ok.length, state === "stop" ? 1 : 0);
   }
 });
+
+const missingSet =
+  "[flickr.photosets.getPhotos:1] Flickr 找不到相簿或目前無法讀取。";
+test("removing the last 100 items confirms each actual membership once when the album is unavailable", async () => {
+  const ids: string[] = [];
+  let pages = 0;
+  const { v, history, reads, results, waits } = create(
+    async () => photo(),
+    undefined,
+    async () => {
+      pages++;
+      throw Error(missingSet);
+    },
+    async (id) => {
+      ids.push(id);
+      return id === "7" ? ["11"] : ["22"];
+    },
+  );
+  const plan = indexed(100, "remove");
+  await v.add(plan, "Flickr 已接受解除，尚未核實。" + missingSet);
+  assert.equal(pages, 0);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(ids, plan.remaining);
+  assert.deepEqual(results[0].missing, ["7"]);
+  assert.equal(results[0].ok.length, 99);
+  assert.equal(history.at(-1)?.directCount, 1);
+  history.at(-1)!.retry!();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.equal(ids.length, 101);
+  assert.equal(ids.at(-1), "7");
+  assert.equal(pages, 0);
+});
+test("background album disappearance checks both sides of moves and never infers success from a missing target", async () => {
+  for (const mode of ["move", "add", "remove"]) {
+    let scans = 0;
+    const { v, results, reads, history } = create(
+      async () => photo(),
+      undefined,
+      async () => {
+        scans++;
+        throw Error(missingSet);
+      },
+      async (id) => (id === "1" ? ["11", "22"] : id === "2" ? [] : ["22"]),
+    );
+    await v.add(indexed(3, mode), "delayed");
+    assert.equal(scans, 1);
+    assert.deepEqual(reads, []);
+    assert.deepEqual(
+      results[0].ok,
+      mode === "move" ? ["3"] : mode === "remove" ? ["2", "3"] : ["1", "3"],
+    );
+    assert.equal(history.at(-1)?.directCount, mode === "move" ? 2 : 1);
+  }
+});
+test("unavailable album caps automatic reads and preserves unsent, failed and unproven items", async () => {
+  let calls = 0;
+  const { v, history, results } = create(
+    async () => photo(),
+    undefined,
+    async () => {
+      throw Error("no pages");
+    },
+    async () => {
+      if (++calls === 2) throw Error("offline");
+      return [];
+    },
+  );
+  await v.add(indexed(101, "remove"), missingSet);
+  assert.equal(calls, 0);
+  assert.equal(history.at(-1)?.directCount, 101);
+  history.at(-1)!.retry!();
+  while (v.active) await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 2);
+  assert.deepEqual(results[1].ok, ["1"]);
+  assert.equal(results[1].missing.length, 100);
+  const checked: string[] = [];
+  const partial = create(
+    async () => photo(),
+    undefined,
+    undefined,
+    async (id) => {
+      checked.push(id);
+      return [];
+    },
+  );
+  await partial.v.add(
+    resumeRemoval(indexed(4, "remove"), {
+      confirmed: ["1"],
+      attempted: ["2", "3"],
+    }),
+    missingSet,
+  );
+  assert.deepEqual(checked, ["2", "3"]);
+  assert.deepEqual(partial.results[0].ok, ["1", "2", "3"]);
+  assert.match(partial.history.at(-1)!.text, /1 筆未送出解除/);
+});
+test("an unavailable target never completes a transfer that did not dispatch removal", async () => {
+  const { v, results, history } = create(
+    async () => photo(),
+    undefined,
+    undefined,
+    async () => [],
+  );
+  await v.add(
+    resumeRemoval(indexed(2, "move"), { confirmed: [], attempted: [] }),
+    missingSet,
+  );
+  assert.deepEqual(results[0].ok, []);
+  assert.match(history.at(-1)!.text, /2 筆未送出解除/);
+});

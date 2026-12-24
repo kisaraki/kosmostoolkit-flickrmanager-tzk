@@ -1,3 +1,4 @@
+import { albumUnavailable } from "./membershipPages";
 import { startWeekly } from "./weeklyJob";
 import type { CacheStatus } from "./weekly";
 import {
@@ -207,6 +208,7 @@ function Library() {
   function notify(text: string, problem = false) {
     setNotice(text ? { text, problem } : null);
   }
+  const [checkAuto, setCheckAuto] = useState(false);
   const [mode, action] = useState(""),
     [from, origin] = useState(""),
     [to, target] = useState(""),
@@ -577,7 +579,8 @@ function Library() {
       success: !partial && !admin?.warning && !batchWarning,
     });
   }
-  function begin(m: string, draft?: Album) {
+  function begin(m: string, draft?: Album, autoOnly = false) {
+    setCheckAuto(autoOnly);
     notify("");
     action(m);
     nameAlbum(draft?.title ?? "");
@@ -722,6 +725,7 @@ function Library() {
           success: true,
         });
       } else if (!writing) {
+        if (albumUnavailable(error)) index.sync(scope.current);
         notify(error, true);
       } else if (creating && !plan.to) {
         // A name cannot identify the created album. Only reload the catalogue.
@@ -1445,6 +1449,16 @@ function Library() {
                       {t}
                     </button>
                   ))}
+                  <button
+                    style={{ gridColumn: "1/-1" }}
+                    title="只向 Flickr 查詢作業區選片是否仍在自動上傳，不會自動解除。每筆最多一次查詢，另需讀取相簿清單。"
+                    disabled={
+                      !session || !selected.size || !!busy || verifier.active
+                    }
+                    onClick={() => begin("remove", undefined, true)}
+                  >
+                    核對自動上傳
+                  </button>
                 </div>
               </div>
             </details>
@@ -1708,6 +1722,8 @@ function Library() {
       )}
       {mode === "remove" && (
         <RemoveDialog
+          autoOnly={checkAuto}
+          canWrite={canWrite}
           basket={basket}
           albums={albums}
           src={src}

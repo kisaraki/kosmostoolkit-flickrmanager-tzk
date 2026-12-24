@@ -1,6 +1,10 @@
 import type { Photo } from "./reload";
 import type { Album } from "./albumAdmin";
-import { shortAlbumTail, type MemberPage } from "./membershipPages";
+import {
+  albumUnavailable,
+  shortAlbumTail,
+  type MemberPage,
+} from "./membershipPages";
 
 // Calendar arithmetic in local time, including year boundaries and DST.
 export function monday(date = new Date()) {
@@ -161,7 +165,7 @@ export async function rebuild(week: string, h: Host) {
           [],
         ];
       }).catch((error: unknown) => {
-        if (error instanceof ShortTail) return null;
+        if (error instanceof ShortTail || albumUnavailable(error)) return null;
         throw error;
       });
       if (!rows) {
@@ -196,7 +200,7 @@ export async function rebuild(week: string, h: Host) {
   if (deferred) {
     h.status({
       deferred: true,
-      text: `每週快取 · 已保存進度，${deferred} 本相簿筆數待確認，下次連線接續。`,
+      text: `每週快取 · 已保存進度，${deferred} 本相簿清單待確認，下次連線接續。`,
     });
     return;
   }

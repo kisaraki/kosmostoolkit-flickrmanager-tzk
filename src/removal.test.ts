@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  automaticSources,
   groupPicks,
   matchingSources,
   memberships,
@@ -58,4 +59,21 @@ test("unknown and unfiled picks never become eligible via cached source", () => 
     ["22", ["1", "3"]],
   ]);
   assert.deepEqual(matchingSources(partial, "33", basket), []);
+});
+
+test("live Auto Upload checks pin exact IDs and cannot fall through to another album", () => {
+  const albums = [
+    { id: "11", title: " 自動上傳" },
+    { id: "22", title: "旅行" },
+    { id: "33", title: "自動上傳" },
+  ];
+  for (const ids of [[], ["11", "22"], ["11"], ["11", "11"], ["11", "44"]])
+    assert.throws(() => automaticSources(albums, ids));
+  const auto = automaticSources(albums, ["33", "11"]);
+  const live = new Map(
+    [...rows].map(([id, sets]) => [id, sets.filter((a) => auto.has(a))]),
+  );
+  assert.deepEqual([...memberships(live).keys()], ["11", "33"]);
+  assert.equal(matchingSources(live, "11", basket)[0][1].length, 53);
+  assert.deepEqual(matchingSources(live, "22", basket), []);
 });

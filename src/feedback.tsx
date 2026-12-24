@@ -59,7 +59,7 @@ export function Result({
             reason={notice.text}
             summary={
               notice.directCount
-                ? "未確認的照片已保留，請勿再次解除。可逐張查詢，每張使用 1 次 Flickr API 額度。"
+                ? "未確認的選片已保留，請勿重送變更。可逐筆查詢相簿歸屬，每筆使用 1 次 Flickr API 額度。"
                 : notice.retry
                   ? "尚有照片未確認，已停止自動查詢。請勿重送變更，稍後可只重查未確認的照片。"
                   : undefined
