@@ -217,7 +217,6 @@ function Library() {
   function notify(text: string, problem = false) {
     setNotice(text ? { text, problem } : null);
   }
-  const [checkAuto, setCheckAuto] = useState(false);
   const [mode, action] = useState(""),
     [from, origin] = useState(""),
     [to, target] = useState(""),
@@ -226,6 +225,8 @@ function Library() {
   const [verification, showVerification] = useState<Verification | null>(null);
   const [usageError, setUsageError] = useState("");
   const [used, setUsed] = useState(0);
+  const quotaLimit = 3000;
+  const quotaPercent = Math.min(100, Math.max(0, (used / quotaLimit) * 100));
   const special = src === unfiled;
   useEffect(() => {
     let disposed = false;
@@ -588,8 +589,7 @@ function Library() {
       success: !partial && !admin?.warning && !batchWarning,
     });
   }
-  function begin(m: string, draft?: Album, autoOnly = false) {
-    setCheckAuto(autoOnly);
+  function begin(m: string, draft?: Album) {
     notify("");
     action(m);
     nameAlbum(draft?.title ?? "");
@@ -1424,8 +1424,8 @@ function Library() {
                 </p>
                 {hasVideo && (
                   <p>
-                    影片可變更相簿或永久刪除。混選時請勾選是否一併刪除影片。更名或修改
-                    EXIF 前請先移出影片。
+                    影片可與照片一起變更相簿歸屬。更名或修改 EXIF
+                    前請先移出影片。
                   </p>
                 )}
                 {special && (
@@ -1467,27 +1467,6 @@ function Library() {
                       {t}
                     </button>
                   ))}
-                  <button
-                    className="danger"
-                    style={{ gridColumn: "1/-1" }}
-                    title="核對整個作業區的選片後永久刪除，並非只解除本相簿"
-                    disabled={
-                      !session || !selected.size || !!busy || verifier.active
-                    }
-                    onClick={() => batchPhotos("delete")}
-                  >
-                    刪除作業區媒體…
-                  </button>
-                  <button
-                    style={{ gridColumn: "1/-1" }}
-                    title="只向 Flickr 查詢作業區選片是否仍在自動上傳，不會自動解除。每筆最多一次查詢，另需讀取相簿清單。"
-                    disabled={
-                      !session || !selected.size || !!busy || verifier.active
-                    }
-                    onClick={() => begin("remove", undefined, true)}
-                  >
-                    核對自動上傳
-                  </button>
                 </div>
               </div>
             </details>
@@ -1528,17 +1507,41 @@ function Library() {
             <details className="fold" open>
               <summary>Flickr API 用量</summary>
               <div className="inside quota">
-                <b>
-                  {usageError ? "—" : used.toLocaleString()}{" "}
-                  <span>/ 3,000 次</span>
-                </b>
+                <div className="quota-row">
+                  {!usageError && (
+                    <span
+                      className="quota-pie"
+                      aria-hidden="true"
+                      title="藍色表示最近 60 分鐘已使用的比例，灰色表示剩餘額度"
+                      style={{
+                        background: `conic-gradient(#0063dc ${quotaPercent}%, #50545a 0)`,
+                      }}
+                    />
+                  )}
+                  <b>
+                    {usageError ? "—" : used.toLocaleString()}{" "}
+                    <span>/ {quotaLimit.toLocaleString()} 次</span>
+                  </b>
+                  {!usageError && (
+                    <span className="quota-percent">
+                      {quotaPercent.toLocaleString(undefined, {
+                        maximumFractionDigits: 2,
+                      })}
+                      %
+                    </span>
+                  )}
+                </div>
                 {usageError ? (
                   <Problem
                     reason={usageError}
                     summary="無法取得用量，請檢查本機儲存空間。"
                   />
                 ) : (
-                  <progress max={3000} value={used} />
+                  <progress
+                    aria-label="最近 60 分鐘 Flickr API 用量"
+                    max={quotaLimit}
+                    value={used}
+                  />
                 )}
                 <p>
                   本機最近 60 分鐘的 API 請求，重啟後接續計算。3,000
@@ -1753,7 +1756,6 @@ function Library() {
       )}
       {mode === "remove" && (
         <RemoveDialog
-          autoOnly={checkAuto}
           canWrite={canWrite}
           basket={basket}
           albums={albums}

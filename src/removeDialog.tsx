@@ -5,17 +5,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
 import { albumList, type Album } from "./albumAdmin";
 import type { Basket } from "./basket";
-import {
-  automaticSources,
-  memberships,
-  matchingSources,
-  type Origins,
-} from "./removal";
+import { memberships, matchingSources, type Origins } from "./removal";
 import { Problem } from "./problem";
 
 export function RemoveDialog({
   basket,
-  autoOnly,
   canWrite,
   albums,
   src,
@@ -23,7 +17,6 @@ export function RemoveDialog({
   submit,
 }: {
   basket: Basket;
-  autoOnly: boolean;
   canWrite: boolean;
   albums: Album[];
   src: string;
@@ -38,29 +31,14 @@ export function RemoveDialog({
   const [source, choose] = useState("");
   const [preview, confirm] = useState(false);
   const [left, budget] = useState(0);
-  const [started, start] = useState(!autoOnly);
   const [ready, finish] = useState(false);
   useEffect(() => {
-    if (!started) return;
     let stopped = false;
     async function run() {
-      let automatic: Set<string> | undefined;
-      if (autoOnly) {
-        const live = await invoke<string[]>("automatic_album_ids");
-        if (stopped) return;
-        automatic = automaticSources(albums, live);
-        const used = await invoke<number>("usage");
-        if (used + snapshot.size - rows.current.size > 3000)
-          throw Error("本小時剩餘額度不足以核對這批選片。請稍後再試。");
-      }
       for (const id of snapshot.keys()) {
         if (stopped) return;
         if (rows.current.has(id)) continue;
-        const sets = automatic
-          ? (await invoke<string[]>("photo_albums", { id })).filter((a) =>
-              automatic.has(a),
-            )
-          : await cachedSets(id);
+        const sets = await cachedSets(id);
         if (stopped) return;
         rows.current.set(id, sets);
         progress(rows.current.size);
@@ -69,8 +47,7 @@ export function RemoveDialog({
       if (stopped) return;
       budget(Math.max(0, 3000 - used));
       const union = memberships(rows.current);
-      if (!autoOnly && union.has(src) && albums.some((a) => a.id === src))
-        choose(src);
+      if (union.has(src) && albums.some((a) => a.id === src)) choose(src);
       else if (union.size === 1) choose([...union.keys()][0]);
       finish(true);
     }
@@ -80,7 +57,7 @@ export function RemoveDialog({
     return () => {
       stopped = true;
     };
-  }, [snapshot, attempt, started, autoOnly]);
+  }, [snapshot, attempt]);
   const union = ready ? memberships(rows.current) : new Map<string, string[]>();
   const options = ready
     ? albumList(
@@ -92,7 +69,6 @@ export function RemoveDialog({
   const groups = ready ? matchingSources(rows.current, source, snapshot) : [];
   const multiple =
     ready &&
-    !autoOnly &&
     new Set([...snapshot.values()].map((x) => x.source)).size > 1 &&
     [...snapshot].every(
       ([id, x]) =>
@@ -110,22 +86,8 @@ export function RemoveDialog({
     left >= min &&
     groups.every(([id]) => names.has(id));
   return (
-    <Modal
-      title={
-        (autoOnly ? "核對自動上傳" : "解除相簿") +
-        " · 作業區 " +
-        snapshot.size +
-        " 筆"
-      }
-      close={close}
-    >
-      {!started ? (
-        <p>
-          將直接向 Flickr 核對相簿 ID
-          和每筆選片的最新歸屬，不讀取本機快取，也不會變更相簿。最多查詢{" "}
-          {snapshot.size} 筆，另需讀取相簿清單。可隨時取消。
-        </p>
-      ) : !ready ? (
+    <Modal title={"解除相簿 · 作業區 " + snapshot.size + " 筆"} close={close}>
+      {!ready ? (
         <>
           <p role="status">
             比對 Flickr 相簿歸屬　{done} / {snapshot.size} 筆
@@ -133,10 +95,7 @@ export function RemoveDialog({
           <progress max={snapshot.size} value={done} />
           <p>
             最多使用 {snapshot.size} 次 Flickr 查詢。
-            {autoOnly
-              ? "另需讀取相簿清單。"
-              : "快取有效時直接比對，否則約每秒一筆。"}
-            關閉視窗可停止，不會變更選片。
+            快取有效時直接比對，否則約每秒一筆。 關閉視窗可停止，不會變更選片。
           </p>
           {error && (
             <Problem
@@ -147,29 +106,12 @@ export function RemoveDialog({
         </>
       ) : !options.length ? (
         <p>
-          {autoOnly
-            ? "已核對 " +
-              snapshot.size +
-              " 筆，全部都不在「自動上傳」，無須再次解除。選片已保留。"
-            : union.size
-              ? "相簿清單已變動，請關閉並同步後再試。"
-              : "這些選片都沒有相簿歸屬，無需解除。"}
+          {union.size
+            ? "相簿清單已變動，請關閉並同步後再試。"
+            : "這些選片都沒有相簿歸屬，無需解除。"}
         </p>
       ) : (
         <>
-          {autoOnly && (
-            <p role="status">
-              仍在「自動上傳」{" "}
-              {Array.from(rows.current.values()).filter((a) => a.length).length}{" "}
-              筆，不在其中{" "}
-              {
-                Array.from(rows.current.values()).filter((a) => !a.length)
-                  .length
-              }{" "}
-              筆。
-              {canWrite ? "只會處理您確認的來源。" : "目前為唯讀，未送出變更。"}
-            </p>
-          )}
           {!preview && (
             <label>
               來源相簿
@@ -249,15 +191,6 @@ export function RemoveDialog({
         <button title="取消此步驟並返回" onClick={close}>
           取消
         </button>
-        {!started && (
-          <button
-            className="cta"
-            title="僅查詢，不會解除"
-            onClick={() => start(true)}
-          >
-            開始核對
-          </button>
-        )}
         {error && (
           <button
             title="接續查詢未完成的選片歸屬"

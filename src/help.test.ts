@@ -46,9 +46,15 @@ test("HELP covers video playback, filters and batch restrictions", () => {
     "只看影片",
     "在 Flickr 播放影片",
     "影片批次管理",
-    "刪除作業區媒體",
+    "刪除選取項目",
     "同時刪除照片與影片",
     "所屬相簿",
   ])
     assert.ok(searchHelp(sections, term).length);
+});
+
+test("HELP explains the quota pie and lists only current album actions", () => {
+  assert.ok(searchHelp(sections, "圓餅圖 藍色 3,000").length);
+  for (const removed of ["刪除作業區媒體", "核對自動上傳"])
+    assert.deepEqual(searchHelp(sections, removed), []);
 });

@@ -501,21 +501,6 @@ async fn member_page(
     })
     .await
 }
-// Read-only diagnostic. Do not replace the active index or authorize
-// writes to newly discovered albums.
-#[tauri::command]
-async fn automatic_album_ids(state: tauri::State<'_, Store>) -> Result<Vec<String>> {
-    work(state, |lib| {
-        Ok(lib
-            .api()?
-            .albums()?
-            .into_iter()
-            .filter(flickr_core::unfiled::automatic)
-            .map(|a| a.id)
-            .collect())
-    })
-    .await
-}
 #[tauri::command]
 async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<String>> {
     work(state, move |lib| {
@@ -688,7 +673,6 @@ fn main() {
             reload_day,
             apply_batch,
             member_page,
-            automatic_album_ids,
             photo_albums,
             check_sync,
             photo_info,
