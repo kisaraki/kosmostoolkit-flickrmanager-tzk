@@ -89,14 +89,16 @@
   user-select: none;
   -webkit-user-select: none;
 }
+.batch-preview:focus-visible {
+  outline-color: var(--selection-text);
+}
 .batch-preview[aria-pressed="true"] {
-  border-color: #ff91ca;
   box-shadow: inset 0 0 0 3px var(--selection);
-  background: #742049;
+  background: var(--selection-bg);
 }
 .batch-preview[aria-pressed="true"] small,
 .batch-preview[aria-pressed="true"] + .batch-drop {
-  background: #b90060;
+  background: var(--selection-badge);
 }
 .batch-preview[aria-pressed="true"] small::before {
   content: "✓ ";

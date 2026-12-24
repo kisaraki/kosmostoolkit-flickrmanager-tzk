@@ -969,7 +969,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             />
           ) : reviewing ? (
             <div
-              className="viewer"
+              className={active ? "viewer picked" : "viewer"}
+              data-media={item.video ? "video" : "photo"}
               onDoubleClick={open}
               onContextMenu={(e) => context(e, index)}
             >
@@ -1041,6 +1042,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   return (
                     <article
                       key={it.id}
+                      data-media={it.video ? "video" : "photo"}
                       className={
                         (checked ? "picked " : "") +
                         (n === index ? "focus" : "")
@@ -1252,7 +1254,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 {item ? (
                   <>
                     <button
-                      className="navigator"
+                      className={active ? "navigator picked" : "navigator"}
+                      data-media={item.video ? "video" : "photo"}
                       onContextMenu={(e) => context(e, index)}
                       title={item.video ? "在 Flickr 播放影片" : "切換單張檢視"}
                       onClick={open}
@@ -1374,6 +1377,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   <button
                     title={it.title}
                     key={it.id}
+                    data-media={it.video ? "video" : "photo"}
                     aria-label={"膠卷第 " + (start + k + 1) + " 張"}
                     className={
                       (comparing && start + k === reference

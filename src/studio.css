@@ -4,8 +4,16 @@
   --selection: #ff0084;
   --selection-bg: #51243c;
   --selection-text: #ff9bce;
+  --selection-badge: #b90060;
   --left: clamp(202px, 17vw, 264px);
   --right: clamp(230px, 20vw, 316px);
+}
+/* Each item owns its color, including mixed selections across albums. */
+.shell [data-media="video"] {
+  --selection: #0063dc;
+  --selection-bg: #18365b;
+  --selection-text: #a5d1ff;
+  --selection-badge: #004ead;
 }
 .topline {
   background: #1c1d1f;
@@ -922,7 +930,11 @@ article:hover .tick {
   background: #303133;
   border: 2px solid transparent;
 }
-/* The current photo has a frame even when it is not part of the selection. */
+.shell:not(.jury) :is(.viewer, .half, .navigator).picked {
+  outline: 2px solid var(--selection);
+  outline-offset: -2px;
+}
+/* Keep the focus frame in the item’s color even before it is checked. */
 .grid article.focus,
 .film button.focus {
   border-color: var(--selection);
@@ -942,6 +954,8 @@ article:hover .tick {
   background: var(--selection);
   color: #220014;
 }
+.picked .tick:focus-visible,
+.viewerlabel .mark:focus-visible,
 .film button.focus:focus-visible,
 .grid .focus .photo:focus-visible {
   outline-color: var(--selection);

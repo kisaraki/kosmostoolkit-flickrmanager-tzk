@@ -176,6 +176,7 @@ export function BatchStrip({
               <div
                 key={p.id}
                 className="batch-frame"
+                data-media={p.video ? "video" : "photo"}
                 style={{ left: (start + i) * stride, width: stride - 6 }}
               >
                 <button

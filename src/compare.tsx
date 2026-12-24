@@ -151,7 +151,10 @@ export function Compare({
           return (
             <div
               key={side.asset.id}
-              className={"half" + (i ? " candidate" : "")}
+              className={
+                "half" + (i ? " candidate" : "") + (selected ? " picked" : "")
+              }
+              data-media={side.asset.video ? "video" : "photo"}
               onContextMenu={context ? (e) => context(e, i === 0) : undefined}
               aria-label={letter + " " + title}
             >
