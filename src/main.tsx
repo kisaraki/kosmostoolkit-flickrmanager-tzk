@@ -59,6 +59,8 @@ import {
   reconcileBasket,
   sources,
   type Basket,
+  deletionPlan,
+  type DeletionPlan,
 } from "./basket";
 import { BatchPhotos, type BatchResult } from "./batchPhotos";
 import { DraftAlbum } from "./draftAlbum";
@@ -112,15 +114,18 @@ function Library() {
     [range, setRange] = useState(["", ""]);
   const [media, setMedia] = useState<"all" | "photo" | "video">("all");
   const [basket, setBasket] = useState<Basket>(new Map());
-  const [multi, setMulti] = useState<"rename" | "delete" | null>(null);
+  const [multi, setMulti] = useState<
+    { op: "rename"; photos: Photo[] } | ({ op: "delete" } & DeletionPlan) | null
+  >(null);
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
   const catalogue = useMemo(() => albumList(albums, drafts), [albums, drafts]);
-  const hasVideo = useMemo(
-    () => [...basket.values()].some(({ photo }) => photo.video),
+  const photoCount = useMemo(
+    () => [...basket.values()].filter(({ photo }) => !photo.video).length,
     [basket],
   );
+  const hasVideo = photoCount < basket.size;
   const selected = useMemo(() => new Set(basket.keys()), [basket]);
   const groupsBySource = useMemo(() => sources(basket), [basket]);
   function select(ids: Set<string>) {
@@ -146,20 +151,27 @@ function Library() {
     localStorage.setItem(draftKey.current, JSON.stringify(rows));
     setDrafts(rows);
   }
-  function batchPhotos(op: PhotoAction) {
+  function batchPhotos(op: PhotoAction, range?: ReadonlySet<string>) {
     if (!session || busy) return;
-    if (hasVideo) {
-      notify("作業區含影片。請先移出影片，再使用更名、EXIF 或刪除照片。");
+    if (hasVideo && op !== "delete") {
+      notify("作業區含影片。請先移出影片，再使用更名或 EXIF。");
       return;
     }
-    const list = [...basket.values()].map((x) => x.photo);
+    const plan = op === "delete" ? deletionPlan(basket, range) : undefined;
+    const list = plan?.photos ?? chosen;
     if (!list.length) {
-      notify("請先將選片加入膠片批次作業區。");
+      notify(
+        plan?.videos
+          ? "選取範圍只有影片，無法刪除影片。"
+          : "請先將照片加入膠片批次作業區。",
+      );
       return;
     }
     notify("");
     lastId.current = list[0].id;
-    if (list.length > 1 && op !== "exif") setMulti(op);
+    if (plan && (list.length > 1 || plan.limited || plan.videos))
+      setMulti({ op: "delete", ...plan });
+    else if (list.length > 1 && op === "rename") setMulti({ op, photos: list });
     else
       openEditor({
         op,
@@ -800,7 +812,7 @@ function Library() {
   return (
     <>
       <Studio<Photo>
-        photoLocked={hasVideo}
+        photoCount={photoCount}
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
         pending={pending}
@@ -822,7 +834,7 @@ function Library() {
           session ? (
             <BatchStrip
               play={link}
-              photoLocked={hasVideo}
+              photoCount={photoCount}
               basket={basket}
               label={label}
               busy={!!busy}
@@ -831,7 +843,7 @@ function Library() {
             />
           ) : undefined
         }
-        onPhotoAction={(_, op) => batchPhotos(op)}
+        onPhotoAction={batchPhotos}
         title={label(src)}
         hideCount={special && !scan?.photos}
         page={shownPage}
@@ -1406,8 +1418,8 @@ function Library() {
                 </p>
                 {hasVideo && (
                   <p>
-                    作業區含影片，可整理相簿。移出影片後才能更名、修改 EXIF
-                    或刪除照片。
+                    作業區含影片。刪除只處理照片，影片會留在作業區。更名或修改
+                    EXIF 前請先移出影片。
                   </p>
                 )}
                 {special && (
@@ -1663,8 +1675,10 @@ function Library() {
       )}
       {multi && session && (
         <BatchPhotos
-          photos={chosen}
-          op={multi}
+          photos={multi.photos}
+          op={multi.op}
+          plan={multi.op === "delete" ? multi : undefined}
+          label={label}
           access={session}
           changeAccess={changeAccess}
           close={() => setMulti(null)}

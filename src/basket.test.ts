@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  deletionPlan,
   selection,
   reconcileBasket,
   sources,
@@ -131,5 +132,60 @@ test("missing preview metadata never blanks an existing filmstrip selection", ()
     reconcileBasket(changed, [{ ...a, thumb: "updated" }], new Set()).get("1")
       ?.photo.thumb,
     "updated",
+  );
+});
+
+const mixed = selection(
+  both,
+  new Set(["1", "2", "3", "4"]),
+  [
+    { ...a, id: "3", video: true },
+    { ...a, id: "4" },
+  ],
+  "",
+);
+test("cross-album deletion freezes only photos, once per ID in basket order", () => {
+  const snapshot = new Map(mixed);
+  const plan = deletionPlan(snapshot);
+  snapshot.clear();
+  assert.deepEqual(
+    plan.photos.map((p) => p.id),
+    ["1", "2", "4"],
+  );
+  assert.deepEqual(
+    [...plan.origins],
+    [
+      ["1", "11"],
+      ["2", "22"],
+      ["4", ""],
+    ],
+  );
+  assert.equal(plan.limited, false);
+  assert.equal(plan.videos, 1);
+});
+test("range deletion cannot fall back to the entire basket or include videos", () => {
+  for (const ids of [[], ["missing"], ["3"]]) {
+    const plan = deletionPlan(mixed, new Set(ids));
+    assert.equal(plan.limited, true);
+    assert.deepEqual(plan.photos, []);
+  }
+  const plan = deletionPlan(mixed, new Set(["3", "2", "1"]));
+  assert.deepEqual(plan.photos, [a, b]);
+  assert.equal(plan.videos, 1);
+});
+test("only verified deletions leave the basket after an interrupted cross-album batch", () => {
+  const deleted = new Set(["1"]);
+  const left = reconcileBasket(mixed, [a, b], deleted);
+  assert.deepEqual([...left.keys()], ["2", "3", "4"]);
+  assert.deepEqual(
+    [...sources(left)],
+    [
+      ["22", ["2"]],
+      ["", ["3", "4"]],
+    ],
+  );
+  assert.deepEqual(
+    deletionPlan(left).photos.map((p) => p.id),
+    ["2", "4"],
   );
 });

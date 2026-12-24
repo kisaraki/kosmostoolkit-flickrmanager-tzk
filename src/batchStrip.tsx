@@ -7,13 +7,13 @@ import type { PhotoAction } from "./photoActions";
 import "./batchStrip.css";
 import type { Photo } from "./reload";
 type Props = {
-  photoLocked: boolean;
+  photoCount: number;
   play: (item: Photo) => void;
   basket: Basket;
   label: (key: string) => string;
   busy: boolean;
   drop: (ids: Set<string>) => void;
-  run: (op: PhotoAction) => void;
+  run: (op: PhotoAction, range?: ReadonlySet<string>) => void;
 };
 export function BatchStrip({
   basket,
@@ -22,9 +22,10 @@ export function BatchStrip({
   drop,
   run,
   play,
-  photoLocked,
+  photoCount,
 }: Props) {
   const [preview, view] = useState("");
+  const photoLocked = photoCount < basket.size;
   const picked = basket.get(preview);
   const rows = useMemo(() => [...basket.values()], [basket]);
   const rail = useRef<HTMLDivElement>(null);
@@ -35,6 +36,9 @@ export function BatchStrip({
       range ? stripRange(basket, range.anchor, range.end) : new Set<string>(),
     [range, basket],
   );
+  const markedPhotos = [...marked].filter(
+    (id) => basket.has(id) && !basket.get(id)?.photo.video,
+  ).length;
   const select = (id: string, extend: boolean) => {
     mark({
       anchor: extend && range && marked.size ? range.anchor : id,
@@ -56,6 +60,7 @@ export function BatchStrip({
     // Leave range mode when returning to the library, but not when scrolling
     // unmounts the focused thumbnail in the virtual strip.
     const outside = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest("dialog")) return;
       if (e.target instanceof Node && !strip.current?.contains(e.target))
         mark(null);
     };
@@ -136,6 +141,11 @@ export function BatchStrip({
     <section
       ref={strip}
       onKeyDown={(e) => {
+        if (
+          !marked.size &&
+          (e.key === "Delete" || (e.metaKey && e.key === "Backspace"))
+        )
+          return;
         if (e.key !== "?" && e.key !== "F1") e.stopPropagation();
       }}
       className="batch-strip"
@@ -244,6 +254,18 @@ export function BatchStrip({
             移出 {marked.size} 筆
           </button>
           <button
+            className="danger"
+            title={
+              markedPhotos
+                ? "只核對連選範圍內的照片，保留影片和範圍外的選片"
+                : "連選範圍只有影片，無法刪除影片"
+            }
+            disabled={busy || !markedPhotos}
+            onClick={() => run("delete", marked)}
+          >
+            刪除 {markedPhotos} 張照片
+          </button>
+          <button
             title="取消範圍，保留作業區全部選片（Esc）"
             onClick={() => mark(null)}
           >
@@ -276,12 +298,12 @@ export function BatchStrip({
           </button>
           <button
             title={
-              photoLocked
-                ? "請先移出作業區內的影片"
-                : "核對作業區全部照片後才可永久刪除"
+              !photoCount
+                ? "請選取照片，影片不支援刪除"
+                : "核對作業區全部 " + photoCount + " 張照片，保留影片"
             }
             className="danger"
-            disabled={!rows.length || busy || photoLocked}
+            disabled={!photoCount || busy}
             onClick={() => run("delete")}
           >
             刪除照片

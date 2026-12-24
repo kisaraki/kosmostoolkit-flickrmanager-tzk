@@ -112,5 +112,12 @@
   grid-template-columns: repeat(2, 1fr);
 }
 .batch-strip .range-ops {
-  grid-template-columns: 1fr;
+  grid-template-columns: auto auto;
+}
+.batch-strip .range-ops button {
+  padding-inline: 3px;
+}
+.batch-strip .range-ops .danger {
+  grid-row: 2;
+  grid-column: 1 / -1;
 }

@@ -292,9 +292,9 @@ type StudioProps<T extends Asset> = {
   ranked?: boolean;
   rank?: (i: number) => string;
   caption?: (i: number) => string;
-  photoLocked?: boolean;
+  photoCount?: number;
   openDetails?: (it: T, i: number) => void;
-  onPhotoAction?: (item: T, op: PhotoAction) => void;
+  onPhotoAction?: (op: PhotoAction) => void;
   info?: string;
   library: {
     flags: ReadonlySet<T["id"]>;
@@ -384,6 +384,18 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (only && comparing) change(last.current);
     p.setSelected(next);
   }
+  const photoBlocked = (op: PhotoAction) =>
+    op === "delete"
+      ? p.photoCount === 0
+      : (p.photoCount ?? selected.size) < selected.size;
+  const photoHint = (op: PhotoAction) =>
+    op === "delete"
+      ? p.photoCount
+        ? "核對作業區全部 " + p.photoCount + " 張照片，保留影片"
+        : "請選取照片，影片不支援刪除"
+      : photoBlocked(op)
+        ? "請先移出作業區內的影片"
+        : actionNames[op] + " · 作業區 " + selected.size + " 筆";
   const emptyBasket = !!p.batchStrip && !selected.size;
   function flag(id: T["id"]) {
     if (busy || emptyBasket) return;
@@ -559,13 +571,14 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         tips(true);
         return;
       }
-      if (!p.ready || busy || e.altKey) return;
+      if (busy || e.altKey) return;
       const op = shortcut(key, e.ctrlKey, e.metaKey, e.shiftKey);
-      if (op && p.onPhotoAction && item) {
+      if (op && p.onPhotoAction && selected.size) {
         e.preventDefault();
-        if (!e.repeat) p.onPhotoAction(item, op);
+        if (!e.repeat) p.onPhotoAction(op);
         return;
       }
+      if (!p.ready) return;
       const action = selectionAction(e);
       if (action) {
         e.preventDefault();
@@ -1261,19 +1274,12 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             className={op === "delete" ? "danger" : ""}
                             disabled={
                               busy ||
-                              p.photoLocked ||
+                              photoBlocked(op) ||
                               (!!p.batchStrip && !selected.size)
                             }
-                            title={
-                              p.photoLocked
-                                ? "請先移出作業區內的影片"
-                                : actionNames[op] +
-                                  (p.batchStrip
-                                    ? " · 作業區 " + selected.size + " 筆"
-                                    : "")
-                            }
+                            title={photoHint(op)}
                             aria-label={actionNames[op]}
-                            onClick={() => p.onPhotoAction?.(item, op)}
+                            onClick={() => p.onPhotoAction?.(op)}
                           >
                             <Icon size={13} />
                             {short}
@@ -1480,24 +1486,27 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             {p.onPhotoAction &&
               photoCommands.map(([op, Icon, , key]) => (
                 <button
-                  title={
-                    p.photoLocked
-                      ? "請先移出作業區內的影片"
-                      : actionNames[op] + " · 請核對作業區範圍"
-                  }
+                  title={photoHint(op)}
                   key={op}
                   className={
                     op === "rename"
                       ? "photo-command"
                       : "photo-item" + (op === "delete" ? " danger" : "")
                   }
-                  disabled={p.photoLocked || (!!p.batchStrip && !selected.size)}
-                  onClick={() => p.onPhotoAction?.(item, op)}
+                  disabled={
+                    photoBlocked(op) || (!!p.batchStrip && !selected.size)
+                  }
+                  onClick={() => p.onPhotoAction?.(op)}
                 >
                   <span>
                     <Icon size={14} />
                     {actionNames[op]}
-                    {p.batchStrip ? " · " + selected.size + " 筆" : ""}…
+                    {p.batchStrip
+                      ? op === "delete"
+                        ? " · " + p.photoCount + " 張"
+                        : " · " + selected.size + " 筆"
+                      : ""}
+                    …
                   </span>
                   <kbd>{key}</kbd>
                 </button>

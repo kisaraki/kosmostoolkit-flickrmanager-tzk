@@ -102,3 +102,22 @@ export function stripRange(basket: Basket, anchor: string, end: string) {
   if (a < 0 || b < 0) return new Set<string>();
   return new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
 }
+
+// Freeze the scope before opening a modal. An empty range must never fall
+// back to the whole basket, even if a selection disappears during a reload.
+export function deletionPlan(basket: Basket, range?: ReadonlySet<string>) {
+  const photos: Photo[] = [];
+  const origins = new Map<string, string>();
+  let videos = 0;
+  for (const [id, { photo, source }] of basket) {
+    if (range && !range.has(id)) continue;
+    if (photo.video) {
+      videos++;
+      continue;
+    }
+    photos.push(photo);
+    origins.set(id, source);
+  }
+  return { photos, origins, videos, limited: range !== undefined };
+}
+export type DeletionPlan = ReturnType<typeof deletionPlan>;

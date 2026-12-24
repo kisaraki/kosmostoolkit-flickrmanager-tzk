@@ -6,7 +6,7 @@ import { Modal } from "./shared";
 import type { Photo } from "./reload";
 import { confirmText, type Access } from "./photoActions";
 import { validName } from "./albumAdmin";
-import { numbered } from "./basket";
+import { numbered, type DeletionPlan } from "./basket";
 export type BatchResult = {
   deleted: Set<string>;
   renamed: Map<string, string>;
@@ -15,6 +15,8 @@ export type BatchResult = {
 type Row = { id: string; title: string; revision: string; albums?: string[] };
 export function BatchPhotos({
   photos,
+  plan,
+  label,
   op,
   access,
   changeAccess,
@@ -23,6 +25,8 @@ export function BatchPhotos({
   used,
 }: {
   photos: Photo[];
+  plan?: DeletionPlan;
+  label: (id: string) => string;
   op: "delete" | "rename";
   access: Access;
   changeAccess: (scope: Access) => Promise<void>;
@@ -40,14 +44,22 @@ export function BatchPhotos({
   const running = useRef(false),
     stop = useRef(false);
   const allowed = deleting ? access === "delete" : access !== "read";
-  const expected = "刪除 " + count + " 張照片";
-  const ready = rows.length === count;
+  const expected =
+    count === 1
+      ? confirmText(photos[0].id, "delete")
+      : "刪除 " + count + " 張照片";
+  const ready = count > 0 && rows.length === count;
   const valid = deleting
     ? answer === expected
     : prefix.trim() !== "" && validName(numbered(prefix, count - 1, count), "");
   const estimate = (deleting ? 5 : 4) * count + 2;
   async function submit() {
-    if (running.current) return;
+    if (
+      running.current ||
+      !count ||
+      (allowed && !ready && used + estimate > 3000)
+    )
+      return;
     running.current = true;
     stop.current = false;
     fail("");
@@ -66,9 +78,20 @@ export function BatchPhotos({
             const row = await invoke<{
               info: Row | null;
               albums: string[] | null;
+              warning?: string;
             }>("check_sync", { id: p.id });
-            if (!row.info || row.info.id !== p.id || !row.albums)
-              throw Error("無法核對照片 " + p.id + " 的歸屬。");
+            if (
+              !row.info ||
+              row.info.id !== p.id ||
+              !row.info.revision ||
+              !Array.isArray(row.albums)
+            )
+              throw Error(
+                "無法核對照片 " +
+                  p.id +
+                  " 的版本或歸屬，尚未刪除任何照片。" +
+                  (row.warning ?? ""),
+              );
             next.push({ ...row.info, albums: row.albums });
           } else next.push(await cachedInfo<Row>(p.id));
         }
@@ -81,6 +104,7 @@ export function BatchPhotos({
         renamed: new Map(),
         error: "",
       };
+      let rowId = "";
       try {
         for (const [i, row] of rows.entries()) {
           if (stop.current) {
@@ -88,6 +112,7 @@ export function BatchPhotos({
             break;
           }
           const { id, revision } = row;
+          rowId = id;
           status(
             (deleting ? "正在永久刪除" : "正在更名") +
               "並核實 · " +
@@ -112,7 +137,12 @@ export function BatchPhotos({
           }
         }
       } catch (e) {
-        result.error = String(e) + " 已停止，請先核對，勿重送。";
+        result.error =
+          "照片 " +
+          rowId +
+          " 未核實。" +
+          String(e) +
+          " 已停止，請先核對，勿重送。";
       }
       finish(result);
     } catch (e) {
@@ -137,7 +167,15 @@ export function BatchPhotos({
       <div className="photo-editor">
         <p className={deleting ? "risk" : ""}>
           {deleting
-            ? "將永久刪除作業區內全部照片，包含其他相簿中的同一照片，無法復原。"
+            ? (plan?.limited
+                ? "只處理膠片連選範圍，範圍外的選片會保留。"
+                : "處理整個作業區的照片，包含目前畫面外的選片。") +
+              (plan?.videos
+                ? "略過 " + plan.videos + " 部影片，保留在作業區。"
+                : "") +
+              "確認後將從 Flickr 圖庫與所有相簿永久刪除以下 " +
+              count +
+              " 張照片，無法復原。"
             : "依加入作業區的順序加上編號。只修改 Flickr 標題，保留原檔及說明。"}
         </p>
         {!deleting && (
@@ -157,6 +195,8 @@ export function BatchPhotos({
             {(ready ? rows : photos).map((p, i) => (
               <span key={p.id}>
                 {p.title || "未命名"} · {p.id}
+                {plan &&
+                  " · 選自「" + label(plan.origins.get(p.id) ?? "") + "」"}
                 {deleting
                   ? "albums" in p
                     ? " · " + p.albums?.length + " 本相簿"
@@ -172,18 +212,26 @@ export function BatchPhotos({
           <label>
             輸入「{expected}」確認永久刪除
             <input
+              placeholder={expected}
               value={answer}
               disabled={!!busy}
               onChange={(e) => type(e.target.value)}
               autoComplete="off"
             />
+            {answer && !valid && (
+              <small role="status">請完整輸入「{expected}」，包含空格。</small>
+            )}
           </label>
         )}
         {!ready && (
           <p>
             預計至少 {estimate} 次 API 請求，含版本核對與變更。
             {used + estimate > 3000
-              ? "剩餘額度不足，請縮小範圍或稍後再試。"
+              ? deleting
+                ? "剩餘額度不足。請稍後再試，或取消後在膠片上用 Shift 連選較小範圍。目前最多可核對並刪除 " +
+                  Math.max(0, Math.floor((3000 - used - 2) / 5)) +
+                  " 張。"
+                : "剩餘額度不足，請縮小範圍或稍後再試。"
               : ""}
           </p>
         )}
@@ -215,7 +263,7 @@ export function BatchPhotos({
                 : !ready
                   ? "讀取雲端版本，尚不變更照片"
                   : deleting
-                    ? "永久刪除作業區照片，無法復原"
+                    ? "永久刪除清單內的照片，無法復原"
                     : "依作業區順序更新 Flickr 標題"
             }
             className={deleting && ready ? "delete-final" : "cta"}
@@ -229,7 +277,9 @@ export function BatchPhotos({
               : !ready
                 ? "核對照片清單"
                 : deleting
-                  ? "永久刪除作業區照片"
+                  ? plan?.limited
+                    ? "永久刪除連選的 " + count + " 張照片"
+                    : "永久刪除作業區照片"
                   : "確認批次更名"}
           </button>
         </div>
