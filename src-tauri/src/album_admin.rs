@@ -36,6 +36,7 @@ pub async fn preview_album_removal(
     stop: State<'_, Stop>,
     id: String,
     expected: String,
+    include_videos: bool,
     on_progress: Channel<String>,
 ) -> Result<serde_json::Value> {
     let flag = stop.inner().clone();
@@ -45,6 +46,7 @@ pub async fn preview_album_removal(
         let album = target(lib, &id, &expected)?;
         let plan = lib.api()?.preview_removal(
             &album,
+            include_videos,
             &Progress {
                 send: &|text| {
                     let _ = on_progress.send(text);

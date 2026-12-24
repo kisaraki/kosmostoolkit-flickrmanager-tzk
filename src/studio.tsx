@@ -59,9 +59,9 @@ import "./studio.css";
 import { actionNames, shortcut, type PhotoAction } from "./photoActions";
 import { Pencil, Settings2, Trash2 } from "lucide-react";
 const photoCommands = [
-  ["rename", Pencil, "更名", "F2"],
-  ["exif", Settings2, "EXIF", ""],
-  ["delete", Trash2, "刪除", "Del"],
+  ["rename", Pencil, "F2"],
+  ["exif", Settings2, ""],
+  ["delete", Trash2, "Del"],
 ] as const;
 type Mode = "grid" | "list" | "view" | "compare";
 const sizes = (n?: number) =>
@@ -293,6 +293,7 @@ type StudioProps<T extends Asset> = {
   rank?: (i: number) => string;
   caption?: (i: number) => string;
   photoCount?: number;
+  memberships?: (item: T) => ReactNode;
   openDetails?: (it: T, i: number) => void;
   onPhotoAction?: (op: PhotoAction) => void;
   info?: string;
@@ -385,14 +386,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     p.setSelected(next);
   }
   const photoBlocked = (op: PhotoAction) =>
-    op === "delete"
-      ? p.photoCount === 0
-      : (p.photoCount ?? selected.size) < selected.size;
+    op !== "delete" && (p.photoCount ?? selected.size) < selected.size;
   const photoHint = (op: PhotoAction) =>
     op === "delete"
-      ? p.photoCount
-        ? "核對作業區全部 " + p.photoCount + " 張照片，保留影片"
-        : "請選取照片，影片不支援刪除"
+      ? "核對作業區的照片與影片，混選時可勾選一併刪除影片"
       : photoBlocked(op)
         ? "請先移出作業區內的影片"
         : actionNames[op] + " · 作業區 " + selected.size + " 筆";
@@ -649,6 +646,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     ["view", "單張檢視 (E)", <Picture size={16} />],
     ["compare", "雙張比較 (C)", <Columns2 size={16} />],
   ];
+  const [navigatorOpen, setNavigatorOpen] = useState(true);
   const trueWide = wide && reviewing;
   const showLeft = side && !trueWide,
     showRight = inspect && !trueWide;
@@ -1248,7 +1246,11 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         </main>
         {showRight && (
           <aside className="inspector">
-            <details open className="fold">
+            <details
+              open={navigatorOpen}
+              onToggle={(e) => setNavigatorOpen(e.currentTarget.open)}
+              className="fold"
+            >
               <summary>導覽預覽</summary>
               <div className="inside">
                 {item ? (
@@ -1256,7 +1258,6 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <button
                       className={active ? "navigator picked" : "navigator"}
                       data-media={item.video ? "video" : "photo"}
-                      onContextMenu={(e) => context(e, index)}
                       title={item.video ? "在 Flickr 播放影片" : "切換單張檢視"}
                       onClick={open}
                     >
@@ -1269,27 +1270,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <div className="filename" title={label}>
                       {label}
                     </div>
-                    {p.onPhotoAction && (
-                      <div className="photo-ops">
-                        {photoCommands.map(([op, Icon, short]) => (
-                          <button
-                            key={op}
-                            className={op === "delete" ? "danger" : ""}
-                            disabled={
-                              busy ||
-                              photoBlocked(op) ||
-                              (!!p.batchStrip && !selected.size)
-                            }
-                            title={photoHint(op)}
-                            aria-label={actionNames[op]}
-                            onClick={() => p.onPhotoAction?.(op)}
-                          >
-                            <Icon size={13} />
-                            {short}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {navigatorOpen && p.memberships?.(item)}
                     <Rating
                       disabled={emptyBasket}
                       value={ratingValue}
@@ -1313,7 +1294,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 ) : (
                   <div className="vacant">
                     <Picture size={26} strokeWidth={1.35} />
-                    <span>選取照片後預覽</span>
+                    <span>選取項目後預覽</span>
                   </div>
                 )}
               </div>
@@ -1324,7 +1305,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <summary>相片資訊</summary>
                 <div className="inside">
                   <dl>
-                    {item.album && (
+                    {item.album && (local || !p.memberships) && (
                       <>
                         <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
                         <dd>{item.album}</dd>
@@ -1488,7 +1469,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               <kbd>P</kbd>
             </button>
             {p.onPhotoAction &&
-              photoCommands.map(([op, Icon, , key]) => (
+              photoCommands.map(([op, Icon, key]) => (
                 <button
                   title={photoHint(op)}
                   key={op}
@@ -1504,13 +1485,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 >
                   <span>
                     <Icon size={14} />
-                    {actionNames[op]}
-                    {p.batchStrip
-                      ? op === "delete"
-                        ? " · " + p.photoCount + " 張"
-                        : " · " + selected.size + " 筆"
-                      : ""}
-                    …
+                    {op === "delete" &&
+                    (p.photoCount ?? selected.size) < selected.size
+                      ? p.photoCount
+                        ? "刪除媒體"
+                        : "刪除影片"
+                      : actionNames[op]}
+                    {p.batchStrip ? " · " + selected.size + " 筆" : ""}…
                   </span>
                   <kbd>{key}</kbd>
                 </button>
@@ -1555,8 +1536,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               ...(p.onPhotoAction
                 ? [
                     ["F2", "更改作業區照片的 Flickr 標題"],
-                    ["Delete / ⌘ 退格", "開啟作業區照片刪除確認"],
-                    ["右鍵", "對作業區更名、處理 EXIF 或刪除照片"],
+                    ["Delete / ⌘ 退格", "開啟作業區照片與影片刪除確認"],
+                    ["右鍵", "更名、處理 EXIF 或刪除照片與影片"],
                   ]
                 : []),
               ["← ↑ ↓ →", "瀏覽相片，按住 Shift 可連選"],

@@ -80,7 +80,7 @@ test("partial delete prunes only verified IDs and affected days", () => {
   assert.deepEqual([...affectedDays(photos, change)], ["2026-01-01"]);
   assert.deepEqual(applyCatalog(list, change), list);
   assert.ok(change.warning);
-  assert.match(change.message, /1 張照片。已停止/);
+  assert.match(change.message, /1 筆。已停止/);
 });
 test("a quota-limited batch requires its own count and retains the album", () => {
   assert.equal(
@@ -88,7 +88,8 @@ test("a quota-limited batch requires its own count and retains the album", () =>
       token: "token",
       total: 1000,
       videos: 9,
-      photos: [{ id: "1", title: "A", others: ["22"] }],
+      includeVideos: false,
+      photos: [{ id: "1", title: "A", video: false, others: ["22"] }],
     }),
     "刪除 1 張照片",
   );
@@ -141,5 +142,26 @@ test("same-name draft remains selectable when its namesake is a move source", ()
       (a) => a.id,
     ),
     ["22", "11"],
+  );
+});
+
+test("purge confirmation counts only the exact media in this batch", () => {
+  const photo = { id: "1", title: "one", video: false, others: [] };
+  const video = { id: "2", title: "two", video: true, others: ["12"] };
+  const preview = {
+    token: "q",
+    total: 14,
+    videos: 4,
+    includeVideos: true,
+    photos: [photo, video],
+  };
+  assert.equal(confirmationFor(preview), "刪除 1 張照片及 1 部影片");
+  assert.equal(
+    confirmationFor({ ...preview, photos: [video] }),
+    "刪除 1 部影片",
+  );
+  assert.equal(
+    confirmationFor({ ...preview, photos: [photo] }),
+    "刪除 1 張照片",
   );
 });

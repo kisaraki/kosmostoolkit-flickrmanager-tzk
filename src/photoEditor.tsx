@@ -256,7 +256,8 @@ export function PhotoEditor({
                       run(
                         "正在刪除，請勿關閉程式…",
                         async () => {
-                          await invoke("delete_photo", {
+                          await invoke("delete_media", {
+                            video: false,
                             id,
                             revision,
                             confirmation: answer,

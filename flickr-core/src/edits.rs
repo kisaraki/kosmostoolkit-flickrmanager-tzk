@@ -11,6 +11,7 @@ const REPLACE: &str = "https://up.flickr.com/services/replace/";
 
 #[derive(Serialize, Clone)]
 pub struct Info {
+    pub video: bool,
     pub id: String,
     pub title: String,
     pub format: String,
@@ -21,7 +22,7 @@ pub struct Info {
 
 fn snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
     if v["photo"]["media"] != "photo" {
-        return Err("影片僅支援相簿管理，無法進行照片編輯或刪除。".into());
+        return Err("影片不支援照片更名、EXIF 或原檔替換。".into());
     }
     media_snapshot(v, id, owner)
 }
@@ -31,19 +32,20 @@ fn media_snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
         || p["owner"]["nsid"] != owner
         || !matches!(p["media"].as_str(), Some("photo" | "video"))
     {
-        return Err("不是目前帳號的照片，已停止。".into());
+        return Err("項目、類型或擁有者不符，已停止。".into());
     }
     let title = txt(&p["title"]);
     let format = txt(&p["originalformat"]).to_lowercase();
     let date = txt(&p["dates"]["taken"]);
     let updated = &p["dates"]["lastupdate"];
     if crate::num(updated).is_none() || !p["title"]["_content"].is_string() {
-        return Err("Flickr 未提供完整的照片版本資料。".into());
+        return Err("Flickr 未提供完整的媒體版本資料。".into());
     }
     let version = serde_json::json!([
         id,
         owner,
         updated,
+        p["media"],
         title,
         date,
         p["secret"],
@@ -54,6 +56,7 @@ fn media_snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
     let revision = URL_SAFE_NO_PAD.encode(Sha256::digest(version.to_string()));
     let thumb = crate::preview_url(p, id);
     Ok(Info {
+        video: p["media"] == "video",
         id: id.to_owned(),
         title,
         format,
@@ -61,6 +64,19 @@ fn media_snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
         revision,
         thumb,
     })
+}
+pub(crate) fn delete_text(id: &str, video: bool) -> String {
+    if video {
+        format!("刪除影片 {id}")
+    } else {
+        format!("刪除 {id}")
+    }
+}
+fn validate_deletion(current: &Info, revision: &str, video: bool) -> Result<()> {
+    if current.video != video || current.revision != revision || revision.is_empty() {
+        return Err("媒體類型或版本已變更，請重新核對。".into());
+    }
+    Ok(())
 }
 fn valid_title(raw: &str) -> Result<&str> {
     let title = raw.trim();
@@ -138,7 +154,7 @@ fn replaced(body: &str, id: &str) -> Result<String> {
 // Writes have already finished. Only the paced read may be repeated.
 fn confirm<T>(id: &str, mut read: impl FnMut() -> Result<Option<T>>) -> Result<T> {
     let pending =
-        format!("Flickr 已接受照片 {id} 的變更，尚未核實。請用「核對同步」查詢，勿重送。");
+        format!("Flickr 已接受項目 {id} 的變更，尚未核實。請用「核對同步」查詢，勿重送。");
     for _ in 0..3 {
         match read() {
             Ok(Some(value)) => return Ok(value),
@@ -154,8 +170,7 @@ impl Api {
         self.lookup(id)?
             .ok_or_else(|| "Flickr 找不到照片或無權讀取，請重新整理。".into())
     }
-    // Read-only library verification. All editor and deletion paths keep
-    // using the photo-only snapshot, including before writes.
+    // Metadata editing and replacement keep using photo-only snapshots.
     pub fn lookup_media(&mut self, id: &str) -> Result<Option<Info>> {
         check_id(id)?;
         self.request_optional("flickr.photos.getInfo", false, &[("photo_id", id)])?
@@ -201,13 +216,22 @@ impl Api {
                 .map(|info| info.title))
         })
     }
-    pub fn delete_photo(&mut self, id: &str, revision: &str, confirmation: &str) -> Result<()> {
-        if self.access != Access::Delete || confirmation != format!("刪除 {id}") {
-            return Err("需要刪除權限與相符的照片確認文字。".into());
+    pub fn delete_media(
+        &mut self,
+        id: &str,
+        revision: &str,
+        video: bool,
+        confirmation: &str,
+    ) -> Result<()> {
+        if self.access != Access::Delete || confirmation != delete_text(id, video) {
+            return Err("需要刪除權限與相符的媒體確認文字。".into());
         }
-        self.current(id, revision)?;
+        let current = self
+            .lookup_media(id)?
+            .ok_or("查無項目或無權讀取，未刪除。")?;
+        validate_deletion(&current, revision, video)?;
         self.call("flickr.photos.delete", true, &[("photo_id", id)])?;
-        confirm(id, || Ok(self.lookup(id)?.is_none().then_some(())))
+        confirm(id, || Ok(self.lookup_media(id)?.is_none().then_some(())))
     }
     fn original_source(&mut self, id: &str) -> Result<url::Url> {
         check_id(id)?;
@@ -349,7 +373,15 @@ mod tests {
         v["photo"]["title"]["_content"] = json!("新標題");
         assert_ne!(a.revision, snapshot(&v, "7", "me").unwrap().revision);
         v["photo"]["media"] = json!("video");
-        assert!(media_snapshot(&v, "7", "me").is_ok());
+        let video = media_snapshot(&v, "7", "me").unwrap();
+        assert!(video.video);
+        assert!(validate_deletion(&video, &video.revision, true).is_ok());
+        assert!(validate_deletion(&video, &video.revision, false).is_err());
+        assert!(validate_deletion(&video, &a.revision, true).is_err());
+        assert_ne!(delete_text("7", true), delete_text("7", false));
+        let mut same = v.clone();
+        same["photo"]["media"] = json!("photo");
+        assert_ne!(snapshot(&same, "7", "me").unwrap().revision, video.revision);
         assert!(media_snapshot(&v, "7", "other").is_err());
         assert!(snapshot(&v, "7", "me").is_err());
         assert_eq!(valid_title(" 新標題 ").unwrap(), "新標題");

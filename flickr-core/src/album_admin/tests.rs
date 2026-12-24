@@ -32,6 +32,7 @@ fn fixture() -> (Fake, RemovalPlan) {
         .photos
         .iter()
         .map(|id| Entry {
+            video: false,
             id: id.clone(),
             title: id.clone(),
             others: ["11".into()].into(),
@@ -49,6 +50,7 @@ fn fixture() -> (Fake, RemovalPlan) {
             lag: false,
         },
         RemovalPlan {
+            include_videos: false,
             id: "10".into(),
             token: "token".into(),
             owner: "me".into(),
@@ -84,8 +86,12 @@ impl AlbumService for Fake {
         if self.fail && entry.id == "2" {
             return Err("timeout".into());
         }
-        assert!(self.members.photos.remove(&entry.id));
-        if self.auto_remove && self.members.photos.is_empty() {
+        if entry.video {
+            assert!(self.members.videos.remove(&entry.id));
+        } else {
+            assert!(self.members.photos.remove(&entry.id));
+        }
+        if self.auto_remove && self.members.photos.is_empty() && self.members.videos.is_empty() {
             self.meta = None
         }
         Ok(())
@@ -240,4 +246,52 @@ fn budget_batches_and_cancel_keep_the_album() {
     assert_eq!(api.writes, ["1"]);
     assert!(!out.removed);
     assert!(api.members.insert("2".into(), true).is_err());
+}
+
+#[test]
+fn video_purge_requires_explicit_scope_and_exact_counts() {
+    for mixed in [true, false] {
+        let (mut api, mut p) = fixture();
+        if !mixed {
+            p.members.photos.clear();
+            api.members.photos.clear();
+            p.photos.clear();
+            p.total = 0;
+        }
+        p.photos.push(Entry {
+            video: true,
+            id: "3".into(),
+            title: "video".into(),
+            others: ["11".into()].into(),
+            revision: "v1".into(),
+        });
+        let expected = if mixed {
+            "刪除 2 張照片及 1 部影片"
+        } else {
+            "刪除 1 部影片"
+        };
+        let valid =
+            |p: &RemovalPlan, text: &str| p.validate(Access::Delete, "me", "10", "token", text);
+        assert!(valid(&p, expected).is_err());
+        p.include_videos = true;
+        assert!(valid(&p, "刪除 2 張照片").is_err());
+        assert!(valid(&p, expected).is_ok());
+        assert!(p
+            .validate(Access::Write, "me", "10", "token", expected)
+            .is_err());
+        let mut out = Outcome::default();
+        p.run(&mut api, &PROGRESS, &mut out).unwrap();
+        assert!(out.removed && api.members.videos.is_empty());
+        assert_eq!(out.deleted.last().unwrap(), "3");
+    }
+}
+#[test]
+fn partial_mixed_album_does_not_remove_remaining_video() {
+    let (mut api, mut p) = fixture();
+    p.include_videos = true;
+    let mut out = Outcome::default();
+    p.run(&mut api, &PROGRESS, &mut out).unwrap();
+    assert!(!out.removed);
+    assert_eq!(api.writes, ["1", "2"]);
+    assert!(api.members.videos.contains("3"));
 }

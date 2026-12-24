@@ -8,7 +8,8 @@ export type AlbumPreview = {
   token: string;
   total: number;
   videos: number;
-  photos: { id: string; title: string; others: string[] }[];
+  includeVideos: boolean;
+  photos: { id: string; title: string; video: boolean; others: string[] }[];
 };
 export type AlbumAction =
   | { kind: "rename"; title: string }
@@ -39,8 +40,20 @@ export function validName(title: string, previous: string) {
     !/[\u0000-\u001f\u007f-\u009f]/.test(name)
   );
 }
+export function mediaCounts(total: number, videos: number) {
+  const photos = total - videos;
+  return [photos && photos + " 張照片", videos && videos + " 部影片"]
+    .filter(Boolean)
+    .join("及 ");
+}
 export function confirmationFor(preview: AlbumPreview) {
-  return "刪除 " + preview.photos.length + " 張照片";
+  return (
+    "刪除 " +
+    mediaCounts(
+      preview.photos.length,
+      preview.photos.filter((p) => p.video).length,
+    )
+  );
 }
 export function catalogChange(
   album: Album,
@@ -54,11 +67,10 @@ export function catalogChange(
       ? "已移除相簿「" + album.title + "」。"
       : "";
   if (action.kind === "remove" && removed) message += "照片與影片均已保留。";
-  if (deleted.length)
-    message += "已核實永久刪除 " + deleted.length + " 張照片。";
+  if (deleted.length) message += "已核實永久刪除 " + deleted.length + " 筆。";
   const batch = action.kind === "purge" && !removed && !error;
   if (batch)
-    message += "本批完成，相簿仍保留。請於額度足夠時重新核對其餘照片。";
+    message += "本批完成，相簿仍保留。請於額度足夠時重新核對其餘項目。";
   if (error) message += error;
   const automatic = (name: string) => name.trim() === "自動上傳";
   const rescan =

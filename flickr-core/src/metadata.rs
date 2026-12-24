@@ -390,6 +390,7 @@ mod tests {
             image.save(&path).unwrap();
             let initial = fs::read(&path).unwrap();
             let info = Info {
+                video: false,
                 id: "42".into(),
                 format: ext.into(),
                 title: "test".into(),

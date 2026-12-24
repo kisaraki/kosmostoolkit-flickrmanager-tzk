@@ -36,9 +36,6 @@ export function BatchStrip({
       range ? stripRange(basket, range.anchor, range.end) : new Set<string>(),
     [range, basket],
   );
-  const markedPhotos = [...marked].filter(
-    (id) => basket.has(id) && !basket.get(id)?.photo.video,
-  ).length;
   const select = (id: string, extend: boolean) => {
     mark({
       anchor: extend && range && marked.size ? range.anchor : id,
@@ -248,7 +245,7 @@ export function BatchStrip({
       {marked.size ? (
         <div className="batch-ops range-ops">
           <button
-            title="只取消這段選片，不會刪除 Flickr 照片或解除相簿"
+            title="只取消這段選片，不會刪除原檔或解除相簿"
             disabled={busy}
             onClick={() => remove(marked)}
           >
@@ -256,15 +253,11 @@ export function BatchStrip({
           </button>
           <button
             className="danger"
-            title={
-              markedPhotos
-                ? "只核對連選範圍內的照片，保留影片和範圍外的選片"
-                : "連選範圍只有影片，無法刪除影片"
-            }
-            disabled={busy || !markedPhotos}
+            title="只核對連選範圍內的照片與影片，範圍外的選片會保留"
+            disabled={busy}
             onClick={() => run("delete", marked)}
           >
-            刪除 {markedPhotos} 張照片
+            刪除選取項目…
           </button>
           <button
             title="取消範圍，保留作業區全部選片（Esc）"
@@ -298,16 +291,12 @@ export function BatchStrip({
             EXIF
           </button>
           <button
-            title={
-              !photoCount
-                ? "請選取照片，影片不支援刪除"
-                : "核對作業區全部 " + photoCount + " 張照片，保留影片"
-            }
+            title="核對作業區的照片與影片，混選時可勾選一併刪除影片"
             className="danger"
-            disabled={!photoCount || busy}
+            disabled={!rows.length || busy}
             onClick={() => run("delete")}
           >
-            刪除照片
+            {photoLocked ? (photoCount ? "刪除媒體" : "刪除影片") : "刪除照片"}
           </button>
           <button
             title="清空作業區，不刪除原檔"

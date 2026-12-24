@@ -120,17 +120,15 @@ dialog:has(.exif-fields) {
   gap: 8px;
   color: var(--accent);
 }
-.photo-ops {
+.photo-editor .consent {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 8px;
+  gap: 8px;
 }
-.photo-ops button {
-  flex: 1;
-  padding-inline: 3px;
-  font-size: 11px;
-  gap: 3px;
+.photo-editor .consent input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--selection, #ff0084);
 }
 .context .photo-command {
   border-top: 1px solid var(--line);

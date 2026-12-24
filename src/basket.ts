@@ -111,10 +111,7 @@ export function deletionPlan(basket: Basket, range?: ReadonlySet<string>) {
   let videos = 0;
   for (const [id, { photo, source }] of basket) {
     if (range && !range.has(id)) continue;
-    if (photo.video) {
-      videos++;
-      continue;
-    }
+    if (photo.video) videos++;
     photos.push(photo);
     origins.set(id, source);
   }

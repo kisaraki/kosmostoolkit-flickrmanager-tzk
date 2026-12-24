@@ -1254,3 +1254,39 @@ kbd {
   bottom: 0;
   padding: 0 3px;
 }
+
+.memberships {
+  margin: 10px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.memberships strong {
+  color: var(--muted);
+  font-size: 11px;
+}
+.memberships small {
+  display: block;
+  margin: 5px 0;
+  color: var(--muted);
+}
+.memberships ul {
+  margin: 5px 0;
+  max-height: 145px;
+  overflow-y: auto;
+  padding: 0;
+  list-style: none;
+}
+.memberships li button {
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 4px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  border: none;
+}
+.memberships li svg {
+  flex: none;
+  color: var(--accent);
+}

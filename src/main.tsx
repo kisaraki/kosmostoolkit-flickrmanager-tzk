@@ -36,6 +36,7 @@ import { AlbumVerifier, type Verification } from "./albumVerifier";
 import { Progress, Result, type Notice } from "./feedback";
 import { Find, Dates, Modal, Cover } from "./shared";
 import { Studio } from "./studio";
+import { Memberships } from "./memberships";
 import { Updates } from "./updates";
 import { SyncDialog } from "./syncDialog";
 import { PhotoEditor, type Update } from "./photoEditor";
@@ -160,11 +161,7 @@ function Library() {
     const plan = op === "delete" ? deletionPlan(basket, range) : undefined;
     const list = plan?.photos ?? chosen;
     if (!list.length) {
-      notify(
-        plan?.videos
-          ? "選取範圍只有影片，無法刪除影片。"
-          : "請先將照片加入膠片批次作業區。",
-      );
+      notify("請先將照片或影片加入膠片批次作業區。");
       return;
     }
     notify("");
@@ -569,7 +566,7 @@ function Library() {
     const batchWarning = change.kind === "batch" && !!change.error;
     const message =
       change.kind === "batch"
-        ? "已核實 " + ids.size + " 張照片的變更。" + change.error
+        ? "已核實 " + ids.size + " 筆項目的變更。" + change.error
         : change.kind === "catalog"
           ? change.message
           : change.kind === "uncertain"
@@ -812,6 +809,15 @@ function Library() {
   return (
     <>
       <Studio<Photo>
+        memberships={(it) => (
+          <Memberships
+            key={it.id}
+            id={it.id}
+            albums={albums}
+            open={load}
+            paused={lock.current || verifier.active}
+          />
+        )}
         photoCount={photoCount}
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
@@ -1238,7 +1244,7 @@ function Library() {
                   編輯照片與相簿
                 </button>
                 <button
-                  title="授權相簿管理與永久刪除照片"
+                  title="授權相簿管理與永久刪除照片或影片"
                   className="danger"
                   disabled={!!busy}
                   onClick={() => connect("delete")}
@@ -1418,7 +1424,7 @@ function Library() {
                 </p>
                 {hasVideo && (
                   <p>
-                    作業區含影片。刪除只處理照片，影片會留在作業區。更名或修改
+                    影片可變更相簿或永久刪除。混選時請勾選是否一併刪除影片。更名或修改
                     EXIF 前請先移出影片。
                   </p>
                 )}
@@ -1461,6 +1467,17 @@ function Library() {
                       {t}
                     </button>
                   ))}
+                  <button
+                    className="danger"
+                    style={{ gridColumn: "1/-1" }}
+                    title="核對整個作業區的選片後永久刪除，並非只解除本相簿"
+                    disabled={
+                      !session || !selected.size || !!busy || verifier.active
+                    }
+                    onClick={() => batchPhotos("delete")}
+                  >
+                    刪除作業區媒體…
+                  </button>
                   <button
                     style={{ gridColumn: "1/-1" }}
                     title="只向 Flickr 查詢作業區選片是否仍在自動上傳，不會自動解除。每筆最多一次查詢，另需讀取相簿清單。"

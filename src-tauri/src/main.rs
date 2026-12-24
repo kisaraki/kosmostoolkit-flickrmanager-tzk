@@ -521,7 +521,7 @@ async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<
     work(state, move |lib| {
         lib.loaded(&id)?
             .sets(&id)
-            .map_err(|e| format!("flickr.photos.getAllContexts · 照片 {id} · {e}"))
+            .map_err(|e| format!("flickr.photos.getAllContexts · 項目 {id} · {e}"))
     })
     .await
 }
@@ -564,15 +564,16 @@ async fn rename_photo(
     .await
 }
 #[tauri::command]
-async fn delete_photo(
+async fn delete_media(
     state: tauri::State<'_, Store>,
     id: String,
     revision: String,
     confirmation: String,
+    video: bool,
 ) -> Result<()> {
     work(state, move |lib| {
         lib.loaded(&id)?
-            .delete_photo(&id, &revision, &confirmation)?;
+            .delete_media(&id, &revision, video, &confirmation)?;
         lib.ids.remove(&id);
         lib.basket.remove(&id);
         lib.draft = None;
@@ -692,7 +693,7 @@ fn main() {
             check_sync,
             photo_info,
             rename_photo,
-            delete_photo,
+            delete_media,
             download_exif,
             save_exif,
             replace_photo,

@@ -144,33 +144,37 @@ const mixed = selection(
   ],
   "",
 );
-test("cross-album deletion freezes only photos, once per ID in basket order", () => {
+test("cross-album deletion freezes photos and videos, once per ID in basket order", () => {
   const snapshot = new Map(mixed);
   const plan = deletionPlan(snapshot);
   snapshot.clear();
   assert.deepEqual(
     plan.photos.map((p) => p.id),
-    ["1", "2", "4"],
+    ["1", "2", "3", "4"],
   );
   assert.deepEqual(
     [...plan.origins],
     [
       ["1", "11"],
       ["2", "22"],
+      ["3", ""],
       ["4", ""],
     ],
   );
   assert.equal(plan.limited, false);
   assert.equal(plan.videos, 1);
 });
-test("range deletion cannot fall back to the entire basket or include videos", () => {
-  for (const ids of [[], ["missing"], ["3"]]) {
+test("range deletion handles video-only and mixed ranges without widening the scope", () => {
+  for (const ids of [[], ["missing"]]) {
     const plan = deletionPlan(mixed, new Set(ids));
     assert.equal(plan.limited, true);
     assert.deepEqual(plan.photos, []);
   }
   const plan = deletionPlan(mixed, new Set(["3", "2", "1"]));
-  assert.deepEqual(plan.photos, [a, b]);
+  assert.deepEqual(plan.photos, [a, b, mixed.get("3")!.photo]);
+  assert.deepEqual(deletionPlan(mixed, new Set(["3"])).photos, [
+    mixed.get("3")!.photo,
+  ]);
   assert.equal(plan.videos, 1);
 });
 test("only verified deletions leave the basket after an interrupted cross-album batch", () => {
@@ -186,6 +190,6 @@ test("only verified deletions leave the basket after an interrupted cross-album 
   );
   assert.deepEqual(
     deletionPlan(left).photos.map((p) => p.id),
-    ["2", "4"],
+    ["2", "3", "4"],
   );
 });

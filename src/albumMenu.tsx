@@ -7,6 +7,7 @@ import {
   albumLabels,
   catalogChange,
   confirmationFor,
+  mediaCounts,
   validName,
   type Album,
   type AlbumAction,
@@ -27,7 +28,7 @@ type Props = {
   close: () => void;
   finish: (change: CatalogChange) => void;
 };
-type Mode = "rename" | "remove" | "purge";
+type Mode = "rename" | "remove" | "purge" | "purgeAll";
 export function AlbumMenu({
   target,
   albums,
@@ -100,7 +101,7 @@ export function AlbumMenu({
           相簿更名
         </button>
         <button
-          title="選擇只移除相簿，或同時永久刪除照片"
+          title="選擇只移除相簿，或同時永久刪除照片與影片"
           className="danger"
           onClick={() => choose("remove")}
         >
@@ -109,13 +110,22 @@ export function AlbumMenu({
         </button>
       </dialog>
     );
-  const purge = mode === "purge";
+  const purge = mode === "purge" || mode === "purgeAll";
   const editing = mode === "rename";
   const required = purge ? "delete" : "write";
   const allowed = purge ? access === "delete" : access !== "read";
   const canStop = purge && allowed;
   const typed = preview ? confirmationFor(preview) : "";
-  const batch = preview && preview.photos.length < preview.total;
+  const targetCount = preview
+    ? preview.total + (preview.includeVideos ? preview.videos : 0)
+    : 0;
+  const batch = preview && preview.photos.length < targetCount;
+  const summary =
+    preview &&
+    mediaCounts(
+      preview.photos.length,
+      preview.photos.filter((p) => p.video).length,
+    );
   const shared = preview?.photos.filter((row) => row.others.length) ?? [];
   const names = new Map(albums.map((a) => [a.id, a.title]));
   const params = { id: album.id, expected: album.title };
@@ -147,10 +157,11 @@ export function AlbumMenu({
       onProgress = new Channel<string>();
       onProgress.onmessage = setBusy;
       if (purge && !preview) {
-        setBusy("讀取相簿與照片清單…");
+        setBusy("讀取相簿與媒體清單…");
         show(
           await invoke<AlbumPreview>("preview_album_removal", {
             ...params,
+            includeVideos: mode === "purgeAll",
             onProgress,
           }),
         );
@@ -239,7 +250,7 @@ export function AlbumMenu({
           <>
             <fieldset disabled={!!busy}>
               <legend>刪除範圍</legend>
-              {(["remove", "purge"] as const).map((key) => (
+              {(["remove", "purge", "purgeAll"] as const).map((key) => (
                 <label key={key} className="consent">
                   <input
                     type="radio"
@@ -251,11 +262,17 @@ export function AlbumMenu({
                     }}
                   />
                   <span>
-                    {key === "remove" ? "僅移除相簿" : "同時刪除照片"}
+                    {key === "remove"
+                      ? "僅移除相簿"
+                      : key === "purge"
+                        ? "同時刪除照片"
+                        : "同時刪除照片與影片"}
                     <small>
                       {key === "remove"
-                        ? "保留 Flickr 圖庫內所有照片和影片，以及其他相簿中的照片。"
-                        : "永久刪除相簿內的照片，其他相簿也會失去這些照片。影片仍留在 Flickr 圖庫。"}
+                        ? "保留 Flickr 圖庫與其他相簿中的所有照片和影片。"
+                        : key === "purge"
+                          ? "永久刪除照片，影片仍留在 Flickr 圖庫。"
+                          : "永久刪除相簿內的所有照片和影片，其他相簿也會失去相同項目。"}
                     </small>
                   </span>
                 </label>
@@ -263,7 +280,7 @@ export function AlbumMenu({
             </fieldset>
             {purge && !preview && (
               <p className="risk">
-                涵蓋整本相簿，不受日期或畫面選取範圍限制。先核對清單，此步驟不會刪除照片。每張約需
+                涵蓋整本相簿，不受日期或畫面選取範圍限制。先核對清單，此步驟不會刪除原檔。每筆約需
                 2 次查詢，確認後另需約 4 次請求。額度不足時會分批。
               </p>
             )}
@@ -271,19 +288,20 @@ export function AlbumMenu({
               <>
                 <p className="risk">
                   {batch
-                    ? "本批只刪除 " +
-                      preview.photos.length +
-                      " / " +
-                      preview.total +
-                      " 張照片，保留相簿。剩餘照片需另行核對。"
-                    : "將移除相簿並永久刪除全部 " +
-                      preview.photos.length +
-                      " 張照片。"}
-                  其中 {shared.length} 張也在其他相簿。永久刪除後無法復原。
+                    ? "本批永久刪除 " +
+                      summary +
+                      "（共 " +
+                      targetCount +
+                      " 筆），保留相簿。其餘項目需另行核對。"
+                    : "將移除相簿並永久刪除 " + summary + "。"}
+                  {!preview.includeVideos &&
+                    preview.videos > 0 &&
+                    "影片仍保留在圖庫。"}
+                  其中 {shared.length} 筆也在其他相簿。永久刪除後無法復原。
                 </p>
                 <details className="manifest" open={shared.length > 0}>
                   <summary>
-                    本批照片及受影響的其他相簿（{preview.photos.length} 張）
+                    本批清單及受影響的其他相簿（{preview.photos.length} 筆）
                   </summary>
                   <div>
                     {[
@@ -291,7 +309,8 @@ export function AlbumMenu({
                       ...preview.photos.filter((p) => !p.others.length),
                     ].map((p) => (
                       <p key={p.id}>
-                        {p.title || "未命名"} · {p.id}
+                        {p.video ? "影片" : "照片"} · {p.title || "未命名"} ·{" "}
+                        {p.id}
                         {p.others.length > 0 && (
                           <small>
                             同時從{" "}
@@ -387,10 +406,14 @@ export function AlbumMenu({
                 : !purge
                   ? "確認僅移除相簿"
                   : !preview
-                    ? "核對照片清單"
+                    ? mode === "purgeAll"
+                      ? "核對照片與影片清單"
+                      : "核對照片清單"
                     : batch
-                      ? "永久刪除本批照片"
-                      : "永久刪除相簿與照片"}
+                      ? "永久刪除本批項目"
+                      : mode === "purgeAll"
+                        ? "永久刪除相簿與全部媒體"
+                        : "永久刪除相簿與照片"}
           </button>
         </div>
       </div>

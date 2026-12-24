@@ -21,6 +21,20 @@ const upgraded = (() => {
 
 let account = "";
 let generation = 0;
+const observers = new Set<() => void>();
+export function cacheVersion() {
+  return generation;
+}
+export function watchCache(onChange: () => void) {
+  observers.add(onChange);
+  return () => {
+    observers.delete(onChange);
+  };
+}
+function changed() {
+  generation += 1;
+  for (const notify of observers) notify();
+}
 let dbPromise: Promise<IDBDatabase> | undefined;
 const inflight = new Map<string, Promise<unknown>>();
 function database() {
@@ -68,14 +82,14 @@ async function prune() {
 let writes = 0;
 export function setCacheAccount(id: string) {
   account = id;
-  generation++;
+  changed();
   if (id) void prune().catch(() => {});
 }
 function epochKey() {
   return "tzk.cache.version." + account;
 }
 export function invalidateCache() {
-  generation++;
+  changed();
   if (account)
     try {
       localStorage.setItem(epochKey(), String(Date.now()));
@@ -157,7 +171,13 @@ export async function cached<T>(
   return job;
 }
 export function info<T>(id: string) {
-  return cached("info", id, () => invoke<T>("photo_info", { id }));
+  // Older photo revisions did not bind the media type. Refresh those on demand.
+  return cached(
+    "info",
+    id,
+    () => invoke<T>("photo_info", { id }),
+    (value) => (value as { video?: boolean })?.video === false,
+  );
 }
 export function sets(id: string) {
   return cached("sets", id, () => invoke<string[]>("photo_albums", { id }));

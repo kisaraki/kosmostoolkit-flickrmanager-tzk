@@ -42,6 +42,13 @@ test("HELP explains sync, review flags, verification and indexing together", () 
 });
 
 test("HELP covers video playback, filters and batch restrictions", () => {
-  for (const term of ["只看影片", "在 Flickr 播放影片", "影片批次管理"])
+  for (const term of [
+    "只看影片",
+    "在 Flickr 播放影片",
+    "影片批次管理",
+    "刪除作業區媒體",
+    "同時刪除照片與影片",
+    "所屬相簿",
+  ])
     assert.ok(searchHelp(sections, term).length);
 });

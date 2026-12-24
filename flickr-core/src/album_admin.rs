@@ -49,6 +49,7 @@ impl Members {
 
 #[derive(Serialize)]
 struct Entry {
+    video: bool,
     id: String,
     title: String,
     others: BTreeSet<String>,
@@ -57,6 +58,8 @@ struct Entry {
 }
 #[derive(Serialize)]
 pub struct RemovalPlan {
+    #[serde(rename = "includeVideos")]
+    include_videos: bool,
     token: String,
     total: usize,
     videos: usize,
@@ -102,7 +105,7 @@ fn title(raw: &str) -> Result<&str> {
 fn other_sets(sets: Vec<String>, album: &str) -> Result<BTreeSet<String>> {
     let mut ids: BTreeSet<_> = sets.into_iter().collect();
     if !ids.remove(album) {
-        return Err("照片已不在此相簿中，請重新核對。".into());
+        return Err("項目已不在此相簿中，請重新核對。".into());
     }
     Ok(ids)
 }
@@ -110,7 +113,7 @@ fn other_sets(sets: Vec<String>, album: &str) -> Result<BTreeSet<String>> {
 // Reserve capacity for another album listing, album removal and UI reload.
 fn batch_size(count: usize, pages: usize, remaining: usize) -> Result<usize> {
     if count == 0 {
-        return Err("此相簿沒有可刪除的照片，請選「僅移除相簿」。".into());
+        return Err("目前範圍沒有可刪除的項目，請變更刪除範圍。".into());
     }
     let n = count.min(remaining.saturating_sub(12 + 2 * pages) / 6);
     if n == 0 {
@@ -120,6 +123,18 @@ fn batch_size(count: usize, pages: usize, remaining: usize) -> Result<usize> {
 }
 
 impl RemovalPlan {
+    fn confirmation(&self) -> String {
+        let videos = self.photos.iter().filter(|entry| entry.video).count();
+        let photos = self.photos.len() - videos;
+        match (photos, videos) {
+            (0, n) => format!("刪除 {n} 部影片"),
+            (n, 0) => format!("刪除 {n} 張照片"),
+            (p, v) => format!("刪除 {p} 張照片及 {v} 部影片"),
+        }
+    }
+    fn target_count(&self) -> usize {
+        self.total + if self.include_videos { self.videos } else { 0 }
+    }
     fn validate(
         &self,
         access: Access,
@@ -133,7 +148,14 @@ impl RemovalPlan {
             || id != self.id
             || token != self.token
             || self.photos.is_empty()
-            || confirmation != format!("刪除 {} 張照片", self.photos.len())
+            || confirmation != self.confirmation()
+            || self.photos.iter().any(|e| {
+                if e.video {
+                    !self.include_videos || !self.members.videos.contains(&e.id)
+                } else {
+                    !self.members.photos.contains(&e.id)
+                }
+            })
         {
             return Err("刪除權限、核對清單或確認文字不符。".into());
         }
@@ -145,7 +167,7 @@ impl RemovalPlan {
         progress: &Progress,
         out: &mut Outcome,
     ) -> Result<()> {
-        progress.step("正在重新核對相簿與照片清單…")?;
+        progress.step("正在重新核對相簿與媒體清單…")?;
         if api.meta(&self.id)?.as_ref() != Some(&self.meta)
             || api.members(&self.id, progress)? != self.members
         {
@@ -153,23 +175,23 @@ impl RemovalPlan {
         }
         for (i, entry) in self.photos.iter().enumerate() {
             progress.step(format!(
-                "核對照片歸屬 · 第 {} / {} 張",
+                "核對項目歸屬 · 第 {} / {} 筆",
                 i + 1,
                 self.photos.len()
             ))?;
             if other_sets(api.contexts(&entry.id)?, &self.id)? != entry.others {
-                return Err(format!("照片 {} 的相簿歸屬已變更，已停止。", entry.id));
+                return Err(format!("項目 {} 的相簿歸屬已變更，已停止。", entry.id));
             }
             progress.step(format!(
-                "永久刪除並核實 · 第 {} / {} 張",
+                "永久刪除並核實 · 第 {} / {} 筆",
                 i + 1,
                 self.photos.len()
             ))?;
             api.delete_entry(entry)
-                .map_err(|e| format!("照片 {} 處理中斷。{e} 請先核對，勿重送。", entry.id))?;
+                .map_err(|e| format!("項目 {} 處理中斷。{e} 請先核對，勿重送。", entry.id))?;
             out.deleted.push(entry.id.clone());
         }
-        if self.photos.len() < self.total {
+        if self.photos.len() < self.target_count() {
             return Ok(());
         }
         progress.step("正在確認相簿是否已移除…")?;
@@ -179,7 +201,12 @@ impl RemovalPlan {
                 return Err("相簿資料已改變，保留相簿。".into());
             }
             let rest = api.members(&self.id, progress)?;
-            if !rest.photos.is_empty() || rest.videos != self.members.videos {
+            let videos_match = if self.include_videos {
+                rest.videos.is_empty()
+            } else {
+                rest.videos == self.members.videos
+            };
+            if !rest.photos.is_empty() || !videos_match {
                 return Err("相簿仍有照片或影片清單已變更，已停止移除相簿。".into());
             }
             progress.step("正在移除相簿並核實…")?;
@@ -260,7 +287,7 @@ impl AlbumService for Api {
                 return Err("相簿分頁已變更。".into());
             }
             for photo in p.photos {
-                result.insert(photo.id, false)?;
+                result.insert(photo.id, photo.video)?;
             }
             for video in p.videos {
                 result.insert(video, true)?;
@@ -278,7 +305,12 @@ impl AlbumService for Api {
         self.sets(id)
     }
     fn delete_entry(&mut self, entry: &Entry) -> Result<()> {
-        self.delete_photo(&entry.id, &entry.revision, &format!("刪除 {}", entry.id))
+        self.delete_media(
+            &entry.id,
+            &entry.revision,
+            entry.video,
+            &super::edits::delete_text(&entry.id, entry.video),
+        )
     }
     fn remove(&mut self, id: &str) -> Result<()> {
         self.call("flickr.photosets.delete", true, &[("photoset_id", id)])?;
@@ -298,7 +330,12 @@ impl AlbumService for Api {
     }
 }
 impl Api {
-    pub fn preview_removal(&mut self, album: &Album, progress: &Progress) -> Result<RemovalPlan> {
+    pub fn preview_removal(
+        &mut self,
+        album: &Album,
+        include_videos: bool,
+        progress: &Progress,
+    ) -> Result<RemovalPlan> {
         if self.access != Access::Delete {
             return Err("請先切換為「管理與刪除」權限。".into());
         }
@@ -311,24 +348,35 @@ impl Api {
         let total = members.photos.len();
         let videos = members.videos.len();
         let n = batch_size(
-            total,
+            total + if include_videos { videos } else { 0 },
             (total + videos).div_ceil(500),
             3000usize.saturating_sub(used()?),
         )?;
         let mut photos = Vec::with_capacity(n);
-        for (i, key) in members.photos.iter().take(n).enumerate() {
-            progress.step(format!("核對照片與其他相簿 · 第 {} / {n} 張", i + 1))?;
+        let targets = members
+            .photos
+            .iter()
+            .chain(members.videos.iter().filter(|_| include_videos));
+        for (i, key) in targets.take(n).enumerate() {
+            progress.step(format!("核對項目與其他相簿 · 第 {} / {n} 筆", i + 1))?;
             let others = other_sets(self.sets(key)?, id)?;
-            let info = self.info(key)?;
+            let info = self
+                .lookup_media(key)?
+                .ok_or("查無項目或無權讀取，請重新核對。")?;
+            if info.video != members.videos.contains(key) {
+                return Err("相簿清單與媒體類型不符，請重新核對。".into());
+            }
             photos.push(Entry {
+                video: info.video,
                 id: key.clone(),
                 title: info.title,
                 revision: info.revision,
                 others,
             });
         }
-        progress.step("照片清單核對完成。")?;
+        progress.step("媒體清單核對完成。")?;
         Ok(RemovalPlan {
+            include_videos,
             token: uuid::Uuid::new_v4().to_string(),
             id: id.clone(),
             owner: self.user.clone(),

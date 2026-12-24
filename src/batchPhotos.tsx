@@ -1,20 +1,29 @@
 import { info as cachedInfo } from "./localCache";
 import { Problem } from "./problem";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
 import type { Photo } from "./reload";
 import { confirmText, type Access } from "./photoActions";
-import { validName } from "./albumAdmin";
+import { validName, mediaCounts } from "./albumAdmin";
 import { numbered, type DeletionPlan } from "./basket";
 export type BatchResult = {
   deleted: Set<string>;
   renamed: Map<string, string>;
   error: string;
 };
-type Row = { id: string; title: string; revision: string; albums?: string[] };
+type Row = {
+  video: boolean;
+  id: string;
+  title: string;
+  revision: string;
+  albums?: string[];
+};
+function deleteText(id: string, video: boolean) {
+  return video ? "刪除影片 " + id : confirmText(id, "delete");
+}
 export function BatchPhotos({
-  photos,
+  photos: items,
   plan,
   label,
   op,
@@ -34,8 +43,17 @@ export function BatchPhotos({
   finish: (r: BatchResult) => void;
   used: number;
 }) {
-  const deleting = op === "delete",
-    count = photos.length;
+  const deleting = op === "delete";
+  const mixed = !!plan?.videos && plan.videos < items.length;
+  const [includeVideos, include] = useState(false);
+  const skipVideos = mixed && !includeVideos;
+  const photos = useMemo(
+    () => (skipVideos ? items.filter((p) => !p.video) : items),
+    [skipVideos, items],
+  );
+  const count = photos.length;
+  const videos = skipVideos ? 0 : (plan?.videos ?? 0);
+  const summary = mediaCounts(count, videos);
   const [rows, show] = useState<Row[]>([]);
   const [prefix, setPrefix] = useState("");
   const [answer, type] = useState("");
@@ -46,8 +64,8 @@ export function BatchPhotos({
   const allowed = deleting ? access === "delete" : access !== "read";
   const expected =
     count === 1
-      ? confirmText(photos[0].id, "delete")
-      : "刪除 " + count + " 張照片";
+      ? deleteText(photos[0].id, !!photos[0].video)
+      : "刪除 " + summary;
   const ready = count > 0 && rows.length === count;
   const valid = deleting
     ? answer === expected
@@ -73,7 +91,7 @@ export function BatchPhotos({
         const next: Row[] = [];
         for (const p of photos) {
           if (stop.current) return;
-          status("核對照片版本 · " + (next.length + 1) + " / " + count);
+          status("核對項目版本 · " + (next.length + 1) + " / " + count);
           if (deleting) {
             const row = await invoke<{
               info: Row | null;
@@ -83,13 +101,14 @@ export function BatchPhotos({
             if (
               !row.info ||
               row.info.id !== p.id ||
+              row.info.video !== !!p.video ||
               !row.info.revision ||
               !Array.isArray(row.albums)
             )
               throw Error(
-                "無法核對照片 " +
+                "無法核對項目 " +
                   p.id +
-                  " 的版本或歸屬，尚未刪除任何照片。" +
+                  " 的類型、版本或歸屬，尚未刪除任何項目。" +
                   (row.warning ?? ""),
               );
             next.push({ ...row.info, albums: row.albums });
@@ -121,10 +140,11 @@ export function BatchPhotos({
               count,
           );
           if (deleting) {
-            await invoke("delete_photo", {
+            await invoke("delete_media", {
+              video: row.video,
               id,
               revision,
-              confirmation: confirmText(id, "delete"),
+              confirmation: deleteText(id, row.video),
             });
             result.deleted.add(id);
           } else {
@@ -138,7 +158,7 @@ export function BatchPhotos({
         }
       } catch (e) {
         result.error =
-          "照片 " +
+          "項目 " +
           rowId +
           " 未核實。" +
           String(e) +
@@ -156,26 +176,39 @@ export function BatchPhotos({
     <Modal
       title={
         "膠片批次作業區 · " +
-        (deleting ? "刪除照片" : "照片更名") +
-        " · " +
-        count +
-        " 張"
+        (deleting ? "刪除 · " + summary : "照片更名 · " + count + " 張")
       }
       close={close}
       locked={!!busy}
     >
       <div className="photo-editor">
+        {mixed && plan && (
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={includeVideos}
+              disabled={!!busy}
+              onChange={(e) => {
+                include(e.target.checked);
+                show([]);
+                type("");
+                fail("");
+              }}
+            />
+            一併永久刪除 {plan.videos} 部影片
+          </label>
+        )}
         <p className={deleting ? "risk" : ""}>
           {deleting
             ? (plan?.limited
                 ? "只處理膠片連選範圍，範圍外的選片會保留。"
-                : "處理整個作業區的照片，包含目前畫面外的選片。") +
-              (plan?.videos
+                : "處理整個作業區，包含目前畫面外的選片。") +
+              (skipVideos && plan
                 ? "略過 " + plan.videos + " 部影片，保留在作業區。"
                 : "") +
               "確認後將從 Flickr 圖庫與所有相簿永久刪除以下 " +
-              count +
-              " 張照片，無法復原。"
+              summary +
+              "，無法復原。"
             : "依加入作業區的順序加上編號。只修改 Flickr 標題，保留原檔及說明。"}
         </p>
         {!deleting && (
@@ -194,6 +227,7 @@ export function BatchPhotos({
           <div>
             {(ready ? rows : photos).map((p, i) => (
               <span key={p.id}>
+                {deleting && (p.video ? "影片 · " : "照片 · ")}
                 {p.title || "未命名"} · {p.id}
                 {plan &&
                   " · 選自「" + label(plan.origins.get(p.id) ?? "") + "」"}
@@ -230,7 +264,7 @@ export function BatchPhotos({
               ? deleting
                 ? "剩餘額度不足。請稍後再試，或取消後在膠片上用 Shift 連選較小範圍。目前最多可核對並刪除 " +
                   Math.max(0, Math.floor((3000 - used - 2) / 5)) +
-                  " 張。"
+                  " 筆。"
                 : "剩餘額度不足，請縮小範圍或稍後再試。"
               : ""}
           </p>
@@ -244,7 +278,7 @@ export function BatchPhotos({
         <div className="buttons">
           {busy ? (
             <button
-              title="停止處理後面的照片，已完成的操作不會撤銷"
+              title="停止處理後面的項目，已完成的操作不會撤銷"
               onClick={() => {
                 stop.current = true;
               }}
@@ -263,7 +297,7 @@ export function BatchPhotos({
                 : !ready
                   ? "讀取雲端版本，尚不變更照片"
                   : deleting
-                    ? "永久刪除清單內的照片，無法復原"
+                    ? "永久刪除清單內的項目，無法復原"
                     : "依作業區順序更新 Flickr 標題"
             }
             className={deleting && ready ? "delete-final" : "cta"}
@@ -275,11 +309,15 @@ export function BatchPhotos({
             {!allowed
               ? "切換權限"
               : !ready
-                ? "核對照片清單"
+                ? videos
+                  ? "核對媒體清單"
+                  : "核對照片清單"
                 : deleting
                   ? plan?.limited
-                    ? "永久刪除連選的 " + count + " 張照片"
-                    : "永久刪除作業區照片"
+                    ? "永久刪除連選的 " + summary
+                    : videos
+                      ? "永久刪除 " + summary
+                      : "永久刪除作業區照片"
                   : "確認批次更名"}
           </button>
         </div>
