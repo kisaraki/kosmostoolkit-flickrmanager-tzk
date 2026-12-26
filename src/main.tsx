@@ -16,11 +16,14 @@ import {
   setCacheAccount,
   rememberCatalog,
   rememberAlbum,
+  scanCheckpoints,
   commitMemberships,
   markUncertain,
   cacheMutation,
   refreshFocus,
   syncMembership,
+  syncMembershipBatch,
+  membership,
   clearCache,
 } from "./localCache";
 import { signal } from "./signals";
@@ -260,8 +263,11 @@ function Library() {
       if (restored.length || (op === "restore" && result.error)) {
         const ids = new Set(rows.map((p) => p.id));
         if (result.error) markUncertain(ids);
-        for (const [id, sets] of restored) syncMembership(id, sets);
-        index.changed({ kind: "uncertain", ids, error: result.error || "" });
+        const affected = syncMembershipBatch(
+          restored,
+          new Set(result.affected),
+        );
+        index.restored(ids, affected, !!result.error);
       }
       const deleted = new Set(result.deleted);
       if (deleted.size) {
@@ -518,6 +524,7 @@ function Library() {
           setAlbums(list);
         },
         completeAlbum: rememberAlbum,
+        scanCheckpoints,
         status,
         deleted: confirmedDeleted.current,
         waiting: waiting.current,
@@ -884,6 +891,7 @@ function Library() {
       writing: boolean;
     }>();
     let writing = false;
+    let existing = 0;
     onProgress.onmessage = (event) => {
       if (event.created) plan.to = event.created;
       writing ||= event.writing;
@@ -895,6 +903,7 @@ function Library() {
         type Receipt = {
           removal?: RemovalProgress;
           skipped?: string[];
+          existing?: number;
           created: string | null;
           error: string | null;
         };
@@ -905,12 +914,21 @@ function Library() {
             ? { kind: "create", title, description }
             : mode === "remove"
               ? null
-              : { kind: "existing", id: to },
+              : {
+                  kind: "existing",
+                  id: to,
+                  overlap: [...ids].filter(
+                    (id) =>
+                      basket.get(id)?.source === to ||
+                      membership(id)?.ids.includes(to),
+                  ).length,
+                },
           ids: creating
             ? [primary, ...[...ids].filter((id) => id !== primary)]
             : [...ids],
           onProgress,
         });
+        existing = receipt.existing ?? 0;
         writing = true;
         if (removal && receipt.skipped?.length) {
           // The source changed since preview. A skipped ID was never dispatched.
@@ -966,7 +984,10 @@ function Library() {
                   title +
                   "」。"
                 : "已核實新增相簿「" + title + "」，共 " + ids.size + " 筆。"
-              : "已核實 " + ids.size + " 筆的相簿歸屬變更。",
+              : "已核實 " +
+                ids.size +
+                " 筆的相簿歸屬。" +
+                (existing ? existing + " 筆已在目標相簿，未重送加入。" : ""),
           success: true,
         });
       } else if (!writing) {
@@ -2150,11 +2171,11 @@ function Library() {
                 {mode === "move" ? "讀回核實全數加入目標後，才解除來源。" : ""}
               </p>
               <p>
-                預計 {calls} 次寫入，另需至少 {minReads}{" "}
+                最多 {calls} 次寫入，另需至少 {minReads}{" "}
                 次讀回核對，實際依相簿頁數而定。本程式近一小時尚餘{" "}
                 {Math.max(0, 3000 - used)} 次
                 {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
-                。完成後會同步相簿清單，直接更新已核實的歸屬。補查及同步另計讀取用量。
+                。若預估可省下請求，會先讀取目標相簿，略過已加入的項目。預查、補查與同步另計讀取用量。
                 若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少選取數量或稍後再試。</strong>

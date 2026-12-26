@@ -34,12 +34,13 @@ export function shortAlbumTail(
 
 export type ReadMembers = (album: string, page: number) => Promise<MemberPage>;
 
-// Compare the cost of scanning the affected albums with getInfo + getAllContexts.
+// Compare scanning affected albums with live per-item verification.
 // Never infer absence from the catalogue count, a truncated list or mixed pages.
 export async function verifyPages(
   plan: AlbumIntent,
   pending: string[],
   read: ReadMembers,
+  costPerItem: 1 | 2 = 2,
 ) {
   const counts = plan.pageCounts;
   if (!counts || pending.length < 2) return;
@@ -60,7 +61,7 @@ export async function verifyPages(
     (n, id) => n + (counts.get(id) ?? Infinity),
     0,
   );
-  let budget = pending.length * 2 - 1;
+  let budget = pending.length * costPerItem - 1;
   if (estimate > budget) return;
   const ok = new Set(pending);
   for (const album of albums) {

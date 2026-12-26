@@ -229,3 +229,39 @@ test("this week's validated daily listing saves a page but a count mismatch forc
   await rebuild("week", h);
   assert.deepEqual(calls, ["B"]);
 });
+
+test("same-size album replacement or incomplete checkpoint cannot bypass live weekly reads", async () => {
+  const { h, records, calls } = setup();
+  const old = h.albums();
+  h.albums = () => old.map((a) => ({ ...a, updated: 10 }));
+  records.set(albumKey("week", "A"), {
+    ids: ["0", "1"],
+    count: 2,
+    videos: 0,
+    updated: 9,
+  });
+  records.set(albumKey("week", "B"), {
+    ids: ["2", "2"],
+    count: 2,
+    videos: 0,
+    updated: 10,
+  });
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["A", "B"]);
+  records.delete("complete");
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["A", "B"]);
+});
+
+test("weekly inventory yields to a complete foreground snapshot, never splices pages", async () => {
+  const { h, all } = setup();
+  let requests = 0;
+  h.inventory = () => (requests ? all : undefined);
+  h.page = async () => {
+    requests++;
+    return [[{ ...all[0], id: "unrelated" }], 2, 2, []];
+  };
+  h.publish = async (rows) => assert.deepEqual(rows, all);
+  await rebuild("week", h);
+  assert.equal(requests, 1);
+});

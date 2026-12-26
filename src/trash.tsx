@@ -20,6 +20,7 @@ type Result = {
   staged: string[];
   deleted: string[];
   restored: Record<string, string[]>;
+  affected: string[];
   deferred: number;
   error: string | null;
 };
@@ -149,7 +150,8 @@ export function TrashDialog({
       ) : (
         <p className="risk">
           {kind === "empty" ? "包括未選取及被篩選隱藏的所有項目。" : ""}將從
-          Flickr 圖庫和所有相簿永久刪除下列原檔，無法復原。
+          Flickr
+          圖庫和所有相簿永久刪除下列原檔，無法復原。若移入後檔案版本有變動，會停止刪除。
         </p>
       )}
       <ol

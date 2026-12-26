@@ -3,7 +3,12 @@ import { MembershipIndex, grace, needsRefresh } from "./membershipIndex";
 import type { Album } from "./albumAdmin";
 import type { AlbumIntent } from "./albumChecks";
 import type { Mutation, Photo } from "./reload";
-import { albumKey, monday } from "./weekly";
+import {
+  albumKey,
+  monday,
+  matchingCheckpoint,
+  type Checkpoint,
+} from "./weekly";
 import { invoke } from "@tauri-apps/api/core";
 
 // This cache is only for display and preparing a preview. Commit checks,
@@ -311,7 +316,12 @@ export function rememberCatalog(list: Album[]) {
     stale = new Set<string>();
   for (const [id, prev] of catalog) {
     const a = next.get(id);
-    if (!a || prev.count !== a.count || prev.videos !== a.videos) {
+    if (
+      !a ||
+      prev.count !== a.count ||
+      prev.videos !== a.videos ||
+      (prev.updated ?? null) !== (a.updated ?? null)
+    ) {
       changedAlbums.add(id);
       if (Date.now() - (localEdits.get(id) ?? 0) > 120_000)
         index.suspect(id, stale);
@@ -339,10 +349,50 @@ export function rememberAlbum(album: Album, ids: Set<string>) {
   const touched = index.reconcile(album.id, ids);
   if (touched.size) persist(touched, new Set([album.id]));
   const k = albumKey(monday(), album.id);
-  const value = { ids: [...ids], count: album.count, videos: album.videos };
+  const value = {
+    ids: [...ids],
+    count: album.count,
+    videos: album.videos,
+    updated: album.updated,
+  };
   save((table) =>
     table.put({ key: key("weekly", k), value, ...deadline("sets") }),
   );
+}
+
+// Read only this week's ID lists for ordinary albums in the active account.
+// No time stamp from Flickr => no shortcut for the virtual album.
+export async function scanCheckpoints(albums: Album[]) {
+  const current = index,
+    stamp = revision,
+    week = monday();
+  const usable = albums.filter(
+    (a) => a.title.trim() !== "自動上傳" && a.updated && a.videos != null,
+  );
+  if (!account || !usable.length) return {};
+  try {
+    const db = await database();
+    if (current !== index || stamp !== revision) return {};
+    const table = db.transaction("photos").objectStore("photos");
+    const requests = usable.map((a) =>
+      table.get(key("weekly", albumKey(week, a.id))),
+    );
+    await transactionDone(table);
+    if (current !== index || stamp !== revision) return {};
+    const out: Record<string, Checkpoint> = {};
+    for (const [i, a] of usable.entries()) {
+      const entry = requests[i].result;
+      if (
+        entry &&
+        expiresAt(entry, upgraded) > Date.now() &&
+        matchingCheckpoint(a, entry.value)
+      )
+        out[a.id] = entry.value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 export function syncMembership(id: string, albums: string[] | null) {
@@ -350,11 +400,32 @@ export function syncMembership(id: string, albums: string[] | null) {
     markUncertain(new Set([id]));
     return;
   }
-  const old = index.photos.get(id);
-  const diff = new Set(old?.ids);
-  for (const a of new Set(albums)) if (!diff.delete(a)) diff.add(a);
-  index.received(id, albums);
-  persist(new Set([id]), diff);
+  syncMembershipBatch(
+    [[id, albums]],
+    index.photos.has(id) ? new Set() : new Set(albums),
+  );
+}
+export function syncMembershipBatch(
+  rows: [string, string[]][],
+  affected = new Set<string>(),
+) {
+  const touched = new Set<string>();
+  for (const [id, albums] of rows) {
+    const old = index.photos.get(id);
+    if (old) {
+      const diff = new Set(old.ids);
+      for (const a of new Set(albums)) if (!diff.delete(a)) diff.add(a);
+      for (const a of diff) affected.add(a);
+    } else {
+      // A cache miss isn't evidence of an addition. Only invalidate a known
+      // complete weekly listing if the actual membership differs.
+      for (const a of albums) if (!catalog.has(a)) affected.add(a);
+    }
+    index.received(id, albums);
+    touched.add(id);
+  }
+  persist(touched, affected);
+  return affected;
 }
 export function sets(id: string): Promise<string[]> {
   const current = index;

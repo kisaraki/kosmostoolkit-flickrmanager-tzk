@@ -40,7 +40,9 @@ type Host = {
 };
 class ShortTail extends Error {}
 async function collect<T extends { id: string }>(
-  read: (n: number) => Promise<[T[], number, number, string[]]>,
+  read: (
+    n: number,
+  ) => Promise<[T[], number, number, string[]] | { complete: T[] }>,
 ) {
   const rows: T[] = [];
   const seen = new Set<string>();
@@ -48,7 +50,9 @@ async function collect<T extends { id: string }>(
     pages = 1;
   let fullPrefix = true;
   for (let n = 1; n <= pages; n++) {
-    const [part, size, count, videos] = await read(n);
+    const response = await read(n);
+    if ("complete" in response) return response.complete;
+    const [part, size, count, videos] = response;
     if (total !== undefined && (total !== size || pages !== Math.max(1, count)))
       throw Error("清單分頁已變動");
     total = size;
@@ -75,7 +79,27 @@ async function collect<T extends { id: string }>(
 export function albumKey(week: string, id: string) {
   return JSON.stringify(["members-v3", week, id]);
 }
-type Checkpoint = { ids: string[]; count: number; videos: number | null };
+export type Checkpoint = {
+  ids: string[];
+  count: number;
+  videos: number | null;
+  updated?: number | null;
+};
+export function matchingCheckpoint(
+  album: Album,
+  saved?: Checkpoint,
+): saved is Checkpoint {
+  return (
+    !!saved &&
+    Array.isArray(saved.ids) &&
+    saved.count === album.count &&
+    (saved.updated ?? null) === (album.updated ?? null) &&
+    saved.videos === album.videos &&
+    (album.videos == null || saved.ids.length === album.count + album.videos) &&
+    saved.ids.every((id) => typeof id === "string" && /^\d{1,31}$/.test(id)) &&
+    new Set(saved.ids).size === saved.ids.length
+  );
+}
 export async function rebuild(week: string, h: Host) {
   if ((await h.get<string>("complete")) === week) {
     h.status({ done: true, text: "本週快取已完成" });
@@ -84,8 +108,12 @@ export async function rebuild(week: string, h: Host) {
   await h.ready(false);
   const photos =
     h.inventory() ??
-    (await collect(async (n) => {
+    (await collect<Photo>(async (n) => {
       await h.ready(true);
+      // A foreground read may finish while the weekly job is yielding.
+      // Replace the partial result wholesale, never splice across snapshots.
+      const complete = h.inventory();
+      if (complete) return { complete };
       h.status({ text: "每週快取 · 讀取所有照片第 " + n + " 頁" });
       return h.page(n);
     }));
@@ -144,16 +172,7 @@ export async function rebuild(week: string, h: Host) {
           throw Error("操作期間清單變動，將重新核對相簿");
         const key = albumKey(week, album.id);
         const saved = await h.get<Checkpoint>(key);
-        let ids =
-          saved &&
-          Array.isArray(saved.ids) &&
-          saved.count === album.count &&
-          saved.videos === album.videos &&
-          (album.videos == null ||
-            saved.ids.length === album.count + album.videos) &&
-          new Set(saved.ids).size === saved.ids.length
-            ? saved.ids
-            : undefined;
+        let ids = matchingCheckpoint(album, saved) ? saved.ids : undefined;
         if (!ids) {
           const rows = await collect(async (n) => {
             await h.ready(true);
@@ -195,7 +214,12 @@ export async function rebuild(week: string, h: Host) {
             (album.videos != null && count !== album.videos)
           )
             throw Error("相簿張數已變動，請同步相簿清單");
-          await h.put(key, { ids, count: album.count, videos: album.videos });
+          await h.put(key, {
+            ids,
+            count: album.count,
+            videos: album.videos,
+            updated: album.updated,
+          });
         }
         for (const id of ids) {
           if (!memberships.has(id)) memberships.set(id, []);

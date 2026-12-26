@@ -68,3 +68,12 @@ test("HELP covers local trash, automatic deletion and recovery", () => {
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });
+test("HELP explains index reuse and safeguards", () => {
+  for (const text of [
+    "圖庫索引 100,000",
+    "每週快取 更新時間",
+    "背景核實 逐筆",
+    "加入相簿 略過寫入",
+  ])
+    assert.ok(searchHelp(sections, text).length, text);
+});

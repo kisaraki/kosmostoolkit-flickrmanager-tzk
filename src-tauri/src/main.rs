@@ -97,6 +97,7 @@ async fn forget_key(state: tauri::State<'_, Store>) -> Result<()> {
 struct AlbumReceipt {
     #[serde(skip_serializing_if = "HashSet::is_empty")]
     skipped: HashSet<String>,
+    existing: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     removal: Option<RemovalProgress>,
     created: Option<String>,
@@ -117,15 +118,19 @@ fn record_album(
         }
         send(event);
     });
-    if !writing.get() {
-        outcome?;
-        return Err("尚未送出相簿變更。".into());
-    }
+    // A successful live preflight may prove every requested ID is already
+    // present. Preflight failures still must never trigger write recovery.
+    let error = match outcome {
+        Ok(()) => None,
+        Err(e) if !writing.get() => return Err(e),
+        Err(e) => Some(e),
+    };
     Ok(AlbumReceipt {
         skipped: HashSet::new(),
         removal: None,
         created: created.into_inner(),
-        error: outcome.err(),
+        existing: 0,
+        error,
     })
 }
 #[tauri::command]
@@ -245,6 +250,7 @@ async fn reload_day(
 async fn unfiled_step(
     state: tauri::State<'_, Store>,
     restart: bool,
+    cached: Option<std::collections::HashMap<String, flickr_core::unfiled::Checkpoint>>,
     kept: Vec<String>,
 ) -> Result<Report> {
     work(state, move |lib| {
@@ -252,7 +258,10 @@ async fn unfiled_step(
             lib.remember(&kept);
             lib.ids.clear();
             lib.source = SOURCE.into();
-            lib.scan = Some(Scan::new(&lib.index));
+            lib.scan = Some(Scan::with_checkpoints(
+                &lib.index,
+                cached.unwrap_or_default(),
+            ));
         }
         let mut scan = lib.scan.take().ok_or("請重新核對無相簿照片。")?;
         let report = scan.advance(lib.api()?)?;
@@ -268,8 +277,15 @@ async fn unfiled_step(
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Destination {
-    Existing { id: String },
-    Create { title: String, description: String },
+    Existing {
+        id: String,
+        #[serde(default)]
+        overlap: usize,
+    },
+    Create {
+        title: String,
+        description: String,
+    },
 }
 
 // Each photo has exactly one explicit removal source. The complete set of
@@ -283,7 +299,7 @@ fn validate_sources(
 ) -> Result<()> {
     let to = match (mode, target) {
         ("remove", None) | ("add" | "move", Some(Destination::Create { .. })) => None,
-        ("add" | "move", Some(Destination::Existing { id })) if albums.contains(id) => Some(id),
+        ("add" | "move", Some(Destination::Existing { id, .. })) if albums.contains(id) => Some(id),
         _ => return Err("請確認目標相簿。".into()),
     };
     let unique: HashSet<_> = ids.iter().collect();
@@ -373,6 +389,7 @@ async fn apply_batch(
         let mut origins = origins;
         let mut skipped = HashSet::new();
         let mut removal = RemovalProgress::default();
+        let mut existing = 0;
         let mut receipt = record_album(
             |event| {
                 let _ = on_progress.send(event);
@@ -418,8 +435,10 @@ async fn apply_batch(
                                 .create_album(&title, &description, &ids, report)?;
                             (id, title.trim() != "自動上傳")
                         }
-                        Destination::Existing { id } => {
-                            lib.api()?.change("add", "", &id, &ids, &index, report)?;
+                        Destination::Existing { id, overlap } => {
+                            existing = lib
+                                .api()?
+                                .add_selection(&id, &ids, &index, overlap, report)?;
                             let regular = index
                                 .iter()
                                 .any(|a| a.id == id && !flickr_core::unfiled::automatic(a));
@@ -455,6 +474,7 @@ async fn apply_batch(
                 Ok(())
             },
         )?;
+        receipt.existing = existing;
         receipt.skipped = skipped;
         if receipt.error.is_some() && !origins.is_empty() {
             receipt.removal = Some(removal);
@@ -763,7 +783,10 @@ mod basket_tests {
         let albums = HashSet::from(["11".into(), "22".into()]);
         let ids = vec!["1".into()];
         for target in [
-            Destination::Existing { id: "22".into() },
+            Destination::Existing {
+                overlap: 0,
+                id: "22".into(),
+            },
             Destination::Create {
                 title: "旅行".into(),
                 description: String::new(),
@@ -813,6 +836,7 @@ mod basket_tests {
         assert!(validate("add", Some(&target), &[]).is_ok());
         assert!(validate("add", Some(&target), &groups).is_err());
         let local = Destination::Existing {
+            overlap: 0,
             id: "@local-3".into(),
         };
         assert!(validate("move", Some(&local), &groups).is_err());
@@ -822,7 +846,10 @@ mod basket_tests {
         let albums = HashSet::from(["11".into(), "22".into(), "33".into()]);
         let ids = ["1".into(), "2".into()];
         let part = |a: &str, p: &str| (a.to_owned(), vec![p.to_owned()]);
-        let existing = Some(Destination::Existing { id: "33".into() });
+        let existing = Some(Destination::Existing {
+            overlap: 0,
+            id: "33".into(),
+        });
         let check =
             |groups: &[_]| validate_sources("move", existing.as_ref(), &ids, groups, &albums);
         assert!(check(&[part("11", "1"), part("22", "2")]).is_ok());

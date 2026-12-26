@@ -68,9 +68,34 @@ impl Reader for Api {
     }
 }
 
+// Only for the read-only display scan. A checkpoint may exclude a live
+// Auto Upload candidate, never introduce a new photo ID or authorize a write.
+#[derive(serde::Deserialize)]
+pub struct Checkpoint {
+    updated: u64,
+    videos: u64,
+    ids: Vec<String>,
+}
+impl Checkpoint {
+    fn validated(self, album: &Album) -> Option<HashSet<String>> {
+        if self.updated == 0
+            || Some(self.updated) != album.updated
+            || Some(self.videos) != album.videos
+            || album.count.checked_add(self.videos) != Some(self.ids.len() as u64)
+            || self.ids.iter().any(|id| check_id(id).is_err())
+        {
+            return None;
+        }
+        let count = self.ids.len();
+        let unique: HashSet<_> = self.ids.into_iter().collect();
+        (unique.len() == count).then_some(unique)
+    }
+}
+
 #[derive(Serialize)]
 pub struct Report {
     pub step: usize,
+    pub completed: Option<(String, HashSet<String>, u64)>,
     pub status: String,
     pub photos: Option<Vec<Photo>>,
     pub plain: usize,
@@ -81,6 +106,8 @@ pub struct Scan {
     sources: VecDeque<String>,
     ordinary: Vec<String>,
     check_cost: u64,
+    known: HashSet<String>,
+    video_count: u64,
     checking: bool,
     contexts: VecDeque<String>,
     number: u64,
@@ -92,6 +119,10 @@ pub struct Scan {
 }
 impl Scan {
     pub fn new(albums: &[Album]) -> Self {
+        Self::with_checkpoints(albums, HashMap::new())
+    }
+    pub fn with_checkpoints(albums: &[Album], mut saved: HashMap<String, Checkpoint>) -> Self {
+        let mut known = HashSet::new();
         let mut auto = HashSet::new();
         let mut sources = VecDeque::from([String::new()]);
         let mut ordinary = vec![];
@@ -100,6 +131,8 @@ impl Scan {
             if automatic(album) {
                 auto.insert(album.id.clone());
                 sources.push_back(album.id.clone());
+            } else if let Some(ids) = saved.remove(&album.id).and_then(|s| s.validated(album)) {
+                known.extend(ids);
             } else {
                 ordinary.push(album.id.clone());
                 check_cost = check_cost.saturating_add(
@@ -113,6 +146,8 @@ impl Scan {
         }
         Self {
             auto,
+            known,
+            video_count: 0,
             sources,
             ordinary,
             check_cost,
@@ -129,6 +164,7 @@ impl Scan {
     // A step reads a single API page or context so the caller can pause between requests.
     pub fn advance(&mut self, reader: &mut impl Reader) -> Result<Report> {
         const CHANGED: &str = "核對期間照片或分頁已變更，請重新整理。";
+        let mut completed = None;
         if let Some(photo) = self.contexts.front() {
             let sets = reader.sets(photo)?;
             if !sets.iter().any(|id| self.auto.contains(id)) {
@@ -149,6 +185,8 @@ impl Scan {
                 return Err(CHANGED.into());
             }
             self.expected = Some((total, pages));
+            self.video_count +=
+                videos.len() as u64 + photos.iter().filter(|p| p.video).count() as u64;
             for id in videos {
                 if self.checking {
                     self.candidates.remove(&id);
@@ -178,7 +216,16 @@ impl Scan {
                         self.seen.len()
                     ));
                 }
-                self.seen.clear();
+                if !album.is_empty() {
+                    completed = Some((
+                        album.clone(),
+                        std::mem::take(&mut self.seen),
+                        self.video_count,
+                    ));
+                } else {
+                    self.seen.clear();
+                }
+                self.video_count = 0;
                 self.expected = None;
                 self.number = 1;
                 self.sources.pop_front();
@@ -194,6 +241,8 @@ impl Scan {
                 // Explicit membership takes precedence, even for a photo
                 // that turns out to be in an ordinary album as well.
                 self.plain.retain(|p| !self.candidates.contains_key(&p.id));
+                self.candidates.retain(|id, _| !self.known.contains(id));
+                self.known = HashSet::new();
                 // Pick the cheaper check: contexts of a few candidates or pages of other albums.
                 if (self.candidates.len() as u64) < self.check_cost {
                     self.contexts.extend(self.candidates.keys().cloned());
@@ -227,6 +276,7 @@ impl Scan {
         };
         Ok(Report {
             step: self.step,
+            completed,
             status,
             photos,
             plain,

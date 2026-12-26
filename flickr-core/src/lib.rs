@@ -23,6 +23,24 @@ fn needed(mode: &str, count: usize) -> usize {
         count.div_ceil(REMOVE_BATCH)
     }
 }
+struct Selection<'a> {
+    write: &'a [String],
+    verify: &'a [String],
+}
+
+// The estimate is only a cost hint. Only a fresh signed album read can
+// suppress addPhoto, and every requested ID remains in the final gate.
+fn missing_additions(
+    ids: &[String],
+    hint: usize,
+    pages: u64,
+    read: impl FnMut(u64) -> Result<unfiled::Page>,
+) -> Result<Vec<String>> {
+    if pages.max(1) >= hint.min(ids.len()) as u64 {
+        return Ok(ids.to_vec());
+    }
+    scan_members(ids, Check::Present, read)
+}
 pub struct Api {
     http: Client,
     c: Credentials,
@@ -60,6 +78,7 @@ pub struct Album {
     pub title: String,
     pub count: u64,
     pub videos: Option<u64>,
+    pub updated: Option<u64>,
 }
 #[derive(Serialize, Clone)]
 pub struct Photo {
@@ -226,6 +245,7 @@ impl Api {
                 out.push(Album {
                     id,
                     title: txt(&a["title"]),
+                    updated: num(&a["date_update"]).filter(|&v| v > 0),
                     videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
                     count: num(&a["count_photos"])
                         .or_else(|| num(&a["photos"]))
@@ -441,7 +461,17 @@ impl Api {
             writing: false,
             retry: false,
         });
-        if let Err(first) = self.execute("create", "", &id, ids, &[], report) {
+        if let Err(first) = self.execute(
+            "add",
+            "",
+            &id,
+            Selection {
+                write: &ids[1..],
+                verify: ids,
+            },
+            &[],
+            report,
+        ) {
             return Err(format!("已建立「{title}」，請勿重複新增。{first}"));
         }
         Ok(id)
@@ -464,7 +494,65 @@ impl Api {
         if calls + minimum_checks(mode, ids.len()) > left {
             return Err(format!("本批需要 {calls} 次寫入及額外讀回核對，程式本小時剩餘 {left} 次。尚未更動相簿，請減少張數或稍後再試。"));
         }
-        self.execute(mode, from, to, ids, albums, report)
+        self.execute(
+            mode,
+            from,
+            to,
+            Selection {
+                write: ids,
+                verify: ids,
+            },
+            albums,
+            report,
+        )
+    }
+    pub fn add_selection(
+        &mut self,
+        to: &str,
+        ids: &[String],
+        albums: &[Album],
+        hint: usize,
+        report: &dyn Fn(AlbumProgress),
+    ) -> Result<usize> {
+        if !self.access.can_write() {
+            return Err("目前為唯讀權限".into());
+        }
+        validate("add", "", to, ids)?;
+        let album = albums
+            .iter()
+            .find(|a| a.id == to)
+            .ok_or("請重新核對目標相簿。")?;
+        let pages = album
+            .count
+            .saturating_add(album.videos.unwrap_or(0))
+            .div_ceil(500)
+            .max(1);
+        let pending = missing_additions(
+            ids,
+            hint,
+            pages,
+            self.member_reader(to, albums, "正在比對目標，略過已加入的項目", report),
+        )?;
+        let existing = ids.len() - pending.len();
+        // When the live read found every ID there is no intervening write
+        // to verify. For partial overlap check the entire selection after adding.
+        if !pending.is_empty() {
+            if used()? + pending.len() + minimum_checks("add", ids.len()) > 3000 {
+                return Err("本小時剩餘額度不足，尚未變更。".into());
+            }
+            self.execute(
+                "add",
+                "",
+                to,
+                Selection {
+                    write: &pending,
+                    verify: ids,
+                },
+                albums,
+                report,
+            )?;
+        }
+        Ok(existing)
     }
     fn remove_chunk(&mut self, from: &str, chunk: &[String]) -> Result<()> {
         self.call(
@@ -613,16 +701,15 @@ impl Api {
         mode: &str,
         from: &str,
         to: &str,
-        verify: &[String],
+        selection: Selection<'_>,
         albums: &[Album],
         report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
-        let creating = mode == "create";
-        let mut added = usize::from(creating);
-        let ids = &verify[added..];
+        let Selection { write: ids, verify } = selection;
+        let mut added = verify.len() - ids.len();
         let mut removed = 0;
         let total = verify.len();
-        perform(if creating { "add" } else { mode }, ids, |step, chunk| {
+        perform(mode, ids, |step, chunk| {
             match step {
                 Step::Target => {
                     return self.confirm_members(
@@ -1028,6 +1115,7 @@ mod tests {
             title: title.into(),
             count: 5322,
             videos: Some(47),
+            updated: None,
         };
         let auto = album("11", "自動上傳");
         let ids = vec!["1".to_string(), "2".to_string()];
@@ -1073,6 +1161,7 @@ mod tests {
             title: "a".into(),
             count: 9074,
             videos: Some(47),
+            updated: None,
         };
         assert!(prefer_contexts(&a, 1));
         assert!(prefer_contexts(&a, 18));
@@ -1087,6 +1176,56 @@ mod tests {
         for day in ["2026-02-29", "0000-00-00", "", "2023-04-30T00:00:00"] {
             assert!(day_limits(day).is_err())
         }
+    }
+    #[test]
+    fn add_overlap_is_only_a_hint_and_live_target_controls_writes() {
+        let ids: Vec<_> = (1..=100).map(|n| n.to_string()).collect();
+        let page = |count: usize| unfiled::Page {
+            photos: vec![],
+            videos: ids[..count].to_vec(),
+            total: count as u64,
+            pages: 1,
+        };
+        let mut reads = 0;
+        let missing = missing_additions(&ids, 100, 1, |_| {
+            reads += 1;
+            Ok(page(80))
+        })
+        .unwrap();
+        assert_eq!(missing, ids[80..]);
+        let mut writes = 0;
+        perform("add", &missing, |step, _| {
+            if step == Step::Add {
+                writes += 1;
+            }
+            if step == Step::Target {
+                verify_members(&ids, true, |_| {
+                    reads += 1;
+                    Ok(page(100))
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((reads, writes), (2, 20));
+        assert!(missing_additions(&ids, 80, 1, |_| Ok(page(100)))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            missing_additions(&ids, 1, 1, |_| panic!("unprofitable read")).unwrap(),
+            ids
+        );
+        assert_eq!(
+            missing_additions(&ids, 10, 1, |_| Ok(page(0))).unwrap(),
+            ids
+        );
+        assert!(missing_additions(&ids, 3, 1, |_| Err("offline".into())).is_err());
+        assert!(missing_additions(&ids, 3, 1, |_| Ok(unfiled::Page {
+            total: 100,
+            ..page(20)
+        }))
+        .is_err());
+        assert!(verify_members(&ids, true, |_| Ok(page(99))).is_err());
     }
     #[test]
     fn batch_limit() {

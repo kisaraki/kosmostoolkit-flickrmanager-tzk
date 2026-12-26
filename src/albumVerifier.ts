@@ -3,7 +3,12 @@ import {
   verifyPages,
   type ReadMembers,
 } from "./membershipPages";
-import { recheck, type AlbumIntent, type Membership } from "./albumChecks";
+import {
+  recheck,
+  type AlbumIntent,
+  type MembershipRead,
+  type Membership,
+} from "./albumChecks";
 
 export type Verification = {
   text: string;
@@ -201,6 +206,20 @@ export class AlbumVerifier {
     let reason = "";
     // A source can disappear after its last member is removed. Verify the
     // actual per-item result instead of treating a missing album as proof.
+    const querySets = async (
+      read: (id: string) => Promise<string[]>,
+      id: string,
+    ) => {
+      const albums = await read(id);
+      if (
+        !Array.isArray(albums) ||
+        !albums.every((a) => typeof a === "string" && /^\d+$/.test(a))
+      )
+        throw Error("相簿歸屬回應不完整");
+      return albums;
+    };
+    const readTarget =
+      plan.mode !== "remove" && plan.to ? host.contexts : undefined;
     const checkContexts = async () => {
       const read = host.contexts;
       if (
@@ -245,14 +264,9 @@ export class AlbumVerifier {
                 `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認 ${verified.size} 筆`,
               stopReads,
             });
-          const albums = await read(id);
+          const albums = await querySets(read, id);
           if (stop()) return;
           if (!live.has(id)) continue;
-          if (
-            !Array.isArray(albums) ||
-            !albums.every((a) => typeof a === "string" && /^\d+$/.test(a))
-          )
-            throw Error("相簿歸屬回應不完整");
           host.observed?.(id, albums);
           if (adding && !albums.includes(plan.to))
             reason = "部分選片尚未列在目標相簿。";
@@ -290,6 +304,7 @@ export class AlbumVerifier {
               report(`第 ${round + 1} 輪 · 核對相簿 ${album} 第 ${page} 頁`);
               return members(album, page);
             },
+            readTarget ? 1 : 2,
           );
           if (stop()) return;
           if (matched) {
@@ -340,7 +355,9 @@ export class AlbumVerifier {
               job,
               `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 筆 · 已確認 ${verified.size} / ${live.size} 筆`,
             );
-            const row = await host.read(id);
+            const row: MembershipRead = readTarget
+              ? { kind: "contexts", albums: await querySets(readTarget, id) }
+              : await host.read(id);
             await ready();
             if (!stop() && live.has(id) && row.albums && !row.warning)
               host.observed?.(id, row.albums);

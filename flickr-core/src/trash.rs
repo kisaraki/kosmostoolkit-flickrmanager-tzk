@@ -66,6 +66,7 @@ pub enum Action {
 pub struct Outcome {
     pub items: Vec<Item>,
     pub deleted: Vec<String>,
+    pub affected: HashSet<String>,
     pub restored: HashMap<String, Vec<String>>,
     staged: Vec<String>,
     deferred: usize,
@@ -316,7 +317,8 @@ fn restore(
     api: &mut impl Cloud,
     journal: &mut Journal,
     row: &Item,
-    albums: &mut Vec<Album>,
+    catalog: &mut Option<Vec<Album>>,
+    affected: &mut HashSet<String>,
 ) -> Result<Vec<String>> {
     let info = api
         .lookup_media(&row.id)?
@@ -325,10 +327,20 @@ fn restore(
         return Err("媒體類型已變更，請核對原檔。".into());
     }
     let mut current = api.sets(&row.id)?;
+    // A local restore normally has no Flickr writes. Only fetch the catalogue
+    // on the first missing original in the whole batch.
+    let original_ids: HashSet<_> = row.originals.iter().map(|o| &o.id).collect();
+    affected.extend(
+        current
+            .iter()
+            .filter(|a| !original_ids.contains(a))
+            .cloned(),
+    );
     for original in &row.originals {
         if current.contains(&original.id) {
             continue;
         }
+        affected.insert(original.id.clone());
         let id = match journal.data.replacements.get(&original.id) {
             Some(None) => {
                 return Err(format!(
@@ -345,6 +357,11 @@ fn restore(
         if !api.access().can_write() {
             return Err("需要編輯相簿權限才能補回原相簿。".into());
         }
+        if catalog.is_none() {
+            *catalog = Some(api.albums()?);
+        }
+        let albums = catalog.as_mut().ok_or("無法確認原相簿清單。")?;
+        affected.insert(id.clone());
         if albums.iter().any(|a| a.id == id) || api.exists(&id)? {
             api.add(&id, &row.id, albums)?;
             current.push(id);
@@ -378,11 +395,13 @@ fn restore(
                 journal.save()?;
             }
             let new_id = result?;
+            affected.insert(new_id.clone());
             albums.push(Album {
                 id: new_id.clone(),
                 title: original.title.clone(),
                 count: u64::from(!row.video),
                 videos: Some(u64::from(row.video)),
+                updated: None,
             });
             current.push(new_id);
         }
@@ -438,7 +457,6 @@ fn process(
     progress: &crate::album_admin::Progress,
 ) -> Result<Outcome> {
     let mut result = Outcome::default();
-    let automatic = matches!(action, Action::Open);
     let ids = match action {
         Action::List => vec![],
         Action::Open => {
@@ -467,10 +485,10 @@ fn process(
         }
         journal.save()?;
     }
-    let mut albums = if !ids.is_empty() && matches!(action, Action::Stage | Action::Restore) {
-        api.albums()?
+    let mut albums = if !ids.is_empty() && matches!(action, Action::Stage) {
+        Some(api.albums()?)
     } else {
-        Vec::new()
+        None
     };
     let verb = match action {
         Action::Stage => "記錄原相簿",
@@ -489,7 +507,7 @@ fn process(
                 + if matches!(action, Action::Stage | Action::Restore) {
                     2
                 } else {
-                    4
+                    3
                 }
                 > 3000
             {
@@ -500,7 +518,7 @@ fn process(
                 if info.video != targets[pos].video {
                     return Err("媒體類型已變更。".into());
                 }
-                let item = snapshot(info, api.sets(id)?, &albums)?;
+                let item = snapshot(info, api.sets(id)?, albums.as_deref().unwrap_or_default())?;
                 journal.data.items.push(item);
                 if let Err(e) = journal.save() {
                     journal.data.items.pop();
@@ -522,19 +540,19 @@ fn process(
                 journal.save()?;
             }
             if matches!(action, Action::Restore) {
-                let current = restore(api, &mut journal, &row, &mut albums)?;
+                let current = restore(api, &mut journal, &row, &mut albums, &mut result.affected)?;
                 result.restored.insert(id.clone(), current);
             } else {
-                let revision = if automatic {
-                    row.revision.clone()
-                } else {
-                    match api.lookup_media(id)? {
-                        Some(info) if info.video == row.video => info.revision,
-                        Some(_) => return Err("媒體類型已變更，尚未刪除。".into()),
-                        None => return Err("查無項目或沒有讀取權限，未確認刪除。".into()),
+                // The saved revision is the authorization boundary. delete_media
+                // already reads the current owner, media type and revision once,
+                // immediately before the write, then verifies disappearance.
+                api.delete(&row, &row.revision).map_err(|e| {
+                    if e.contains("版本已變更") {
+                        format!("{e} 如仍要刪除，請先復原，核對原檔後重新移入待刪除相簿。")
+                    } else {
+                        e
                     }
-                };
-                api.delete(&row, &revision)?;
+                })?;
                 result.deleted.push(id.clone());
             }
             journal.data.items.remove(i);
@@ -562,6 +580,7 @@ mod tests {
             title: format!("相簿{id}"),
             count: 1,
             videos: Some(0),
+            updated: None,
         }
     }
     fn info(id: &str) -> Info {
@@ -598,6 +617,8 @@ mod tests {
     struct Fake {
         read_only: bool,
         restoring: bool,
+        list_calls: usize,
+        info_calls: usize,
         fail: bool,
         deleted: Vec<String>,
         creates: Vec<String>,
@@ -615,6 +636,7 @@ mod tests {
             Ok(0)
         }
         fn albums(&mut self) -> Result<Vec<Album>> {
+            self.list_calls += 1;
             Ok(vec![
                 album("10"),
                 album("20"),
@@ -629,6 +651,7 @@ mod tests {
             ])
         }
         fn lookup_media(&mut self, id: &str) -> Result<Option<Info>> {
+            self.info_calls += 1;
             Ok(Some(info(id)))
         }
         fn sets(&mut self, _: &str) -> Result<Vec<String>> {
@@ -692,6 +715,43 @@ mod tests {
             },
         )
         .unwrap()
+    }
+    #[test]
+    fn unchanged_restore_uses_no_catalog_and_manual_purge_has_one_version_gate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut api = Fake::default();
+        let staged = run(
+            tmp.path(),
+            &mut api,
+            Action::Stage,
+            vec![target(&row(1)), target(&row(2))],
+            "",
+            "A",
+        );
+        assert_eq!((api.list_calls, api.info_calls), (1, 2));
+        let recovered = run(
+            tmp.path(),
+            &mut api,
+            Action::Restore,
+            vec![target(&staged.items[0])],
+            "",
+            "A",
+        );
+        assert_eq!(recovered.restored.len(), 1);
+        assert!(recovered.affected.is_empty());
+        assert_eq!((api.list_calls, api.info_calls), (1, 3));
+        let purged = run(
+            tmp.path(),
+            &mut api,
+            Action::Purge,
+            vec![target(&staged.items[1])],
+            "永久刪除 1 筆",
+            "A",
+        );
+        assert_eq!(purged.deleted, ["2"]);
+        // The cloud delete method does the mandatory live revision check.
+        assert_eq!((api.list_calls, api.info_calls), (1, 3));
+        assert_eq!(api.deleted, ["2"]);
     }
     #[test]
     fn daily_limit_survives_restarts_and_permission_changes() {

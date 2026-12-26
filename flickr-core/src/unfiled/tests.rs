@@ -49,6 +49,7 @@ fn album(id: &str, title: &str) -> Album {
         title: title.into(),
         count: 1,
         videos: Some(0),
+        updated: None,
     }
 }
 fn finish(scan: &mut Scan, m: &mut Mock) -> Result<Report> {
@@ -192,4 +193,87 @@ fn upload_order_is_identical_above_and_below_parallel_threshold() {
         sort_by_upload(&mut rows);
         assert!(rows.into_iter().map(|p| (p.uploaded, p.id)).eq(expected));
     }
+}
+
+#[test]
+fn fresh_ordinary_checkpoints_reduce_calls_without_supplying_any_visible_id() {
+    let mut albums = vec![album("7", "自動上傳")];
+    let mut saved = HashMap::new();
+    let mut m = Mock::default();
+    m.albums.insert("".into(), vec![vec!["1", "2"]]);
+    m.albums.insert("7".into(), vec![vec!["2", "3", "4"]]);
+    for n in 10..=11 {
+        let id = n.to_string();
+        let mut a = album(&id, "旅行");
+        a.updated = Some(90);
+        albums.push(a);
+        m.albums
+            .insert(id.clone(), vec![vec![if n == 10 { "2" } else { "99" }]]);
+        saved.insert(
+            id,
+            Checkpoint {
+                updated: 90,
+                videos: 0,
+                ids: vec![if n == 10 { "2".into() } else { "99".into() }],
+            },
+        );
+    }
+    let normal = finish(&mut Scan::new(&albums), &mut m).unwrap();
+    assert_eq!(m.requests.len(), 4);
+    m.requests.clear();
+    let fast = finish(&mut Scan::with_checkpoints(&albums, saved), &mut m).unwrap();
+    assert_eq!(m.requests, [":1:false", "7:1:false"]);
+    let ids = |r: Report| {
+        r.photos
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    let expected = ids(normal);
+    assert_eq!(expected, ["1", "3", "4"]);
+    assert_eq!(ids(fast), expected);
+}
+#[test]
+fn wrong_version_missing_counts_duplicates_and_changed_video_mix_force_live_reads() {
+    let mut a = album("8", "其他");
+    a.updated = Some(10);
+    a.count = 2;
+    for (updated, videos, ids) in [
+        (9, 0, vec!["1", "2"]),
+        (10, 1, vec!["1", "2", "3"]),
+        (10, 0, vec!["1"]),
+        (10, 0, vec!["1", "1"]),
+        (10, 0, vec!["1", "bad"]),
+    ] {
+        let saved = Checkpoint {
+            updated,
+            videos,
+            ids: ids.into_iter().map(String::from).collect(),
+        };
+        assert!(saved.validated(&a).is_none());
+    }
+    a.updated = None;
+    assert!(Checkpoint {
+        updated: 10,
+        videos: 0,
+        ids: vec!["1".into(), "2".into()]
+    }
+    .validated(&a)
+    .is_none());
+}
+#[test]
+fn partial_ordinary_page_must_not_produce_a_checkpoint() {
+    let mut m = Mock::default();
+    m.albums.insert("".into(), vec![vec![]]);
+    m.albums.insert("7".into(), vec![vec!["1", "2", "3"]]);
+    m.albums.insert("8".into(), vec![vec!["2"], vec!["4"]]);
+    m.videos.insert("4");
+    let mut scan = Scan::new(&[album("7", "自動上傳"), album("8", "其他")]);
+    assert!(scan.advance(&mut m).unwrap().completed.is_none());
+    assert_eq!(scan.advance(&mut m).unwrap().completed.unwrap().0, "7");
+    assert!(scan.advance(&mut m).unwrap().completed.is_none());
+    let (id, ids, videos) = scan.advance(&mut m).unwrap().completed.unwrap();
+    assert_eq!((id, videos), ("8".to_string(), 1));
+    assert_eq!(ids, HashSet::from(["2".to_string(), "4".to_string()]));
 }

@@ -855,3 +855,117 @@ test("ordered mixed rows count once and match the album catalogue on sync", asyn
   assert.deepEqual(h.view.photos, entries);
   index.close();
 });
+
+test("53,058 items share one full account inventory with weekly work and warm navigation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1800000000000 });
+  const all = Array.from({ length: 53058 }, (_, i) => ({
+    ...photo(String(i)),
+    video: i < 47,
+  }));
+  const { h, index } = setup((cmd, a) => {
+    if (cmd === "refresh") return [album];
+    if (cmd === "index_head")
+      return [all.length, all.slice(0, 500).map((p) => p.id)];
+    if (a.album) return [[photo("1")], 1, 1, []];
+    const n = Number(a.page);
+    return [all.slice((n - 1) * 500, n * 500), all.length, 107, []];
+  });
+  const tick = async (ms = 80) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  index.start([album]);
+  await tick();
+  assert.equal(h.calls.length, 107);
+  h.calls = [];
+  index.open("11");
+  await tick();
+  assert.equal(index.inventory()?.length, all.length);
+  index.open("");
+  await tick();
+  assert.equal(h.view.photos.length, all.length);
+  assert.deepEqual(h.calls, ["photos"]);
+  index.open("11");
+  await tick();
+  await tick(130000);
+  h.calls = [];
+  index.open("");
+  await tick();
+  assert.deepEqual(h.calls, ["refresh", "index_head"]);
+  assert.equal(h.view.photos.length, 53058);
+  h.calls = [];
+  index.restored(new Set(["1"]), new Set(), false);
+  await tick(800);
+  assert.deepEqual(h.calls, []);
+  index.restored(new Set(["1"]), new Set(["11"]), false);
+  await tick(800);
+  assert.deepEqual(h.calls, ["refresh"]);
+  h.deleted.add("1");
+  index.changed({ kind: "delete", id: "1" });
+  await tick(800);
+  assert.deepEqual(h.calls, ["refresh", "refresh"]);
+  assert.equal(index.inventory()?.length, 53057);
+  index.close();
+  assert.equal(index.inventory(), undefined);
+});
+test("album edits while indexing finish remaining account pages once, then refresh catalogue", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let finish!: (rows: unknown) => void;
+  const { h, index } = setup((cmd, a) =>
+    cmd === "refresh"
+      ? [album]
+      : a.page === 1
+        ? [[photo("1")], 2, 2, []]
+        : new Promise((r) => (finish = r)),
+  );
+  index.start([album]);
+  t.mock.timers.tick(80);
+  await flush();
+  index.verifiedAlbum(detach, detach.ids);
+  finish([[photo("2")], 2, 2, []]);
+  await flush();
+  t.mock.timers.tick(750);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
+  assert.equal(h.view.photos.length, 2);
+  index.close();
+});
+test("unfiled shares completed live albums with weekly work and manual rebuild bypasses hints", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const checks: unknown[] = [],
+    shared: string[] = [];
+  const cached = { "11": { updated: 5, ids: ["1"], videos: 0 } };
+  const index = new LibraryIndex({
+    blocked: () => false,
+    selection: () => [],
+    deleted: new Set(),
+    waiting: new Map(),
+    read: async <T>(cmd: string, args: Params = {}) => {
+      if (cmd === "usage") return 0 as T;
+      if (cmd === "refresh") return [album] as T;
+      checks.push(args.cached);
+      return {
+        photos: [],
+        step: 1,
+        plain: 0,
+        automatic: 0,
+        status: "",
+        completed: ["11", ["1"], 0],
+      } as T;
+    },
+    publish: () => {},
+    catalog: () => {},
+    status: () => {},
+    scanCheckpoints: async () => cached,
+    completeAlbum: (a) => shared.push(a.id),
+  });
+  index.open(unfiled);
+  t.mock.timers.tick(80);
+  await flush();
+  index.sync([], true);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(checks, [cached, undefined]);
+  assert.deepEqual(shared, ["11", "11"]);
+  index.close();
+});

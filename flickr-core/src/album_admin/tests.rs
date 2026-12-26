@@ -16,6 +16,7 @@ fn album() -> Album {
         title: "原名".into(),
         count: 2,
         videos: Some(1),
+        updated: None,
     }
 }
 fn fixture() -> (Fake, RemovalPlan) {

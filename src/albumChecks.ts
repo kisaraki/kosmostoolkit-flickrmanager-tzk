@@ -14,14 +14,20 @@ export type AlbumIntent = {
   title: string;
 };
 export type Membership = {
+  kind?: "full";
   info: Pick<Photo, "date" | "title" | "thumb"> | null;
   albums: string[] | null;
   warning?: string | null;
 };
-
-function mismatch(plan: AlbumIntent, row: Membership, id: string) {
+// A context-only result must identify the actual target, never confirm a
+// removal solely by omitting a source.
+export type MembershipRead =
+  | Membership
+  | { kind: "contexts"; albums: string[]; warning?: never; info?: never };
+function mismatch(plan: AlbumIntent, row: MembershipRead, id: string) {
   if (row.warning) return row.warning;
-  if (!row.info) return "查無照片";
+  if (!row.info && (row.kind !== "contexts" || plan.mode === "remove"))
+    return "查無照片";
   if (!row.albums) return "無法讀取相簿歸屬";
   if (plan.mode !== "remove" && (!plan.to || !row.albums.includes(plan.to)))
     return "目標相簿尚未列出照片";
@@ -38,12 +44,12 @@ function mismatch(plan: AlbumIntent, row: Membership, id: string) {
 // single delayed ID cannot starve the rest of a large selection.
 export async function recheck(
   plan: AlbumIntent,
-  read: (id: string, position: number) => Promise<Membership>,
+  read: (id: string, position: number) => Promise<MembershipRead>,
   onVerified: (id: string) => void,
   stopped: () => boolean,
   checked?: Membership,
 ) {
-  const rows = new Map<string, Membership>();
+  const rows = new Map<string, MembershipRead>();
   const retry: string[] = [];
   const limit = Math.min(checked ? 1 : 20, plan.remaining.length);
   let attempted = 0;

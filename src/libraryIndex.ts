@@ -20,6 +20,7 @@ import {
 export const unfiled = "@unfiled";
 type ScanReport = {
   step: number;
+  completed?: [string, string[], number] | null;
   status: string;
   photos: Photo[] | null;
   plain: number;
@@ -67,6 +68,7 @@ type Host = {
   restore?: (items: Photo[]) => Promise<Photo[]>;
   publish: (view: Frame) => void;
   catalog: (albums: Album[]) => void;
+  scanCheckpoints?: (albums: Album[]) => Promise<Record<string, unknown>>;
   completeAlbum?: (album: Album, ids: Set<string>) => void;
   status: (activity: Activity | null) => void;
   deleted: Set<string>;
@@ -107,7 +109,9 @@ export class LibraryIndex {
   private current = emptyFrame();
   private albums: Album[] = [];
   private needList = false;
+  private catalogRevision = 0;
   private full = false;
+  private forceLive = false;
   private syncing = false;
   private report(activity: Activity) {
     this.host.status({
@@ -134,6 +138,7 @@ export class LibraryIndex {
   close() {
     this.cancel();
     this.cache.clear();
+    this.forceLive = false;
     this.current = emptyFrame();
     this.albums = [];
     this.days.clear();
@@ -156,14 +161,21 @@ export class LibraryIndex {
     this.synced = Date.now();
     this.cache.delete(frame.src);
     this.cache.set(frame.src, { view: frame, time: this.synced });
-    let size = 0;
+    // A complete account is also the inventory for the weekly job. It must
+    // not evict itself or compete with recently viewed individual albums.
+    let size = 0,
+      count = 0;
     for (const [id, { view }] of [...this.cache].reverse()) {
-      size += view.photos.length;
-      if (
-        size > 25000 ||
-        (this.cache.size > 5 && id === this.cache.keys().next().value)
-      )
+      if (!id) {
+        if (view.photos.length > 100_000) this.cache.delete(id);
+        continue;
+      }
+      if (size + view.photos.length > 25_000 || count >= 5) {
         this.cache.delete(id);
+        continue;
+      }
+      size += view.photos.length;
+      count++;
     }
   }
   inventory() {
@@ -186,6 +198,7 @@ export class LibraryIndex {
     this.cancel();
     this.stopped = this.deferred = false;
     this.changedAt = 0;
+    this.forceLive = false;
     this.days.clear();
     this.overlays.clear();
     const hit = this.cache.get(src);
@@ -196,6 +209,18 @@ export class LibraryIndex {
     }
     this.display(hit?.view ?? emptyFrame(src));
     this.full = !hit || Date.now() - hit.time >= age;
+    // An older large account can use the same live catalogue and head check
+    // as foreground sync. A changed count or ordering still forces a rebuild.
+    if (
+      !src &&
+      this.full &&
+      hit &&
+      hit.view.pages > 3 &&
+      hit.view.loaded === hit.view.pages
+    ) {
+      this.needList = true;
+      this.full = false;
+    }
     if (this.full && hit?.view.gap) {
       this.needList = true;
       this.full = false;
@@ -217,6 +242,7 @@ export class LibraryIndex {
   sync(days: string[], full = false) {
     if (this.timer && !this.stopped && !this.paused) return;
     this.needList = true;
+    this.forceLive ||= full;
     this.full ||=
       this.deferred ||
       full ||
@@ -299,6 +325,16 @@ export class LibraryIndex {
       affectedAlbums: affectedAlbums(plan, ids),
     });
   }
+  restored(ids: Set<string>, affected: Set<string>, failed: boolean) {
+    if (!affected.size && !failed) return;
+    // Restoring membership cannot change the account inventory. On failure
+    // a create may have reached Flickr without returning the new album ID.
+    const affectedAlbums = new Set([unfiled, ...affected]);
+    if (failed)
+      for (const key of [...this.cache.keys(), this.current.src])
+        if (key) affectedAlbums.add(key);
+    this.changed({ kind: "uncertain", ids, error: "", affectedAlbums });
+  }
   // Only verified local changes are projected. Coalesce their readbacks, never
   // replay writes. Keep a dirty catalogue across navigation and new edits.
   changed(change: Mutation, added: Photo[] = [], rescan = false) {
@@ -319,6 +355,36 @@ export class LibraryIndex {
       }
     } else if ("affectedAlbums" in change && change.affectedAlbums) {
       for (const id of change.affectedAlbums) this.cache.delete(id);
+    } else if (
+      change.kind === "delete" ||
+      (change.kind === "batch" && !change.error) ||
+      (change.kind === "catalog" && !change.warning)
+    ) {
+      // Only verified deletions. Keep unrelated views warm, including the
+      // complete account. Never turn a provisional album into a complete one.
+      for (const [key, entry] of this.cache) {
+        if (
+          change.kind === "catalog" &&
+          (key === change.album.id || key === unfiled)
+        ) {
+          this.cache.delete(key);
+          continue;
+        }
+        const view = entry.view;
+        const photos = project(view.photos, change);
+        if (photos.length === view.photos.length) continue;
+        if (key || view.total !== view.photos.length) this.cache.delete(key);
+        else {
+          const pages = Math.max(1, Math.ceil(photos.length / 500));
+          entry.view = {
+            ...view,
+            photos,
+            pages,
+            loaded: pages,
+            total: photos.length,
+          };
+        }
+      }
     } else this.cache.clear();
     const indexed = includeAdded(before.photos, added);
     const photos = project(indexed, change);
@@ -328,7 +394,10 @@ export class LibraryIndex {
       this.albums = applyCatalog(this.albums, change);
       this.host.catalog(this.albums);
     }
-    this.needList ||= !metadata;
+    if (!metadata) {
+      this.needList = true;
+      this.catalogRevision++;
+    }
     if (
       change.kind === "catalog" &&
       change.removed &&
@@ -347,21 +416,41 @@ export class LibraryIndex {
       0,
       before.total + photos.length - before.photos.length,
     );
+    const trimmed =
+      !before.src &&
+      before.loaded === before.pages &&
+      before.total === before.photos.length &&
+      total < before.total;
+    const pages = trimmed ? Math.max(1, Math.ceil(total / 500)) : before.pages;
     this.display({
       ...before,
+      pages,
+      loaded: trimmed ? pages : before.loaded,
       photos,
       total,
       scan: before.scan && { ...before.scan, photos, ...virtualCounts(photos) },
     });
     // A rename or EXIF edit does not change the album's pagination. Let
     // a running full read finish and overlay verified values on older pages.
-    if (metadata && this.full && this.timer && !this.stopped) return;
+    const membershipOnly =
+      change.kind === "album" ||
+      (change.kind === "uncertain" && !!change.affectedAlbums);
+    if (
+      (metadata || (!before.src && membershipOnly)) &&
+      this.full &&
+      this.timer &&
+      !this.stopped
+    )
+      return;
     // A membership-only write leaves photo metadata unchanged. Keep pending
     // manual day refreshes and metadata work, but do not create duplicate ones.
-    const membership =
-      change.kind === "album" ||
-      (change.kind === "uncertain" && change.affectedAlbums);
-    const days = membership ? new Set<string>() : affectedDays(indexed, change);
+    const confirmedDeletion =
+      change.kind === "delete" ||
+      (change.kind === "batch" && !change.error && !change.renamed.size);
+    const days =
+      membershipOnly || confirmedDeletion
+        ? new Set<string>()
+        : affectedDays(indexed, change);
     for (const d of days) this.days.add(d);
     this.full ||=
       !this.synced ||
@@ -392,8 +481,12 @@ export class LibraryIndex {
           if (ticket !== this.epoch) return;
           this.days.clear();
           this.full = false;
+          this.forceLive = false;
           this.timer = undefined;
-          this.host.status(null);
+          // A membership edit may have arrived while paging through the
+          // account. Finish the original read, then refresh only the catalogue.
+          if (this.needList) this.schedule(750);
+          else this.host.status(null);
         } catch (e) {
           if (ticket !== this.epoch || e === obsolete) return;
           const pagination =
@@ -480,8 +573,14 @@ export class LibraryIndex {
     };
     let matchedProjection = false;
     if (this.needList) {
-      let list = await read<Album[]>("refresh");
-      valid();
+      let stamp: number, list: Album[];
+      // A membership edit can arrive while this call waits for the
+      // foreground lock. Do not replace a newer catalogue with its reply.
+      do {
+        stamp = this.catalogRevision;
+        list = await read<Album[]>("refresh");
+        valid();
+      } while (stamp !== this.catalogRevision);
       for (const edit of this.pendingCatalog.values())
         list = applyCatalog(list, edit);
       this.pendingCatalog.clear();
@@ -495,6 +594,7 @@ export class LibraryIndex {
           !b ||
           a.count !== b.count ||
           a.videos !== b.videos ||
+          a.updated !== b.updated ||
           (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
         ) {
           changed = true;
@@ -561,6 +661,7 @@ export class LibraryIndex {
         valid();
         if (
           count !== this.current.total ||
+          top.length !== Math.min(count, 500) ||
           top.some((id, i) => id !== this.current.photos[i]?.id)
         )
           this.full = true;
@@ -659,13 +760,33 @@ export class LibraryIndex {
     };
     if (this.full && special) {
       let restart = true;
+      const cached = this.forceLive
+        ? undefined
+        : await host.scanCheckpoints?.(this.albums);
+      valid();
+      const byId = new Map(this.albums.map((a) => [a.id, a]));
       for (;;) {
-        const report: ScanReport = await read<ScanReport>("unfiled_step", {
-          restart,
-          kept: restart ? this.kept() : [],
-        });
+        const { completed, ...report } = await read<ScanReport>(
+          "unfiled_step",
+          {
+            cached: restart ? cached : undefined,
+            restart,
+            kept: restart ? this.kept() : [],
+          },
+        );
         valid();
         restart = false;
+        if (completed) {
+          const [albumId, ids, videos] = completed;
+          const album = byId.get(albumId);
+          if (
+            album &&
+            album.count === ids.length - videos &&
+            album.videos === videos &&
+            new Set(ids).size === ids.length
+          )
+            host.completeAlbum?.(album, new Set(ids));
+        }
         if (report.photos) {
           const photos = await clean(
             report.photos
@@ -808,7 +929,7 @@ export class LibraryIndex {
           this.report({ text: "背景索引 " + page + " / " + pages + " 頁" });
       }
     } else if (!this.full && !this.days.size) this.display(this.current, true);
-    this.changedAt = 0;
+    if (!this.needList) this.changedAt = 0;
     this.overlays.clear();
   }
 }

@@ -657,3 +657,39 @@ test("an unavailable target never completes a transfer that did not dispatch rem
   assert.deepEqual(results[0].ok, []);
   assert.match(history.at(-1)!.text, /2 筆未送出解除/);
 });
+
+test("live transfer checks use one context request per ID, retry only the conflicting ID", async () => {
+  const hits: string[] = [];
+  const p = indexed(3, "move");
+  p.pageCounts.set("11", 2);
+  p.pageCounts.set("22", 2);
+  const { v, results, reads } = create(
+    async () => {
+      throw Error("unexpected getInfo");
+    },
+    undefined,
+    async () => {
+      throw Error("unexpected album read");
+    },
+    async (id) => {
+      hits.push(id);
+      return id === "2" && hits.length === 2 ? ["22", "11"] : ["22"];
+    },
+  );
+  await v.add(p, "delayed");
+  assert.deepEqual(hits, ["1", "2", "3", "2"]);
+  assert.deepEqual(reads, []);
+  assert.equal(results[0].ok.length, 3);
+});
+test("missing targets and malformed context lists cannot verify an addition", async () => {
+  for (const sets of [[], ["22", "bad"]]) {
+    const { v, results } = create(
+      async () => photo("22"),
+      undefined,
+      undefined,
+      async () => sets,
+    );
+    await v.add(plan(1), "");
+    assert.deepEqual(results[0].missing, ["1"]);
+  }
+});

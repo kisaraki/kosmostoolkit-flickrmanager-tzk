@@ -40,7 +40,7 @@ pub async fn trash_action(
             lib.ids.remove(id);
             lib.basket.remove(id);
         }
-        if !result.deleted.is_empty() || !result.restored.is_empty() {
+        if !result.deleted.is_empty() || !result.affected.is_empty() {
             lib.scan = None;
             lib.removal = None;
             lib.draft = None;
