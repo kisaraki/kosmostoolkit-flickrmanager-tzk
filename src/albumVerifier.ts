@@ -16,6 +16,7 @@ export type Verification = {
 };
 type Host = {
   members?: ReadMembers;
+  observed?: (id: string, albums: string[]) => void;
   contexts?: (id: string) => Promise<string[]>;
   read: (id: string) => Promise<Membership>;
   usage: () => Promise<number>;
@@ -252,6 +253,7 @@ export class AlbumVerifier {
             !albums.every((a) => typeof a === "string" && /^\d+$/.test(a))
           )
             throw Error("相簿歸屬回應不完整");
+          host.observed?.(id, albums);
           if (adding && !albums.includes(plan.to))
             reason = "部分選片尚未列在目標相簿。";
           else if (removing && albums.includes(source))
@@ -340,6 +342,8 @@ export class AlbumVerifier {
             );
             const row = await host.read(id);
             await ready();
+            if (!stop() && live.has(id) && row.albums && !row.warning)
+              host.observed?.(id, row.albums);
             return row;
           },
           (id) => {

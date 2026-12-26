@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { monday, rebuild } from "./weekly";
+import { monday, rebuild, albumKey } from "./weekly";
 type Host = Parameters<typeof rebuild>[1];
 function setup(n = 4) {
   const records = new Map<string, unknown>();
@@ -201,4 +201,31 @@ test("an unavailable album does not discard the weekly cache or publish false em
   await rebuild("w", h);
   assert.deepEqual(calls, ["B"]);
   assert.equal(records.has("complete"), false);
+});
+
+test("an edit during the weekly scan reuses unaffected pages and never repeats thumbnails", async () => {
+  const { h, records, calls } = setup();
+  let warmed = 0,
+    version = 0;
+  h.version = () => String(version);
+  h.warm = async () => {
+    warmed++;
+  };
+  const read = h.members;
+  h.members = async (a, n) => {
+    const page = await read(a, n);
+    if (a === "B" && !version) version++;
+    return page;
+  };
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["A", "B", "B"]);
+  assert.equal(warmed, 4);
+  assert.equal(records.get("complete"), "week");
+});
+test("this week's validated daily listing saves a page but a count mismatch forces a read", async () => {
+  const { h, records, calls } = setup();
+  records.set(albumKey("week", "A"), { ids: ["0", "1"], count: 2, videos: 0 });
+  records.set(albumKey("week", "B"), { ids: ["0"], count: 1, videos: 0 });
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["B"]);
 });

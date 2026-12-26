@@ -9,7 +9,10 @@ const key = (kind: string, id = "1") =>
 
 test("new cache entries have fixed deadlines independent of access or upgrade", () => {
   for (const kind of ["thumb", "basic", "info", "sets"] as const) {
-    const until = start + day * (kind === "thumb" || kind === "basic" ? 90 : 1);
+    const until =
+      start +
+      day *
+        (kind === "thumb" || kind === "basic" ? 90 : kind === "sets" ? 7 : 1);
     const record = { key: key(kind), ...deadline(kind, start) };
     assert.equal(record.expires, until);
     for (const now of [start, until - 1, until, until + 1])
@@ -37,7 +40,7 @@ test("upgrade extends only unexpired records from the original fetch", () => {
   }
 });
 
-test("album checkpoints respect the 24-hour limit while the weekly run marker remains valid", () => {
+test("legacy album checkpoints respect their original 24-hour limit while the weekly run marker remains valid", () => {
   const expires = start + 7 * day;
   assert.equal(deadline("complete", start).expires, expires);
   assert.equal(

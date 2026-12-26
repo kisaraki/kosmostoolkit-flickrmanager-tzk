@@ -1,4 +1,4 @@
-import { invalidateCache } from "./localCache";
+import { syncMembership } from "./localCache";
 import { Problem } from "./problem";
 import { albumLabels } from "./albumAdmin";
 import { useState } from "react";
@@ -37,7 +37,7 @@ export function SyncDialog({
     show(null);
     try {
       const data = await invoke<Result>("check_sync", { id });
-      invalidateCache();
+      syncMembership(id, data.albums);
       show({ ...data, time: new Date().toLocaleString("zh-TW") });
     } catch (e) {
       fail("無法核對，請勿重送變更。" + String(e));

@@ -71,13 +71,17 @@ async function collect<T extends { id: string }>(
   return rows;
 }
 
+// Stable per-album keys let daily listings and weekly scans share pages.
+export function albumKey(week: string, id: string) {
+  return JSON.stringify(["members-v3", week, id]);
+}
+type Checkpoint = { ids: string[]; count: number; videos: number | null };
 export async function rebuild(week: string, h: Host) {
   if ((await h.get<string>("complete")) === week) {
     h.status({ done: true, text: "本週快取已完成" });
     return;
   }
   await h.ready(false);
-  const version = h.version();
   const photos =
     h.inventory() ??
     (await collect(async (n) => {
@@ -125,89 +129,117 @@ export async function rebuild(week: string, h: Host) {
     }
   }
   await thumbnails(photos);
-  const memberships = new Map<string, string[]>();
-  const albums = h.albums();
-  let deferred = 0;
-  for (const [i, album] of albums.entries()) {
-    await h.ready(false);
-    if (version !== h.version())
-      throw Error("操作期間清單變動，將重新核對相簿");
-    const key = JSON.stringify([
-      "media",
-      week,
-      version,
-      album.id,
-      album.count,
-      album.videos,
-    ]);
-    let ids = await h.get<string[]>(key);
-    if (!ids) {
-      const rows = await collect(async (n) => {
-        await h.ready(true);
-        h.status({
-          text:
-            "每週快取 · 相簿 " +
-            (i + 1) +
-            " / " +
-            albums.length +
-            " · 第 " +
-            n +
-            " 頁",
-        });
-        const page = await h.members(album.id, n);
-        return [
-          [
-            ...page.ids.map((id) => ({ id, video: false })),
-            ...page.videos.map((id) => ({ id, video: true })),
-          ],
-          page.total,
-          page.pages,
-          [],
-        ];
-      }).catch((error: unknown) => {
-        if (error instanceof ShortTail || albumUnavailable(error)) return null;
-        throw error;
-      });
-      if (!rows) {
-        deferred++;
-        continue;
+  // Restart only the membership pass when an edit overlaps it. Already
+  // validated checkpoints for unrelated albums and all thumbnails survive.
+  for (let attempt = 0; ; attempt++) {
+    let publishing = false;
+    try {
+      const version = h.version();
+      const memberships = new Map<string, string[]>();
+      const albums = h.albums();
+      let deferred = 0;
+      for (const [i, album] of albums.entries()) {
+        await h.ready(false);
+        if (version !== h.version())
+          throw Error("操作期間清單變動，將重新核對相簿");
+        const key = albumKey(week, album.id);
+        const saved = await h.get<Checkpoint>(key);
+        let ids =
+          saved &&
+          Array.isArray(saved.ids) &&
+          saved.count === album.count &&
+          saved.videos === album.videos &&
+          (album.videos == null ||
+            saved.ids.length === album.count + album.videos) &&
+          new Set(saved.ids).size === saved.ids.length
+            ? saved.ids
+            : undefined;
+        if (!ids) {
+          const rows = await collect(async (n) => {
+            await h.ready(true);
+            if (version !== h.version()) throw Error("快取版本已變動");
+            h.status({
+              text:
+                "每週快取 · 相簿 " +
+                (i + 1) +
+                " / " +
+                albums.length +
+                " · 第 " +
+                n +
+                " 頁",
+            });
+            const page = await h.members(album.id, n);
+            return [
+              [
+                ...page.ids.map((id) => ({ id, video: false })),
+                ...page.videos.map((id) => ({ id, video: true })),
+              ],
+              page.total,
+              page.pages,
+              [],
+            ];
+          }).catch((error: unknown) => {
+            if (error instanceof ShortTail || albumUnavailable(error))
+              return null;
+            throw error;
+          });
+          if (!rows) {
+            deferred++;
+            continue;
+          }
+          ids = rows.map((p) => p.id);
+          const count = rows.filter((p) => p.video).length;
+          if (version !== h.version()) throw Error("快取版本已變動");
+          if (
+            ids.length - count !== album.count ||
+            (album.videos != null && count !== album.videos)
+          )
+            throw Error("相簿張數已變動，請同步相簿清單");
+          await h.put(key, { ids, count: album.count, videos: album.videos });
+        }
+        for (const id of ids) {
+          if (!memberships.has(id)) memberships.set(id, []);
+          memberships.get(id)!.push(album.id);
+        }
       }
-      ids = rows.map((p) => p.id);
-      const count = rows.filter((p) => p.video).length;
+      if (missing.length) {
+        processed = 0;
+        await thumbnails(missing.splice(0), true);
+      }
+      await h.ready(false);
+      if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
+      // One missing album makes negative memberships unsafe for every photo.
+      // Keep thumbnail/basic data and the other albums' resumable checkpoints.
+      publishing = true;
+      await h.publish(photos, deferred ? null : memberships, version);
+      if (missing.length) throw Error(missing.length + " 張縮圖未完成");
+      if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
+      if (deferred) {
+        h.status({
+          deferred: true,
+          text: `每週快取 · 已保存進度，${deferred} 本相簿清單待確認，下次連線接續。`,
+        });
+        return;
+      }
+      await h.put("complete", week);
+      h.status({
+        done: true,
+        text:
+          "本週快取完成 · " +
+          photos.length +
+          " 筆，" +
+          albums.length +
+          " 本相簿",
+      });
+      return;
+    } catch (e) {
       if (
-        ids.length - count !== album.count ||
-        (album.videos != null && count !== album.videos)
+        publishing ||
+        attempt >= 2 ||
+        !/清單變動|快取版本已變動/.test(String(e))
       )
-        throw Error("相簿張數已變動，請同步相簿清單");
-      await h.put(key, ids);
-    }
-    for (const id of ids) {
-      if (!memberships.has(id)) memberships.set(id, []);
-      memberships.get(id)!.push(album.id);
+        throw e;
+      await h.ready(false);
     }
   }
-  if (missing.length) {
-    processed = 0;
-    await thumbnails(missing.splice(0), true);
-  }
-  await h.ready(false);
-  if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
-  // One missing album makes negative memberships unsafe for every photo.
-  // Keep thumbnail/basic data and the other albums' resumable checkpoints.
-  await h.publish(photos, deferred ? null : memberships, version);
-  if (missing.length) throw Error(missing.length + " 張縮圖未完成");
-  if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
-  if (deferred) {
-    h.status({
-      deferred: true,
-      text: `每週快取 · 已保存進度，${deferred} 本相簿清單待確認，下次連線接續。`,
-    });
-    return;
-  }
-  await h.put("complete", week);
-  h.status({
-    done: true,
-    text:
-      "本週快取完成 · " + photos.length + " 筆，" + albums.length + " 本相簿",
-  });
 }

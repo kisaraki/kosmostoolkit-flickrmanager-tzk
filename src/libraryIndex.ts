@@ -67,6 +67,7 @@ type Host = {
   restore?: (items: Photo[]) => Promise<Photo[]>;
   publish: (view: Frame) => void;
   catalog: (albums: Album[]) => void;
+  completeAlbum?: (album: Album, ids: Set<string>) => void;
   status: (activity: Activity | null) => void;
   deleted: Set<string>;
   waiting: Map<string, VerifiedFields>;
@@ -738,6 +739,16 @@ export class LibraryIndex {
         }
         rows.push(...(await clean(part)).map(keepPreview));
         valid();
+        if (done && src && !short && !this.overlays.size) {
+          const album = this.albums.find((a) => a.id === src);
+          const videosInSet = videoCount + rows.filter((p) => p.video).length;
+          if (
+            album &&
+            album.count === total - videosInSet &&
+            (album.videos == null || album.videos === videosInSet)
+          )
+            host.completeAlbum?.(album, seen);
+        }
         if (done || (progressive && (page === 1 || page % 4 === 0))) {
           let photos = host.waiting.size
             ? rows.map((p) => {

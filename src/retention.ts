@@ -3,7 +3,7 @@ export const lifetime = {
   thumb: 90 * day,
   basic: 90 * day,
   info: day,
-  sets: day,
+  sets: 7 * day,
   // This only suppresses a second weekly run. The week must also match.
   complete: 7 * day,
 };
@@ -26,7 +26,7 @@ export function expiresAt(entry: Stored, upgraded: number) {
     if (kind === "sets" || kind === "info")
       return entry.expires - 600_000 + lifetime.info;
     if (kind === "weekly" && id !== "complete")
-      return entry.expires - 7 * day + lifetime.sets;
+      return entry.expires - 7 * day + day;
   } catch {
     // Invalid keys do not qualify for an extension.
   }

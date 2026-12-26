@@ -4,7 +4,13 @@ import type { CacheStatus } from "./weekly";
 import {
   restorePreviews,
   setCacheAccount,
-  invalidateCache,
+  rememberCatalog,
+  rememberAlbum,
+  commitMemberships,
+  markUncertain,
+  cacheMutation,
+  refreshFocus,
+  syncMembership,
   clearCache,
 } from "./localCache";
 import { signal } from "./signals";
@@ -332,7 +338,11 @@ function Library() {
                 : prev,
             );
         },
-        catalog: setAlbums,
+        catalog: (list) => {
+          rememberCatalog(list);
+          setAlbums(list);
+        },
+        completeAlbum: rememberAlbum,
         status,
         deleted: confirmedDeleted.current,
         waiting: waiting.current,
@@ -346,6 +356,7 @@ function Library() {
         reconcileBasket(prev, [], confirmedDeleted.current, { ids, source }),
       );
     }
+    commitMemberships(plan, ids);
     index.verifiedAlbum(plan, ids);
   }
   const [verifier] = useState(
@@ -356,14 +367,18 @@ function Library() {
         contexts: (id) => invoke<string[]>("photo_albums", { id }),
         read: (id) => invoke<Membership>("check_sync", { id }),
         usage: () => invoke<number>("usage"),
+        observed: syncMembership,
         blocked: () => lock.current,
         status: showVerification,
         finish: (plan, confirmed, missing, unsent, pagination) => {
           // In a partially dispatched transfer every target ID was verified
           // before the first source write. Keep unsent IDs in their sources.
-          if (plan.mode === "move" && unsent.size)
+          if (plan.mode === "move" && unsent.size) {
+            commitMemberships({ ...plan, mode: "add" }, unsent);
+
             index.verifiedAlbum({ ...plan, mode: "add" }, unsent);
-          invalidateCache();
+          }
+          if (missing.size) markUncertain(missing, plan);
           if (confirmed.size) commitAlbum(plan, confirmed);
           if (missing.size) index.unresolvedAlbum(plan, missing, pagination);
         },
@@ -469,6 +484,7 @@ function Library() {
   }
   async function changeAccess(access: Access, change = false): Promise<void> {
     const a = await invoke<Album[]>("login", { access, change });
+    rememberCatalog(a);
     setAlbums(a);
     sessionSet(access);
   }
@@ -480,7 +496,10 @@ function Library() {
       setAlbums(list);
       sessionSet(access);
       if (change) notify("已驗證並儲存 Flickr 金鑰。");
-      if (session) return;
+      if (session) {
+        rememberCatalog(list);
+        return;
+      }
       lastId.current = "";
       confirmedDeleted.current.clear();
       waiting.current.clear();
@@ -488,7 +507,7 @@ function Library() {
       resetAccount();
       try {
         const key = "tzk.empty." + (await invoke<string>("account_id"));
-        setCacheAccount(key);
+        await setCacheAccount(key);
         setOwner(key);
         setDrafts(readDrafts(localStorage.getItem(key)));
         draftKey.current = key;
@@ -552,12 +571,13 @@ function Library() {
   // Album membership writes use commitAlbum after the read-only verification gate.
   // A failed read never causes a write to be submitted again.
   async function refresh(change?: Exclude<Mutation, { kind: "album" }>) {
-    invalidateCache();
     if (!change) {
+      refreshFocus();
       retryThumbnails();
       index.sync(scope.current);
       return;
     }
+    cacheMutation(change);
     if (change.kind === "delete") verifier.supersede([change.id]);
     if (change.kind === "batch") verifier.supersede(change.deleted);
     if (change.kind === "catalog") verifier.supersede(change.ids);
@@ -679,6 +699,7 @@ function Library() {
         writing = true;
         if (removal && receipt.skipped?.length) {
           // The source changed since preview. A skipped ID was never dispatched.
+          commitMemberships(plan, new Set(receipt.skipped));
           for (const id of receipt.skipped) ids.delete(id);
           plan.remaining = [...ids];
           lastId.current = plan.remaining[0] ?? "";
@@ -693,7 +714,7 @@ function Library() {
       } catch (e) {
         error = String(e);
       } finally {
-        invalidateCache();
+        if (error && writing) markUncertain(ids, plan);
         // Ignore late channel events once verification or reload has taken over.
         onProgress.onmessage = () => {};
         if (draftTarget && plan.to) {
@@ -1393,7 +1414,7 @@ function Library() {
                     }
                     onClick={() =>
                       activity?.error
-                        ? (invalidateCache(),
+                        ? (refreshFocus(),
                           index.sync(scope.current, !!activity.rebuilding))
                         : manageIndex(true)
                     }
@@ -1474,9 +1495,8 @@ function Library() {
               <summary>本機快取</summary>
               <div className="inside">
                 <p>
-                  縮圖與照片清單保存 90 天，照片資訊與相簿歸屬保存 24
-                  小時。手動同步及管理變更會使相關舊資料失效，核實時直接讀取
-                  Flickr。
+                  縮圖與照片清單保存 90 天，照片資訊保存 24 小時，相簿歸屬保存 7
+                  天。變更後只更新相關項目，核實時直接讀取 Flickr。
                 </p>
                 {weekly && (
                   <p>{cachePaused ? "每週快取已暫停" : weekly.text}</p>
@@ -1745,7 +1765,7 @@ function Library() {
               title="重新讀取目前來源的所有分頁，會增加 API 用量"
               onClick={() => {
                 manageIndex(false);
-                invalidateCache();
+                refreshFocus();
                 index.sync(scope.current, true);
               }}
             >

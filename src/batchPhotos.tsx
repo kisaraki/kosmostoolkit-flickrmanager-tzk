@@ -1,4 +1,8 @@
-import { info as cachedInfo } from "./localCache";
+import {
+  info as cachedInfo,
+  syncMembership,
+  markUncertain,
+} from "./localCache";
 import { Problem } from "./problem";
 import { useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -111,6 +115,7 @@ export function BatchPhotos({
                   " 的類型、版本或歸屬，尚未刪除任何項目。" +
                   (row.warning ?? ""),
               );
+            syncMembership(p.id, row.albums);
             next.push({ ...row.info, albums: row.albums });
           } else next.push(await cachedInfo<Row>(p.id));
         }
@@ -157,6 +162,7 @@ export function BatchPhotos({
           }
         }
       } catch (e) {
+        if (deleting && rowId) markUncertain(new Set([rowId]));
         result.error =
           "項目 " +
           rowId +
