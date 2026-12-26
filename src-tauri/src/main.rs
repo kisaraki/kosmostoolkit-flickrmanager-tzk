@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod album_admin;
+mod trash;
 mod updates;
 use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
@@ -557,6 +558,12 @@ async fn delete_media(
     video: bool,
 ) -> Result<()> {
     work(state, move |lib| {
+        if lib
+            .api()?
+            .trash_contains_any(&HashSet::from([id.clone()]))?
+        {
+            return Err("請從待刪除相簿永久刪除該項目。".into());
+        }
         lib.loaded(&id)?
             .delete_media(&id, &revision, video, &confirmation)?;
         lib.ids.remove(&id);
@@ -650,8 +657,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
+        .manage(flickr_core::trash::Startup::default())
         .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
+            trash::trash_action,
             login,
             account_id,
             cached_thumbnail,

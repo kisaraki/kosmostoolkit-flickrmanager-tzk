@@ -13,6 +13,7 @@ type Props = {
   label: (key: string) => string;
   busy: boolean;
   drop: (ids: Set<string>) => void;
+  restore?: (range?: ReadonlySet<string>) => void;
   run: (op: PhotoAction, range?: ReadonlySet<string>) => void;
 };
 export function BatchStrip({
@@ -22,6 +23,7 @@ export function BatchStrip({
   drop,
   run,
   play,
+  restore,
   photoCount,
 }: Props) {
   const [preview, view] = useState("");
@@ -165,7 +167,11 @@ export function BatchStrip({
       </button>
       <div ref={rail} className="batch-rail">
         {!rows.length && (
-          <small>點選照片或影片加入，可跨相簿累積。再次點選即可移出。</small>
+          <small>
+            {restore
+              ? "選取待刪除項目後，可復原或永久刪除。"
+              : "點選照片或影片加入，可跨相簿累積。再次點選即可移出。"}
+          </small>
         )}
         {!!rows.length && (
           <div className="batch-track" style={{ width: rows.length * stride }}>
@@ -257,53 +263,86 @@ export function BatchStrip({
             disabled={busy}
             onClick={() => run("delete", marked)}
           >
-            刪除選取項目…
+            {restore ? "永久刪除選取項目…" : "刪除選取項目…"}
           </button>
-          <button
-            title="取消範圍，保留作業區全部選片（Esc）"
-            onClick={() => mark(null)}
-          >
-            取消連選
-          </button>
+          {restore ? (
+            <button
+              title="復原連選範圍並補回原相簿"
+              disabled={busy}
+              onClick={() => restore(marked)}
+            >
+              復原
+            </button>
+          ) : (
+            <button
+              title="取消範圍，保留作業區全部選片（Esc）"
+              onClick={() => mark(null)}
+            >
+              取消連選
+            </button>
+          )}
         </div>
       ) : (
         <div className="batch-ops">
+          {restore ? (
+            <button
+              style={{ gridColumn: "1/-1" }}
+              title="補回原相簿並解除待刪除標記"
+              disabled={!rows.length || busy}
+              onClick={() => restore()}
+            >
+              復原
+            </button>
+          ) : (
+            <>
+              <button
+                title={
+                  photoLocked
+                    ? "請先移出作業區內的影片"
+                    : "修改作業區照片的 Flickr 標題（F2）"
+                }
+                disabled={!rows.length || busy || photoLocked}
+                onClick={() => run("rename")}
+              >
+                更名
+              </button>
+              <button
+                title={
+                  photoLocked
+                    ? "請先移出作業區內的影片"
+                    : "逐張編輯原檔的 EXIF，可只保留本機副本"
+                }
+                disabled={!rows.length || busy || photoLocked}
+                onClick={() => run("exif")}
+              >
+                EXIF
+              </button>
+            </>
+          )}
           <button
             title={
-              photoLocked
-                ? "請先移出作業區內的影片"
-                : "修改作業區照片的 Flickr 標題（F2）"
+              restore
+                ? "從 Flickr 永久刪除作業區的選片"
+                : "選擇移入待刪除相簿或直接永久刪除"
             }
-            disabled={!rows.length || busy || photoLocked}
-            onClick={() => run("rename")}
-          >
-            更名
-          </button>
-          <button
-            title={
-              photoLocked
-                ? "請先移出作業區內的影片"
-                : "逐張編輯原檔的 EXIF，可只保留本機副本"
-            }
-            disabled={!rows.length || busy || photoLocked}
-            onClick={() => run("exif")}
-          >
-            EXIF
-          </button>
-          <button
-            title="核對作業區的照片與影片，混選時可勾選一併刪除影片"
             className="danger"
             disabled={!rows.length || busy}
             onClick={() => run("delete")}
           >
-            {photoLocked ? (photoCount ? "刪除媒體" : "刪除影片") : "刪除照片"}
+            {restore
+              ? "永久刪除"
+              : photoLocked
+                ? photoCount
+                  ? "刪除媒體"
+                  : "刪除影片"
+                : "刪除照片"}
           </button>
           <button
             title="清空作業區，不刪除原檔"
             disabled={!rows.length || busy}
             onClick={() => remove(new Set(basket.keys()))}
           >
-            清空
+            {restore ? "取消選片" : "清空"}
           </button>
         </div>
       )}

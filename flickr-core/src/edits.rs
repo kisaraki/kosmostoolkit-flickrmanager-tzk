@@ -16,6 +16,7 @@ pub struct Info {
     pub title: String,
     pub format: String,
     pub date: String,
+    pub uploaded: String,
     pub revision: String,
     pub thumb: String,
 }
@@ -56,6 +57,14 @@ fn media_snapshot(v: &Value, id: &str, owner: &str) -> Result<Info> {
     let revision = URL_SAFE_NO_PAD.encode(Sha256::digest(version.to_string()));
     let thumb = crate::preview_url(p, id);
     Ok(Info {
+        uploaded: crate::num(&p["dates"]["posted"])
+            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+            .map(|dt| {
+                dt.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_default(),
         video: p["media"] == "video",
         id: id.to_owned(),
         title,

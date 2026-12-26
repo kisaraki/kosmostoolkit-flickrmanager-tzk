@@ -396,6 +396,11 @@ impl Api {
         progress: &Progress,
     ) -> Result<Outcome> {
         plan.validate(self.access(), self.account_id(), id, token, confirmation)?;
+        if self.trash_contains_any(&plan.photos.iter().map(|p| p.id.clone()).collect())? {
+            return Err(
+                "相簿內含待刪除項目。請先復原或從待刪除相簿永久刪除，再核對整本相簿。".into(),
+            );
+        }
         if used()? + 4 * plan.photos.len() + 2 * (plan.total + plan.videos).div_ceil(500) + 10
             > 3000
         {

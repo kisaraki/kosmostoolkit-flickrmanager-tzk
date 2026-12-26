@@ -295,6 +295,7 @@ type StudioProps<T extends Asset> = {
   photoCount?: number;
   memberships?: (item: T) => ReactNode;
   openDetails?: (it: T, i: number) => void;
+  trashView?: boolean;
   onPhotoAction?: (op: PhotoAction) => void;
   info?: string;
   library: {
@@ -389,7 +390,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     op !== "delete" && (p.photoCount ?? selected.size) < selected.size;
   const photoHint = (op: PhotoAction) =>
     op === "delete"
-      ? "核對作業區的照片與影片，混選時可勾選一併刪除影片"
+      ? p.trashView
+        ? "永久刪除待刪除相簿的選片"
+        : "選擇移入待刪除相簿或直接永久刪除"
       : photoBlocked(op)
         ? "請先移出作業區內的影片"
         : actionNames[op] + " · 作業區 " + selected.size + " 筆";
@@ -1469,33 +1472,37 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               <kbd>P</kbd>
             </button>
             {p.onPhotoAction &&
-              photoCommands.map(([op, Icon, key]) => (
-                <button
-                  title={photoHint(op)}
-                  key={op}
-                  className={
-                    op === "rename"
-                      ? "photo-command"
-                      : "photo-item" + (op === "delete" ? " danger" : "")
-                  }
-                  disabled={
-                    photoBlocked(op) || (!!p.batchStrip && !selected.size)
-                  }
-                  onClick={() => p.onPhotoAction?.(op)}
-                >
-                  <span>
-                    <Icon size={14} />
-                    {op === "delete" &&
-                    (p.photoCount ?? selected.size) < selected.size
-                      ? p.photoCount
-                        ? "刪除媒體"
-                        : "刪除影片"
-                      : actionNames[op]}
-                    {p.batchStrip ? " · " + selected.size + " 筆" : ""}…
-                  </span>
-                  <kbd>{key}</kbd>
-                </button>
-              ))}
+              photoCommands
+                .filter(([op]) => !p.trashView || op === "delete")
+                .map(([op, Icon, key]) => (
+                  <button
+                    title={photoHint(op)}
+                    key={op}
+                    className={
+                      op === "rename"
+                        ? "photo-command"
+                        : "photo-item" + (op === "delete" ? " danger" : "")
+                    }
+                    disabled={
+                      photoBlocked(op) || (!!p.batchStrip && !selected.size)
+                    }
+                    onClick={() => p.onPhotoAction?.(op)}
+                  >
+                    <span>
+                      <Icon size={14} />
+                      {p.trashView
+                        ? "永久刪除…"
+                        : op === "delete" &&
+                            (p.photoCount ?? selected.size) < selected.size
+                          ? p.photoCount
+                            ? "刪除媒體"
+                            : "刪除影片"
+                          : actionNames[op]}
+                      {p.batchStrip ? " · " + selected.size + " 筆" : ""}…
+                    </span>
+                    <kbd>{key}</kbd>
+                  </button>
+                ))}
             {p.openDetails && (
               <button
                 title={

@@ -1,3 +1,13 @@
+import { Trash2 } from "lucide-react";
+import {
+  TRASH,
+  TrashDetails,
+  TrashMenu,
+  TrashDialog,
+  trashRequest,
+  type TrashPrompt,
+  type TrashItem,
+} from "./trash";
 import { albumUnavailable } from "./membershipPages";
 import { startWeekly } from "./weeklyJob";
 import type { CacheStatus } from "./weekly";
@@ -113,14 +123,36 @@ function Library() {
   const [maintenance, manageIndex] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [frame, setFrame] = useState(emptyFrame);
-  const { photos, src, loaded, pages, total, scan } = frame;
+  const { loaded, pages, total, scan } = frame;
+  const [inTrash, viewTrash] = useState(false);
+  const [trashRows, setTrashRows] = useState<TrashItem[]>([]);
+  const [trashPrompt, askTrash] = useState<TrashPrompt | null>(null);
+  const [trashPoint, trashMenu] = useState<number[] | null>(null);
+  const [trashProgress, setTrashProgress] = useState("");
+  const trashMap = useMemo(
+    () => new Map(trashRows.map((p) => [p.id, p])),
+    [trashRows],
+  );
+  const src = inTrash ? TRASH : frame.src;
+  const photos = useMemo(
+    () =>
+      inTrash
+        ? trashRows
+        : frame.photos.filter(
+            (p) => !trashMap.has(p.id) && !confirmedDeleted.current.has(p.id),
+          ),
+    [inTrash, trashRows, trashMap, frame.photos],
+  );
   const [activity, status] = useState<Activity | null>(null);
   const scanning = !!activity && !activity.error;
   const [search, setSearch] = useState(""),
     [kind, setKind] = useState<"date" | "uploaded">("date"),
     [range, setRange] = useState(["", ""]);
   const [media, setMedia] = useState<"all" | "photo" | "video">("all");
-  const [basket, setBasket] = useState<Basket>(new Map());
+  const [normalBasket, setNormalBasket] = useState<Basket>(new Map());
+  const [trashBasket, setTrashBasket] = useState<Basket>(new Map());
+  const basket = inTrash ? trashBasket : normalBasket,
+    setBasket = inTrash ? setTrashBasket : setNormalBasket;
   const [multi, setMulti] = useState<
     { op: "rename"; photos: Photo[] } | ({ op: "delete" } & DeletionPlan) | null
   >(null);
@@ -148,7 +180,12 @@ function Library() {
     index.close();
     setFrame(emptyFrame());
     setMedia("all");
-    setBasket(new Map());
+    setNormalBasket(new Map());
+    setTrashBasket(new Map());
+    setTrashRows([]);
+    viewTrash(false);
+    askTrash(null);
+    trashMenu(null);
     setDrafts([]);
     draftKey.current = "";
     library.load();
@@ -158,7 +195,139 @@ function Library() {
     localStorage.setItem(draftKey.current, JSON.stringify(rows));
     setDrafts(rows);
   }
+  function openTrashSelection(kind: "restore" | "purge", plan: DeletionPlan) {
+    const items = plan.photos.map((p) => trashMap.get(p.id));
+    if (!items.length || !items.every((p): p is TrashItem => !!p)) {
+      notify("請重新選取待刪除相簿中的項目。");
+      return;
+    }
+    askTrash({ kind, items });
+  }
+  function showTrash(items: TrashItem[]) {
+    setTrashRows(items);
+    const byId = new Map(items.map((p) => [p.id, p]));
+    const ids = new Set(byId.keys());
+    setNormalBasket((prev) => withoutPicks(prev, ids));
+    setTrashBasket(
+      (prev) =>
+        new Map(
+          [...prev].filter(([id, entry]) => {
+            const current = byId.get(id);
+            return (
+              current &&
+              "token" in entry.photo &&
+              entry.photo.token === current.token
+            );
+          }),
+        ),
+    );
+  }
+  async function runTrash(
+    prompt: TrashPrompt | "list" | "open",
+    confirmation = "",
+    startup = false,
+  ) {
+    const op =
+      typeof prompt === "string"
+        ? prompt
+        : prompt.kind === "choose"
+          ? "stage"
+          : prompt.kind;
+    const rows =
+      typeof prompt === "string"
+        ? []
+        : prompt.kind === "choose"
+          ? prompt.plan.photos
+          : prompt.items;
+    askTrash(null);
+    setBusy("正在核對待刪除相簿…");
+
+    try {
+      if ((op === "purge" || op === "empty") && session !== "delete")
+        await changeAccess("delete");
+      if (op === "restore" && !canWrite) await changeAccess("write");
+      if (op !== "list" && op !== "open")
+        setTrashProgress("準備處理 " + rows.length + " 筆…");
+      const result = await trashRequest(
+        op,
+        setTrashProgress,
+        rows,
+        confirmation,
+      );
+      showTrash(result.items);
+      if (result.staged.length) verifier.supersede(result.staged);
+      const restored = Object.entries(result.restored);
+      if (restored.length || (op === "restore" && result.error)) {
+        const ids = new Set(rows.map((p) => p.id));
+        if (result.error) markUncertain(ids);
+        for (const [id, sets] of restored) syncMembership(id, sets);
+        index.changed({ kind: "uncertain", ids, error: result.error || "" });
+      }
+      const deleted = new Set(result.deleted);
+      if (deleted.size) {
+        for (const id of deleted) {
+          confirmedDeleted.current.add(id);
+          waiting.current.delete(id);
+        }
+        setNormalBasket((prev) => withoutPicks(prev, deleted));
+        const change = {
+          kind: "batch" as const,
+          ids: deleted,
+          deleted,
+          renamed: new Map<string, string>(),
+          error: result.error || "",
+        };
+        cacheMutation(change);
+        verifier.supersede(deleted);
+        if (!startup) index.changed(change);
+      }
+      const message = [
+        result.staged.length
+          ? "已移入待刪除相簿 " +
+            result.staged.length +
+            " 筆，Flickr 原檔仍保留。"
+          : "",
+        restored.length ? "已復原 " + restored.length + " 筆。" : "",
+        deleted.size
+          ? (op === "open" ? "每日清理" : "永久刪除") +
+            "已完成 " +
+            deleted.size +
+            " 筆。"
+          : "",
+        result.deferred
+          ? "今日有 " +
+            result.deferred +
+            " 筆待清理，切換至「管理與刪除」後將永久刪除。"
+          : "",
+        result.error || "",
+      ].join("");
+      if (message)
+        setNotice({
+          text: message,
+          success: !result.error && !result.deferred && op !== "open",
+        });
+      return deleted.size;
+    } catch (e) {
+      notify("待刪除相簿作業中止，請核對清單。" + String(e));
+      if (startup) throw e;
+      return 0;
+    } finally {
+      setTrashProgress("");
+      if (!startup) setBusy("");
+    }
+  }
+  function directDelete(plan: DeletionPlan) {
+    askTrash(null);
+    if (plan.photos.length > 1 || plan.limited || plan.videos)
+      setMulti({ op: "delete", ...plan });
+    else
+      openEditor({ op: "delete", photo: plan.photos[0], queue: [], total: 1 });
+  }
   function batchPhotos(op: PhotoAction, range?: ReadonlySet<string>) {
+    if (inTrash && op !== "delete") {
+      notify("請先復原選片，再修改資料。");
+      return;
+    }
     if (!session || busy) return;
     if (hasVideo && op !== "delete") {
       notify("作業區含影片。請先移出影片，再使用更名或 EXIF。");
@@ -172,9 +341,11 @@ function Library() {
     }
     notify("");
     lastId.current = list[0].id;
-    if (plan && (list.length > 1 || plan.limited || plan.videos))
-      setMulti({ op: "delete", ...plan });
-    else if (list.length > 1 && op === "rename") setMulti({ op, photos: list });
+    if (plan) {
+      if (inTrash) openTrashSelection("purge", plan);
+      else askTrash({ kind: "choose", plan });
+    } else if (list.length > 1 && op === "rename")
+      setMulti({ op, photos: list });
     else
       openEditor({
         op,
@@ -258,7 +429,11 @@ function Library() {
   const incomplete = loaded < pages || !!frame.gap,
     match = (id: string) => albums.find((a) => a.id === id),
     label = (id: string) =>
-      id === unfiled ? "待處理照片" : match(id)?.title || "所有照片與影片";
+      id === TRASH
+        ? "待刪除相簿"
+        : id === unfiled
+          ? "待處理照片"
+          : match(id)?.title || "所有照片與影片";
   const activeAlbum = match(src);
   const autoAlbums = albums.filter((a) => a.title.trim() === "自動上傳");
   const [preferredDay, pickDay] = useState("");
@@ -321,7 +496,7 @@ function Library() {
   }
   const lock = useRef(false);
   const picks = useRef(selected);
-  picks.current = selected;
+  picks.current = inTrash ? new Set(normalBasket.keys()) : selected;
   const [index] = useState(
     () =>
       new LibraryIndex({
@@ -332,7 +507,7 @@ function Library() {
         publish: (v) => {
           setFrame(v);
           if (v.photos.length)
-            setBasket((prev) =>
+            setNormalBasket((prev) =>
               prev.size
                 ? reconcileBasket(prev, v.photos, confirmedDeleted.current)
                 : prev,
@@ -403,7 +578,7 @@ function Library() {
           ),
         ];
   useEffect(() => {
-    if (!session) return;
+    if (!session || inTrash) return;
     const focus = () => {
       if (!lock.current && !verifier.active) index.onFocus(scope.current);
     };
@@ -415,7 +590,7 @@ function Library() {
       window.removeEventListener("focus", focus);
       window.clearInterval(interval);
     };
-  }, [session, index, verifier]);
+  }, [session, index, verifier, inTrash]);
   useEffect(
     () => () => {
       verifier.clear();
@@ -424,6 +599,19 @@ function Library() {
     [index, verifier],
   );
   function load(id: string) {
+    if (id === TRASH || inTrash) {
+      reset();
+      pickDay("");
+      setOptions(initialOptions);
+      setRange(["", ""]);
+      setMedia("all");
+      notify("");
+      viewTrash(id === TRASH);
+      if (id === TRASH) {
+        void runTrash("list");
+        return;
+      }
+    }
     if (id === src && (scanning || loaded)) {
       index.onFocus(scope.current);
       return;
@@ -492,12 +680,13 @@ function Library() {
     setBusy("請在瀏覽器完成 Flickr 授權");
     notify("");
     try {
-      const list = await invoke<Album[]>("login", { access, change });
+      let list = await invoke<Album[]>("login", { access, change });
       setAlbums(list);
       sessionSet(access);
       if (change) notify("已驗證並儲存 Flickr 金鑰。");
       if (session) {
         rememberCatalog(list);
+        if (access === "delete" && session !== access) await runTrash("open");
         return;
       }
       lastId.current = "";
@@ -516,6 +705,24 @@ function Library() {
       }
       changeRange(["", ""]);
       pickDay("");
+      let removed = 0;
+      try {
+        removed = await runTrash("open", "", true);
+      } catch (e) {
+        resetAccount();
+        setAlbums([]);
+        sessionSet("");
+        await invoke("logout");
+        throw e;
+      }
+      if (removed)
+        try {
+          list = await invoke<Album[]>("refresh");
+        } catch (e) {
+          notify(
+            "每日清理完成 " + removed + " 筆，相簿清單更新失敗。" + String(e),
+          );
+        }
       index.start(list);
     } catch (e) {
       notify(String(e), true);
@@ -572,6 +779,10 @@ function Library() {
   // A failed read never causes a write to be submitted again.
   async function refresh(change?: Exclude<Mutation, { kind: "album" }>) {
     if (!change) {
+      if (inTrash) {
+        await runTrash("list");
+        return;
+      }
       refreshFocus();
       retryThumbnails();
       index.sync(scope.current);
@@ -610,6 +821,10 @@ function Library() {
     });
   }
   function begin(m: string, draft?: Album) {
+    if (inTrash) {
+      notify("請先復原選片，再變更相簿。");
+      return;
+    }
     notify("");
     action(m);
     nameAlbum(draft?.title ?? "");
@@ -779,6 +994,8 @@ function Library() {
     !session ||
     editor ||
     multi ||
+    trashPrompt ||
+    trashPoint ||
     albumMenu ||
     mode ||
     sync ||
@@ -830,15 +1047,20 @@ function Library() {
   return (
     <>
       <Studio<Photo>
-        memberships={(it) => (
-          <Memberships
-            key={it.id}
-            id={it.id}
-            albums={albums}
-            open={load}
-            paused={lock.current || verifier.active}
-          />
-        )}
+        trashView={inTrash}
+        memberships={(it) =>
+          inTrash ? (
+            <TrashDetails item={trashMap.get(it.id)} />
+          ) : (
+            <Memberships
+              key={it.id}
+              id={it.id}
+              albums={albums}
+              open={load}
+              paused={lock.current || verifier.active}
+            />
+          )
+        }
         photoCount={photoCount}
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
@@ -860,6 +1082,13 @@ function Library() {
         batchStrip={
           session ? (
             <BatchStrip
+              key={inTrash ? "trash" : "library"}
+              restore={
+                inTrash
+                  ? (range) =>
+                      openTrashSelection("restore", deletionPlan(basket, range))
+                  : undefined
+              }
               play={link}
               photoCount={photoCount}
               basket={basket}
@@ -909,7 +1138,7 @@ function Library() {
                 </button>
                 <select
                   aria-label="Flickr 權限"
-                  title="切換權限需重新授權"
+                  title="切換權限需重新授權，管理與刪除會執行今日待刪除清理"
                   value={session}
                   disabled={!!busy}
                   onChange={(e) => connect(e.target.value as Access)}
@@ -967,6 +1196,19 @@ function Library() {
               <small>
                 {special && scan?.photos ? total.toLocaleString() : ""}
               </small>
+            </button>
+            <button
+              title="只在本機隱藏。右鍵可清空並永久刪除全部項目"
+              className={"nav virtual-album " + (inTrash ? "current" : "")}
+              disabled={!session || !!busy}
+              onClick={() => load(TRASH)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (session && !busy) trashMenu([e.clientX, e.clientY]);
+              }}
+            >
+              <Trash2 size={16} />
+              待刪除相簿<small>{trashRows.length} 筆</small>
             </button>
             {autoAlbums.length ? (
               autoAlbums.map((a) => (
@@ -1210,11 +1452,19 @@ function Library() {
                   </button>
                 )}
                 <button
-                  title="立即檢查 Flickr 上的變動，平時自動同步"
+                  title={
+                    inTrash
+                      ? "重讀這台電腦的待刪除清單"
+                      : "立即檢查 Flickr 上的變動，平時自動同步"
+                  }
                   disabled={!!busy}
                   onClick={() => void refresh()}
                 >
-                  {day === ALL ? "同步本頁日期" : "同步此群"}
+                  {inTrash
+                    ? "重讀待刪除清單"
+                    : day === ALL
+                      ? "同步本頁日期"
+                      : "同步此群"}
                 </button>
               </div>
             )}
@@ -1265,7 +1515,7 @@ function Library() {
                   編輯照片與相簿
                 </button>
                 <button
-                  title="授權相簿管理與永久刪除照片或影片"
+                  title="授權管理並執行今日待刪除相簿清理"
                   className="danger"
                   disabled={!!busy}
                   onClick={() => connect("delete")}
@@ -1277,220 +1527,253 @@ function Library() {
                 <ShieldCheck size={14} />
                 金鑰存入系統憑證庫，離開程式時清除連線權杖
               </small>
+              <small>
+                含刪除權限會自動清理待刪除相簿，每天永久刪除最多 50
+                筆。要先復原請選編輯權限。
+              </small>
             </div>
           )
         }
         summary={
-          session && (
-            <div className="summary scan-summary">
-              <div
-                className="signal-group"
-                role="group"
-                aria-label="索引與同步狀態"
-              >
-                {(["index", "sync"] as const).map((kind) => {
-                  const state = signal(activity, kind, !!frame.gap);
-                  const rebuild = kind === "index";
-                  const name = rebuild ? "索引" : "同步";
-                  return (
-                    <button
-                      key={kind}
-                      className={"signal " + state.color}
-                      title={name + " · " + state.text}
-                      aria-label={name + " · " + state.text}
-                      disabled={!!busy || state.color === "blue"}
-                      onClick={() => {
-                        if (rebuild) manageIndex(true);
-                        else void refresh();
-                      }}
-                    >
-                      <i />
-                      {name}
-                      {state.color === "red"
-                        ? rebuild
-                          ? "需重建"
-                          : "需重試"
-                        : ""}
-                    </button>
-                  );
-                })}
-              </div>
-              {special ? (
-                <span>
-                  {scan?.photos
-                    ? "完全無相簿 " +
-                      scan.plain.toLocaleString() +
-                      " 筆　·　僅自動上傳 " +
-                      scan.automatic.toLocaleString() +
-                      " 筆"
-                    : "完全無相簿 ＋ 僅「自動上傳」"}
-                </span>
-              ) : (
-                <span>
-                  {frame.gap?.retained ? "保留原清單" : "已載入"}{" "}
-                  {(photos.length - videoCount).toLocaleString()} 張照片、
-                  {videoCount.toLocaleString()} 部影片　／　
-                  {total.toLocaleString()} 筆 　·　
-                  {frame.gap?.retained ? "本次讀取 " : ""}
-                  {loaded} / {pages || 1} 頁
-                </span>
-              )}
-              {frame.gap && (
-                <span
-                  className="count-gap"
-                  role="status"
-                  title="Flickr 提供的頁數與總筆數可能未同步。清單缺少的項目不會視為已解除。"
+          inTrash ? (
+            <div className="summary">
+              本機待刪除 · 共 {trashRows.length}{" "}
+              筆　每天首次啟動永久刪除最早移入的最多 50 筆
+              {trashRows.some((p) => p.held) ? "　·　部分項目待核對" : ""}
+            </div>
+          ) : (
+            session && (
+              <div className="summary scan-summary">
+                <div
+                  className="signal-group"
+                  role="group"
+                  aria-label="索引與同步狀態"
                 >
-                  實收 {frame.gap.received.toLocaleString()} 筆，Flickr 回報{" "}
-                  {frame.gap.reported.toLocaleString()} 筆，相差{" "}
-                  {frame.gap.reported - frame.gap.received}{" "}
-                  筆。可繼續瀏覽，無須重試。
-                </span>
-              )}
-              <PreviewRetry />
-              {weekly && !weekly.done && (
-                <span
-                  className={weekly.error ? "bad" : ""}
-                  role="status"
-                  title="每週第一次連線會下載全帳號縮圖，使用流量及磁碟空間。相簿核對會使用 API 額度。"
-                >
-                  {cachePaused ? "每週快取已暫停" : weekly.text}
-                </span>
-              )}
-              {weekly && !weekly.done && !weekly.error && !weekly.deferred && (
-                <button
-                  title="只暫停或接續每週背景快取，不影響目前瀏覽"
-                  onClick={() => pauseCache((p) => !p)}
-                >
-                  {cachePaused ? "繼續快取" : "暫停快取"}
-                </button>
-              )}
-              {threads > 0 && (
-                <span title="在本機並行處理搜尋、篩選、分群與排序">
-                  · {threads} 條背景執行緒{pending ? " · 整理中…" : ""}
-                </span>
-              )}
-              {fallback && (
-                <span title="此環境未能啟動背景執行緒，已自動切回相容模式">
-                  · 相容模式
-                </span>
-              )}
-              {activity && !activity.deferred && (
-                <span role="status" className={activity.error ? "bad" : ""}>
-                  {activity.error ? (
-                    <Problem
-                      reason={activity.text}
-                      summary={
-                        activity.pagination
-                          ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
-                          : "同步未完成。請確認連線與可用額度，再重試同步。"
-                      }
-                    />
-                  ) : (
-                    activity.text
-                  )}
-                </span>
-              )}
-              {activity && !activity.error && (
-                <button
-                  title={
-                    activity.paused
-                      ? "接續未完成的同步"
-                      : "暫停背景讀取，稍後可繼續"
-                  }
-                  onClick={() => index.pause()}
-                >
-                  {activity.paused ? "繼續" : "暫停"}
-                </button>
-              )}
-              {(!activity || activity.error) &&
-                !(activity?.deferred && verification?.retry) && (
-                  <button
-                    disabled={!!busy}
-                    title={
-                      activity?.error
-                        ? "重新讀取目前清單，不會重送變更"
-                        : "查看手動重建選項。平時程式會自動更新索引。"
-                    }
-                    onClick={() =>
-                      activity?.error
-                        ? (refreshFocus(),
-                          index.sync(scope.current, !!activity.rebuilding))
-                        : manageIndex(true)
-                    }
+                  {(["index", "sync"] as const).map((kind) => {
+                    const state = signal(activity, kind, !!frame.gap);
+                    const rebuild = kind === "index";
+                    const name = rebuild ? "索引" : "同步";
+                    return (
+                      <button
+                        key={kind}
+                        className={"signal " + state.color}
+                        title={name + " · " + state.text}
+                        aria-label={name + " · " + state.text}
+                        disabled={!!busy || state.color === "blue"}
+                        onClick={() => {
+                          if (rebuild) manageIndex(true);
+                          else void refresh();
+                        }}
+                      >
+                        <i />
+                        {name}
+                        {state.color === "red"
+                          ? rebuild
+                            ? "需重建"
+                            : "需重試"
+                          : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+                {special ? (
+                  <span>
+                    {scan?.photos
+                      ? "完全無相簿 " +
+                        scan.plain.toLocaleString() +
+                        " 筆　·　僅自動上傳 " +
+                        scan.automatic.toLocaleString() +
+                        " 筆"
+                      : "完全無相簿 ＋ 僅「自動上傳」"}
+                  </span>
+                ) : (
+                  <span>
+                    {frame.gap?.retained ? "保留原清單" : "已載入"}{" "}
+                    {(photos.length - videoCount).toLocaleString()} 張照片、
+                    {videoCount.toLocaleString()} 部影片　／　
+                    {total.toLocaleString()} 筆 　·　
+                    {frame.gap?.retained ? "本次讀取 " : ""}
+                    {loaded} / {pages || 1} 頁
+                  </span>
+                )}
+                {frame.gap && (
+                  <span
+                    className="count-gap"
+                    role="status"
+                    title="Flickr 提供的頁數與總筆數可能未同步。清單缺少的項目不會視為已解除。"
                   >
-                    {activity?.deferred
-                      ? "更新清單"
-                      : activity?.error
-                        ? "重試同步"
-                        : "索引維護"}
+                    實收 {frame.gap.received.toLocaleString()} 筆，Flickr 回報{" "}
+                    {frame.gap.reported.toLocaleString()} 筆，相差{" "}
+                    {frame.gap.reported - frame.gap.received}{" "}
+                    筆。可繼續瀏覽，無須重試。
+                  </span>
+                )}
+                <PreviewRetry />
+                {weekly && !weekly.done && (
+                  <span
+                    className={weekly.error ? "bad" : ""}
+                    role="status"
+                    title="每週第一次連線會下載全帳號縮圖，使用流量及磁碟空間。相簿核對會使用 API 額度。"
+                  >
+                    {cachePaused ? "每週快取已暫停" : weekly.text}
+                  </span>
+                )}
+                {weekly &&
+                  !weekly.done &&
+                  !weekly.error &&
+                  !weekly.deferred && (
+                    <button
+                      title="只暫停或接續每週背景快取，不影響目前瀏覽"
+                      onClick={() => pauseCache((p) => !p)}
+                    >
+                      {cachePaused ? "繼續快取" : "暫停快取"}
+                    </button>
+                  )}
+                {threads > 0 && (
+                  <span title="在本機並行處理搜尋、篩選、分群與排序">
+                    · {threads} 條背景執行緒{pending ? " · 整理中…" : ""}
+                  </span>
+                )}
+                {fallback && (
+                  <span title="此環境未能啟動背景執行緒，已自動切回相容模式">
+                    · 相容模式
+                  </span>
+                )}
+                {activity && !activity.deferred && (
+                  <span role="status" className={activity.error ? "bad" : ""}>
+                    {activity.error ? (
+                      <Problem
+                        reason={activity.text}
+                        summary={
+                          activity.pagination
+                            ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
+                            : "同步未完成。請確認連線與可用額度，再重試同步。"
+                        }
+                      />
+                    ) : (
+                      activity.text
+                    )}
+                  </span>
+                )}
+                {activity && !activity.error && (
+                  <button
+                    title={
+                      activity.paused
+                        ? "接續未完成的同步"
+                        : "暫停背景讀取，稍後可繼續"
+                    }
+                    onClick={() => index.pause()}
+                  >
+                    {activity.paused ? "繼續" : "暫停"}
                   </button>
                 )}
-            </div>
+                {(!activity || activity.error) &&
+                  !(activity?.deferred && verification?.retry) && (
+                    <button
+                      disabled={!!busy}
+                      title={
+                        activity?.error
+                          ? "重新讀取目前清單，不會重送變更"
+                          : "查看手動重建選項。平時程式會自動更新索引。"
+                      }
+                      onClick={() =>
+                        activity?.error
+                          ? (refreshFocus(),
+                            index.sync(scope.current, !!activity.rebuilding))
+                          : manageIndex(true)
+                      }
+                    >
+                      {activity?.deferred
+                        ? "更新清單"
+                        : activity?.error
+                          ? "重試同步"
+                          : "索引維護"}
+                    </button>
+                  )}
+              </div>
+            )
           )
         }
         right={
           <>
-            <details className="fold" open>
-              <summary>相簿管理</summary>
-              <div className="inside">
-                <p>
-                  {canWrite
-                    ? "膠片批次作業區共 " +
-                      selected.size +
-                      " 筆。解除相簿時只處理符合來源的選片。"
-                    : session
-                      ? "切換至管理模式後即可編輯相簿。"
-                      : "管理模式可批次調整相簿歸屬，保留原始相片。"}
-                </p>
-                {hasVideo && (
-                  <p>
-                    影片可與照片一起變更相簿歸屬。更名或修改 EXIF
-                    前請先移出影片。
-                  </p>
-                )}
-                {special && (
-                  <p>
-                    這是虛擬相簿。加入「自動上傳」以外的相簿後，照片會從這裡移出。
-                  </p>
-                )}
-                <div className="albumactions">
-                  {Object.entries(actions).map(([m, t]) => (
-                    <button
-                      title={
-                        !canWrite
-                          ? "請先切換到編輯與管理"
-                          : !selected.size
-                            ? "請先將選片加入膠片批次作業區"
-                            : {
-                                add: "加入目標相簿，預設保留原歸屬",
-                                create:
-                                  "以作業區選片建立 Flickr 相簿並指定封面",
-                                move: "核實全部加入目標後，才解除原相簿歸屬",
-                                remove:
-                                  "只解除符合來源的選片，保留原檔及其他相簿",
-                              }[m]
-                      }
-                      key={m}
-                      disabled={
-                        !canWrite ||
-                        !selected.size ||
-                        !!busy ||
-                        (special && !scan?.photos)
-                      }
-                      style={
-                        m === "create"
-                          ? { gridColumn: "1/-1", color: "var(--accent)" }
-                          : undefined
-                      }
-                      onClick={() => begin(m)}
-                    >
-                      {t}
-                    </button>
-                  ))}
+            {inTrash ? (
+              <details className="fold" open>
+                <summary>待刪除相簿</summary>
+                <div className="inside">
+                  <p>原檔仍在 Flickr。復原時會補回缺少的原相簿。</p>
+                  <button
+                    disabled={!!busy || !basket.size}
+                    title="復原待刪除作業區中的全部選片"
+                    onClick={() =>
+                      openTrashSelection("restore", deletionPlan(basket))
+                    }
+                  >
+                    復原 {basket.size} 筆
+                  </button>
                 </div>
-              </div>
-            </details>
+              </details>
+            ) : (
+              <details className="fold" open>
+                <summary>相簿管理</summary>
+                <div className="inside">
+                  <p>
+                    {canWrite
+                      ? "膠片批次作業區共 " +
+                        selected.size +
+                        " 筆。解除相簿時只處理符合來源的選片。"
+                      : session
+                        ? "切換至管理模式後即可編輯相簿。"
+                        : "管理模式可批次調整相簿歸屬，保留原始相片。"}
+                  </p>
+                  {hasVideo && (
+                    <p>
+                      影片可與照片一起變更相簿歸屬。更名或修改 EXIF
+                      前請先移出影片。
+                    </p>
+                  )}
+                  {special && (
+                    <p>
+                      這是虛擬相簿。加入「自動上傳」以外的相簿後，照片會從這裡移出。
+                    </p>
+                  )}
+                  <div className="albumactions">
+                    {Object.entries(actions).map(([m, t]) => (
+                      <button
+                        title={
+                          !canWrite
+                            ? "請先切換到編輯與管理"
+                            : !selected.size
+                              ? "請先將選片加入膠片批次作業區"
+                              : {
+                                  add: "加入目標相簿，預設保留原歸屬",
+                                  create:
+                                    "以作業區選片建立 Flickr 相簿並指定封面",
+                                  move: "核實全部加入目標後，才解除原相簿歸屬",
+                                  remove:
+                                    "只解除符合來源的選片，保留原檔及其他相簿",
+                                }[m]
+                        }
+                        key={m}
+                        disabled={
+                          !canWrite ||
+                          !selected.size ||
+                          !!busy ||
+                          (special && !scan?.photos)
+                        }
+                        style={
+                          m === "create"
+                            ? { gridColumn: "1/-1", color: "var(--accent)" }
+                            : undefined
+                        }
+                        onClick={() => begin(m)}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </details>
+            )}
             <details className="fold">
               <summary>本機快取</summary>
               <div className="inside">
@@ -1598,6 +1881,38 @@ function Library() {
           </>
         }
       />
+      {trashPoint && (
+        <TrashMenu
+          point={trashPoint}
+          close={() => trashMenu(null)}
+          disabled={!trashRows.length}
+          empty={() => {
+            trashMenu(null);
+            askTrash({ kind: "empty", items: trashRows });
+          }}
+        />
+      )}
+      {trashPrompt && (
+        <TrashDialog
+          prompt={trashPrompt}
+          close={() => askTrash(null)}
+          direct={directDelete}
+          commit={(text) => void runTrash(trashPrompt, text)}
+        />
+      )}
+      {trashProgress && (
+        <Modal title="待刪除相簿" locked close={() => {}}>
+          <p role="status">{trashProgress}</p>
+          <button
+            title="完成目前一筆後停止，已完成的變更會保留"
+            onClick={() =>
+              void invoke("stop_album_work").catch((e) => notify(String(e)))
+            }
+          >
+            停止後續處理
+          </button>
+        </Modal>
+      )}
       {keys && (
         <Modal title="Flickr 金鑰管理" close={() => keysOpen(false)}>
           <p>
@@ -1667,7 +1982,7 @@ function Library() {
           draft={draftEditor}
           close={() => editDraft(null)}
           canWrite={canWrite}
-          count={basket.size}
+          count={inTrash ? 0 : basket.size}
           save={(row) => {
             const kept =
               draftEditor === "new"

@@ -58,3 +58,13 @@ test("HELP explains the quota pie and lists only current album actions", () => {
   for (const removed of ["刪除作業區媒體", "核對自動上傳"])
     assert.deepEqual(searchHelp(sections, removed), []);
 });
+
+test("HELP covers local trash, automatic deletion and recovery", () => {
+  for (const term of [
+    "待刪除相簿 復原 原相簿",
+    "每日清理 50 不足",
+    "清空待刪除相簿 永久刪除",
+    "移入待刪除相簿 手機",
+  ])
+    assert.ok(searchHelp(sections, term).length, term);
+});
