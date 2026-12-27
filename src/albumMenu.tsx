@@ -24,7 +24,6 @@ type Props = {
   albums: Album[];
   access: Access;
   changeAccess: (access: Access) => Promise<void>;
-  create: () => void;
   close: () => void;
   finish: (change: CatalogChange) => void;
 };
@@ -35,7 +34,6 @@ export function AlbumMenu({
   access,
   changeAccess,
   close,
-  create,
   finish,
 }: Props) {
   const { album, x, y } = target;
@@ -86,13 +84,6 @@ export function AlbumMenu({
         }}
       >
         <strong>{album.title}</strong>
-        <button
-          title="先在本機保存名稱，加入照片後建立雲端相簿"
-          onClick={create}
-        >
-          <Folder size={14} />
-          新增空相簿
-        </button>
         <button
           title="修改相簿名稱，保留照片標題"
           onClick={() => choose("rename")}

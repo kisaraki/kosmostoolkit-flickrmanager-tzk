@@ -28,7 +28,7 @@ import {
   membership,
   clearCache,
 } from "./localCache";
-import { signal } from "./signals";
+import { signal, syncCommand } from "./signals";
 import { CachedImage, PreviewRetry, retryThumbnails } from "./cachedImage";
 import { RemoveDialog } from "./removeDialog";
 import { Problem } from "./problem";
@@ -75,6 +75,7 @@ import {
   type CatalogChange,
 } from "./albumAdmin";
 import { BatchStrip } from "./batchStrip";
+import { albumActions } from "./batchActions";
 import {
   selection,
   readDrafts,
@@ -1037,12 +1038,6 @@ function Library() {
     stopWeekly.current = stop;
     return stop;
   }, [cacheOwner, index, verifier]);
-  const actions: Record<string, string> = {
-    add: "加入相簿",
-    remove: "解除相簿",
-    move: "轉移相簿",
-    create: "新增相簿",
-  };
   const invalid =
     !selected.size ||
     selected.size > 2900 ||
@@ -1056,6 +1051,11 @@ function Library() {
       (sum, [, keys]) => sum + batchCost("remove", keys.length),
       0,
     );
+  const syncButton = syncCommand(
+    activity,
+    !groups.length ? "list" : day === ALL ? "page" : "day",
+    !!verification?.retry,
+  );
   const minReads =
     (mode === "remove" ? 0 : Math.ceil(selected.size / 500)) +
     origins.length * 2;
@@ -1066,7 +1066,6 @@ function Library() {
   return (
     <>
       <Studio<Photo>
-        trashView={inTrash}
         memberships={(it) =>
           inTrash ? (
             <TrashDetails item={trashMap.get(it.id)} />
@@ -1080,7 +1079,6 @@ function Library() {
             />
           )
         }
-        photoCount={photoCount}
         ready={!!session && (!special || !!scan?.photos?.length)}
         items={library.items}
         pending={pending}
@@ -1099,24 +1097,38 @@ function Library() {
           library.subset,
         ])}
         batchStrip={
-          session ? (
-            <BatchStrip
-              key={inTrash ? "trash" : "library"}
-              restore={
-                inTrash
-                  ? (range) =>
-                      openTrashSelection("restore", deletionPlan(basket, range))
-                  : undefined
-              }
-              play={link}
-              photoCount={photoCount}
-              basket={basket}
-              label={label}
-              busy={!!busy}
-              run={batchPhotos}
-              drop={drop}
-            />
-          ) : undefined
+          session
+            ? (marks) => (
+                <BatchStrip
+                  key={inTrash ? "trash" : "library"}
+                  restore={
+                    inTrash
+                      ? (range) =>
+                          openTrashSelection(
+                            "restore",
+                            deletionPlan(basket, range),
+                          )
+                      : undefined
+                  }
+                  play={link}
+                  photoCount={photoCount}
+                  basket={basket}
+                  label={label}
+                  busy={!!busy}
+                  marks={marks}
+                  begin={begin}
+                  albumBlock={
+                    !canWrite
+                      ? "請先在上方切換到「編輯與管理」"
+                      : special && !scan?.photos
+                        ? "請等候待處理照片比對完成"
+                        : ""
+                  }
+                  run={batchPhotos}
+                  drop={drop}
+                />
+              )
+            : undefined
         }
         onPhotoAction={batchPhotos}
         title={label(src)}
@@ -1144,17 +1156,16 @@ function Library() {
                 >
                   核對同步
                 </button>
-                <button
-                  disabled={!!busy}
-                  onClick={() => void refresh()}
-                  title={
-                    day && day !== ALL
-                      ? "同步並重新載入 " + day
-                      : "同步並重新載入"
-                  }
-                >
-                  <RefreshCw size={14} />
-                </button>
+                {inTrash && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void refresh()}
+                    title="重讀待刪除清單"
+                    aria-label="重讀待刪除清單"
+                  >
+                    <RefreshCw size={14} />
+                  </button>
+                )}
                 <select
                   aria-label="Flickr 權限"
                   title="切換權限需重新授權，管理與刪除會執行今日待刪除清理"
@@ -1167,11 +1178,7 @@ function Library() {
                   <option value="delete">管理與刪除</option>
                 </select>
               </>
-            ) : (
-              <span className="session">
-                <span className="dot" /> 尚未連線
-              </span>
-            )}
+            ) : null}
           </>
         }
         left={
@@ -1470,21 +1477,6 @@ function Library() {
                     僅保留本群選片{retained.size ? " · " + retained.size : ""}
                   </button>
                 )}
-                <button
-                  title={
-                    inTrash
-                      ? "重讀這台電腦的待刪除清單"
-                      : "立即檢查 Flickr 上的變動，平時自動同步"
-                  }
-                  disabled={!!busy}
-                  onClick={() => void refresh()}
-                >
-                  {inTrash
-                    ? "重讀待刪除清單"
-                    : day === ALL
-                      ? "同步本頁日期"
-                      : "同步此群"}
-                </button>
               </div>
             )}
             {busy && <Progress text={busy} />}
@@ -1571,26 +1563,40 @@ function Library() {
                   {(["index", "sync"] as const).map((kind) => {
                     const state = signal(activity, kind, !!frame.gap);
                     const rebuild = kind === "index";
-                    const name = rebuild ? "索引" : "同步";
+                    const name = rebuild
+                      ? state.color === "red"
+                        ? "索引需重建"
+                        : state.color === "blue"
+                          ? "索引中"
+                          : "索引維護"
+                      : state.color === "blue"
+                        ? "同步中"
+                        : syncButton.label;
+                    const hint = rebuild
+                      ? "開啟索引維護，確認後才會完整重建"
+                      : syncButton.retry
+                        ? "重讀目前清單，不會重送變更"
+                        : "立即檢查 Flickr 上的變動，平時自動同步";
                     return (
                       <button
                         key={kind}
                         className={"signal " + state.color}
-                        title={name + " · " + state.text}
+                        title={
+                          state.text +
+                          (state.color === "blue" ? "" : " · " + hint)
+                        }
                         aria-label={name + " · " + state.text}
                         disabled={!!busy || state.color === "blue"}
                         onClick={() => {
                           if (rebuild) manageIndex(true);
-                          else void refresh();
+                          else if (syncButton.retry) {
+                            refreshFocus();
+                            index.sync(scope.current, syncButton.full);
+                          } else void refresh();
                         }}
                       >
                         <i />
                         {name}
-                        {state.color === "red"
-                          ? rebuild
-                            ? "需重建"
-                            : "需重試"
-                          : ""}
                       </button>
                     );
                   })}
@@ -1686,113 +1692,12 @@ function Library() {
                     {activity.paused ? "繼續" : "暫停"}
                   </button>
                 )}
-                {(!activity || activity.error) &&
-                  !(activity?.deferred && verification?.retry) && (
-                    <button
-                      disabled={!!busy}
-                      title={
-                        activity?.error
-                          ? "重新讀取目前清單，不會重送變更"
-                          : "查看手動重建選項。平時程式會自動更新索引。"
-                      }
-                      onClick={() =>
-                        activity?.error
-                          ? (refreshFocus(),
-                            index.sync(scope.current, !!activity.rebuilding))
-                          : manageIndex(true)
-                      }
-                    >
-                      {activity?.deferred
-                        ? "更新清單"
-                        : activity?.error
-                          ? "重試同步"
-                          : "索引維護"}
-                    </button>
-                  )}
               </div>
             )
           )
         }
         right={
           <>
-            {inTrash ? (
-              <details className="fold" open>
-                <summary>待刪除相簿</summary>
-                <div className="inside">
-                  <p>原檔仍在 Flickr。復原時會補回缺少的原相簿。</p>
-                  <button
-                    disabled={!!busy || !basket.size}
-                    title="復原待刪除作業區中的全部選片"
-                    onClick={() =>
-                      openTrashSelection("restore", deletionPlan(basket))
-                    }
-                  >
-                    復原 {basket.size} 筆
-                  </button>
-                </div>
-              </details>
-            ) : (
-              <details className="fold" open>
-                <summary>相簿管理</summary>
-                <div className="inside">
-                  <p>
-                    {canWrite
-                      ? "膠片批次作業區共 " +
-                        selected.size +
-                        " 筆。解除相簿時只處理符合來源的選片。"
-                      : session
-                        ? "切換至管理模式後即可編輯相簿。"
-                        : "管理模式可批次調整相簿歸屬，保留原始相片。"}
-                  </p>
-                  {hasVideo && (
-                    <p>
-                      影片可與照片一起變更相簿歸屬。更名或修改 EXIF
-                      前請先移出影片。
-                    </p>
-                  )}
-                  {special && (
-                    <p>
-                      這是虛擬相簿。加入「自動上傳」以外的相簿後，照片會從這裡移出。
-                    </p>
-                  )}
-                  <div className="albumactions">
-                    {Object.entries(actions).map(([m, t]) => (
-                      <button
-                        title={
-                          !canWrite
-                            ? "請先切換到編輯與管理"
-                            : !selected.size
-                              ? "請先將選片加入膠片批次作業區"
-                              : {
-                                  add: "加入目標相簿，預設保留原歸屬",
-                                  create:
-                                    "以作業區選片建立 Flickr 相簿並指定封面",
-                                  move: "轉移至既有或新建相簿，核實全數加入後才解除來源",
-                                  remove:
-                                    "只解除符合來源的選片，保留原檔及其他相簿",
-                                }[m]
-                        }
-                        key={m}
-                        disabled={
-                          !canWrite ||
-                          !selected.size ||
-                          !!busy ||
-                          (special && !scan?.photos)
-                        }
-                        style={
-                          m === "create"
-                            ? { gridColumn: "1/-1", color: "var(--accent)" }
-                            : undefined
-                        }
-                        onClick={() => begin(m)}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </details>
-            )}
             <details className="fold">
               <summary>本機快取</summary>
               <div className="inside">
@@ -1800,7 +1705,7 @@ function Library() {
                   縮圖與照片清單保存 90 天，照片資訊保存 24 小時，相簿歸屬保存 7
                   天。變更後只更新相關項目，核實時直接讀取 Flickr。
                 </p>
-                {weekly && (
+                {weekly && (inTrash || weekly.done) && (
                   <p>{cachePaused ? "每週快取已暫停" : weekly.text}</p>
                 )}
                 <p>
@@ -1833,7 +1738,11 @@ function Library() {
                   {!usageError && (
                     <span
                       className="quota-pie"
-                      aria-hidden="true"
+                      role="meter"
+                      aria-label="最近 60 分鐘 Flickr API 用量"
+                      aria-valuemin={0}
+                      aria-valuemax={quotaLimit}
+                      aria-valuenow={Math.min(used, quotaLimit)}
                       title="藍色表示最近 60 分鐘已使用的比例，灰色表示剩餘額度"
                       style={{
                         background: `conic-gradient(#0063dc ${quotaPercent}%, #50545a 0)`,
@@ -1858,13 +1767,7 @@ function Library() {
                     reason={usageError}
                     summary="無法取得用量，請檢查本機儲存空間。"
                   />
-                ) : (
-                  <progress
-                    aria-label="最近 60 分鐘 Flickr API 用量"
-                    max={quotaLimit}
-                    value={used}
-                  />
-                )}
+                ) : null}
                 <p>
                   本機最近 60 分鐘的 API 請求，重啟後接續計算。3,000
                   次是本機保護上限。
@@ -1874,20 +1777,17 @@ function Library() {
           </>
         }
         openDetails={link}
-        details={(it) => (
-          <button
-            title={
-              it.video
-                ? "在預設瀏覽器開啟 Flickr 播放影片"
-                : "在瀏覽器查看這張 Flickr 照片"
-            }
-            className="openlink"
-            onClick={() => link(it)}
-          >
-            <ExternalLink size={13} />
-            {it.video ? "在 Flickr 播放影片" : "在 Flickr 開啟相片"}
-          </button>
-        )}
+        details={(it) =>
+          !it.video && (
+            <button
+              title="在瀏覽器查看這張 Flickr 照片"
+              className="openlink"
+              onClick={() => link(it)}
+            >
+              <ExternalLink size={13} />在 Flickr 開啟相片
+            </button>
+          )
+        }
         footer={
           <>
             <Background
@@ -2036,10 +1936,6 @@ function Library() {
       {session && albumMenu && (
         <AlbumMenu
           target={albumMenu}
-          create={() => {
-            openAlbumMenu(null);
-            editDraft("new");
-          }}
           albums={albums}
           access={session}
           changeAccess={changeAccess}
@@ -2128,7 +2024,7 @@ function Library() {
       )}
       {mode && mode !== "remove" && (
         <Modal
-          title={actions[mode] + " · " + selected.size + " 筆"}
+          title={albumActions[mode] + " · " + selected.size + " 筆"}
           close={() => action("")}
         >
           <details className="manifest">

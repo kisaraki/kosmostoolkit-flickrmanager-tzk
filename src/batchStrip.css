@@ -5,15 +5,49 @@
   padding: 5px 12px;
   background: #202123;
   border-top: 1px solid var(--stroke);
-  height: clamp(74px, 11vh, 110px);
+  min-height: 80px;
+  height: clamp(80px, 11vh, 110px);
   flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.batch-strip:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
 }
 .batch-count {
   display: grid;
-  gap: 4px;
+  flex: none;
+  gap: 2px;
+  min-width: 156px;
   font-size: 12px;
 }
-.batch-count span {
+.batch-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.batch-count .stars {
+  margin: 0;
+  justify-content: space-between;
+}
+.batch-count .stars span {
+  margin: 0;
+  font-size: 11px;
+}
+.batch-count .stars button {
+  padding: 1px 2px;
+}
+.batch-count .stars button:last-child {
+  margin: 0;
+}
+.batch-count .inspector-flag {
+  min-height: 21px;
+  padding: 1px 5px;
+}
+.batch-total span,
+.batch-count > small {
   color: var(--selection-text);
   font-variant-numeric: tabular-nums;
 }
@@ -21,6 +55,7 @@
   padding: 0 3px;
 }
 .batch-rail {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -79,15 +114,13 @@
   display: grid;
   gap: 4px;
   grid-template-columns: repeat(2, 1fr);
+  flex: none;
+  width: 148px;
 }
 .batch-ops button {
   min-height: 23px;
-  padding: 2px 9px;
+  padding: 3px 5px;
   font-size: 12px;
-}
-.batch-strip {
-  user-select: none;
-  -webkit-user-select: none;
 }
 .batch-preview:focus-visible {
   outline-color: var(--selection-text);
@@ -108,13 +141,24 @@
   color: white;
 }
 
-.batch-strip .batch-ops {
-  width: 144px;
-  flex: none;
-  grid-template-columns: repeat(2, 1fr);
+.batch-strip .batch-albums {
+  border-right: 1px solid var(--stroke);
+  width: 160px;
+  padding-right: 10px;
+  margin-right: 5px;
+}
+.batch-albums button:first-child {
+  color: var(--accent);
 }
 .batch-strip .range-ops {
+  min-width: 156px;
+  width: max-content;
+  white-space: nowrap;
   grid-template-columns: auto auto;
+}
+.batch-strip .range-ops.trash-ops {
+  min-width: 204px;
+  grid-template-columns: auto auto auto;
 }
 .batch-strip .range-ops button {
   padding-inline: 3px;

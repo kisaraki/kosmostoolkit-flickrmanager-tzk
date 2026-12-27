@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { signal } from "./signals";
+import { signal, syncCommand } from "./signals";
 test("separate index and sync lights track automatic work and manual recovery", () => {
   const base = { text: "", rebuilding: true, syncing: false };
   assert.equal(signal(null, "index").color, "green");
@@ -35,4 +35,27 @@ test("a pending album check does not ask for a redundant rebuild or sync", () =>
   };
   for (const k of ["index", "sync"] as const)
     assert.equal(signal(a, k).color, "amber");
+});
+
+test("the sync light names the current scope and preserves retry semantics", () => {
+  for (const [scope, label] of [
+    ["list", "重新整理"],
+    ["day", "同步此群"],
+    ["page", "同步本頁日期"],
+  ] as const)
+    assert.deepEqual(syncCommand(null, scope, false), {
+      label,
+      retry: false,
+      full: false,
+    });
+  const error = { text: "", error: true };
+  assert.deepEqual(syncCommand({ ...error, rebuilding: true }, "day", false), {
+    label: "重試同步",
+    retry: true,
+    full: true,
+  });
+  assert.equal(syncCommand(error, "list", false).full, false);
+  const deferred = { ...error, deferred: true };
+  assert.equal(syncCommand(deferred, "list", false).label, "更新清單");
+  assert.equal(syncCommand(deferred, "day", true).retry, false);
 });

@@ -1,31 +1,25 @@
 import { CachedImage } from "./cachedImage";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ChevronLeft, ChevronRight, Images, X } from "lucide-react";
 import { Modal } from "./shared";
-import { stripRange, type Basket } from "./basket";
-import type { PhotoAction } from "./photoActions";
+import { stripRange } from "./basket";
+import { BatchActions, type BatchCommands } from "./batchActions";
 import "./batchStrip.css";
 import type { Photo } from "./reload";
-type Props = {
-  photoCount: number;
+type Props = BatchCommands & {
+  marks: ReactNode;
   play: (item: Photo) => void;
-  basket: Basket;
   label: (key: string) => string;
-  busy: boolean;
   drop: (ids: Set<string>) => void;
-  restore?: (range?: ReadonlySet<string>) => void;
-  run: (op: PhotoAction, range?: ReadonlySet<string>) => void;
 };
-export function BatchStrip({
-  basket,
-  label,
-  busy,
-  drop,
-  run,
-  play,
-  restore,
-  photoCount,
-}: Props) {
+export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
+  const { basket, busy, restore, photoCount } = commands;
   const [preview, view] = useState("");
   const photoLocked = photoCount < basket.size;
   const picked = basket.get(preview);
@@ -139,10 +133,14 @@ export function BatchStrip({
   return (
     <section
       ref={strip}
+      tabIndex={-1}
+      id="batch-strip"
       onKeyDown={(e) => {
         if (
           !marked.size &&
-          (e.key === "Delete" || (e.metaKey && e.key === "Backspace"))
+          (["Delete", "F2", "Escape", "p", "P"].includes(e.key) ||
+            /^[0-5]$/.test(e.key) ||
+            (e.metaKey && e.key === "Backspace"))
         )
           return;
         if (e.key !== "?" && e.key !== "F1") e.stopPropagation();
@@ -151,10 +149,13 @@ export function BatchStrip({
       aria-label="膠片批次作業區"
     >
       <div className="batch-count">
-        <strong>膠片批次作業區</strong>
-        <span aria-live="polite">
-          {rows.length.toLocaleString()} {photoLocked ? "筆" : "張"}
-        </span>
+        <div className="batch-total">
+          <strong>膠片批次作業區</strong>
+          <span aria-live="polite">
+            {rows.length.toLocaleString()} {photoLocked ? "筆" : "張"}
+          </span>
+        </div>
+        {marked.size ? <small>連選 {marked.size} 筆</small> : marks}
       </div>
       <button
         title="向左瀏覽較早加入的項目"
@@ -170,7 +171,7 @@ export function BatchStrip({
           <small>
             {restore
               ? "選取待刪除項目後，可復原或永久刪除。"
-              : "點選照片或影片加入，可跨相簿累積。再次點選即可移出。"}
+              : "點選照片或影片，可跨相簿累積選片。"}
           </small>
         )}
         {!!rows.length && (
@@ -248,104 +249,12 @@ export function BatchStrip({
       >
         <ChevronRight size={16} />
       </button>
-      {marked.size ? (
-        <div className="batch-ops range-ops">
-          <button
-            title="只取消這段選片，不會刪除原檔或解除相簿"
-            disabled={busy}
-            onClick={() => remove(marked)}
-          >
-            移出 {marked.size} 筆
-          </button>
-          <button
-            className="danger"
-            title="只核對連選範圍內的照片與影片，範圍外的選片會保留"
-            disabled={busy}
-            onClick={() => run("delete", marked)}
-          >
-            {restore ? "永久刪除選取項目…" : "刪除選取項目…"}
-          </button>
-          {restore ? (
-            <button
-              title="復原連選範圍並補回原相簿"
-              disabled={busy}
-              onClick={() => restore(marked)}
-            >
-              復原
-            </button>
-          ) : (
-            <button
-              title="取消範圍，保留作業區全部選片（Esc）"
-              onClick={() => mark(null)}
-            >
-              取消連選
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="batch-ops">
-          {restore ? (
-            <button
-              style={{ gridColumn: "1/-1" }}
-              title="補回原相簿並解除待刪除標記"
-              disabled={!rows.length || busy}
-              onClick={() => restore()}
-            >
-              復原
-            </button>
-          ) : (
-            <>
-              <button
-                title={
-                  photoLocked
-                    ? "請先移出作業區內的影片"
-                    : "修改作業區照片的 Flickr 標題（F2）"
-                }
-                disabled={!rows.length || busy || photoLocked}
-                onClick={() => run("rename")}
-              >
-                更名
-              </button>
-              <button
-                title={
-                  photoLocked
-                    ? "請先移出作業區內的影片"
-                    : "逐張編輯原檔的 EXIF，可只保留本機副本"
-                }
-                disabled={!rows.length || busy || photoLocked}
-                onClick={() => run("exif")}
-              >
-                EXIF
-              </button>
-            </>
-          )}
-          <button
-            title={
-              restore
-                ? "從 Flickr 永久刪除作業區的選片"
-                : "選擇移入待刪除相簿或直接永久刪除"
-            }
-            className="danger"
-            disabled={!rows.length || busy}
-            onClick={() => run("delete")}
-          >
-            {restore
-              ? "永久刪除"
-              : photoLocked
-                ? photoCount
-                  ? "刪除媒體"
-                  : "刪除影片"
-                : "刪除照片"}
-          </button>
-          <button
-            title="清空作業區，不刪除原檔"
-            disabled={!rows.length || busy}
-            onClick={() => remove(new Set(basket.keys()))}
-          >
-            {restore ? "取消選片" : "清空"}
-          </button>
-        </div>
-      )}
+      <BatchActions
+        {...commands}
+        marked={marked}
+        remove={remove}
+        cancelRange={() => mark(null)}
+      />
       {picked && (
         <Modal title="膠片批次作業區" close={() => view("")}>
           <div className="photo-identity">

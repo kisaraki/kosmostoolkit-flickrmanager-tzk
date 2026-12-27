@@ -35,7 +35,7 @@ flowchart TD
 
 | 要改的功能 | 第一個入口 | 下一步追蹤 |
 | --- | --- | --- |
-| 瀏覽、搜尋、比較與選取 | [Studio](../src/studio.tsx)、[主工作區](../src/main.tsx) | `browser.ts`、`filters.ts`、`compare.tsx`、`basket.ts`、`batchStrip.tsx`、`photoIndex.worker.ts` |
+| 瀏覽、搜尋、比較與選取 | [Studio](../src/studio.tsx)、[主工作區](../src/main.tsx) | `browser.ts`、`filters.ts`、`compare.tsx`、`basket.ts`、[膠片區](../src/batchStrip.tsx)、[批次命令](../src/batchActions.tsx)、`photoIndex.worker.ts` |
 | 登入、權限、Flickr 命令 | [Rust 命令註冊](../src-tauri/src/main.rs) | [認證](../flickr-core/src/auth.rs)、[API](../flickr-core/src/lib.rs)、[用量](../flickr-core/src/quota.rs) |
 | 縮圖、完整索引與每週工作 | [圖庫索引](../src/libraryIndex.ts)、[本機快取](../src/localCache.ts) | `useLibrary.ts`、`thumbnail.ts`、`retention.ts`、`membershipIndex.ts`、`weeklyJob.ts`、`weekly.ts` |
 | 待處理照片 | [分類器](../flickr-core/src/unfiled.rs) | `unfiled_step` 命令、[分類測試](../flickr-core/src/unfiled/tests.rs) |

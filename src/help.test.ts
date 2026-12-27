@@ -98,3 +98,15 @@ test("HELP describes creating a destination during a move and keeps quota in the
   assert.ok(searchHelp(sections, "轉移相簿 建立新相簿 封面 全部核實").length);
   assert.equal(searchHelp(sections, "底部 REST").length, 0);
 });
+
+test("HELP directs shared commands to the strip and separates item navigation", () => {
+  for (const phrase of [
+    "前往作業區 右鍵",
+    "膠片批次作業區 加入相簿",
+    "作業區 待複核 旗標",
+    "分群 同步此群",
+  ])
+    assert.ok(searchHelp(sections, phrase).length, phrase);
+  for (const stale of ["右欄相簿管理", "清空／清除選取", "主畫面的右鍵選單"])
+    assert.equal(searchHelp(sections, stale).length, 0);
+});

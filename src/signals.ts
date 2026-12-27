@@ -27,3 +27,28 @@ export function signal(
           : "自動同步中",
   };
 }
+
+// The sync light is the sole list refresh action. Preserve the failed job's
+// scope on retry. A pending membership check has its own read-only control.
+export function syncCommand(
+  activity: Activity | null,
+  scope: "list" | "day" | "page",
+  membershipRetry: boolean,
+) {
+  if (activity?.error && !(activity.deferred && membershipRetry))
+    return {
+      label: activity.deferred ? "更新清單" : "重試同步",
+      retry: true,
+      full: !!activity.rebuilding,
+    };
+  return {
+    label:
+      scope === "list"
+        ? "重新整理"
+        : scope === "day"
+          ? "同步此群"
+          : "同步本頁日期",
+    retry: false,
+    full: false,
+  };
+}
