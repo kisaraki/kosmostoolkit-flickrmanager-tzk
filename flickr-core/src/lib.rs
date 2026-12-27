@@ -572,6 +572,28 @@ impl Api {
         stage: &str,
         report: &dyn Fn(AlbumProgress),
     ) -> Result<()> {
+        self.read_members(
+            album,
+            ids,
+            if present {
+                Check::Present
+            } else {
+                Check::Absent
+            },
+            albums,
+            stage,
+            report,
+        )
+    }
+    fn read_members(
+        &mut self,
+        album: &str,
+        ids: &[String],
+        check: Check,
+        albums: &[Album],
+        stage: &str,
+        report: &dyn Fn(AlbumProgress),
+    ) -> Result<()> {
         use unfiled::Reader;
         check_id(album)?;
         if albums
@@ -586,17 +608,13 @@ impl Api {
                     ids.len()
                 )));
                 let sets = self.sets(id)?;
-                if sets.iter().any(|s| s == album) != present {
+                if sets.iter().any(|s| s == album) != (check != Check::Absent) {
                     return Err(format!("照片 {id} 的相簿歸屬與預期不符。"));
                 }
             }
             return Ok(());
         }
-        verify_members(
-            ids,
-            present,
-            self.member_reader(album, albums, stage, report),
-        )
+        verify_members(ids, check, self.member_reader(album, albums, stage, report))
     }
 
     // Only explicit detach operations may narrow the user-approved batch.
@@ -681,18 +699,28 @@ impl Api {
         report: &dyn Fn(AlbumProgress),
     ) -> Result<()> {
         let start = self.calls;
-        confirm_read(|attempt| {
-            if attempt > 0 {
+        let check = if present {
+            Check::Target
+        } else {
+            Check::Absent
+        };
+        confirm_read(present, |delay| {
+            if delay > 0 {
+                match used() {
+                    Ok(n) if n < 2899 => (),
+                    Ok(_) => return (Err("已保留操作額度，暫停核實。".into()), self.calls - start),
+                    Err(e) => return (Err(e), self.calls - start),
+                }
                 report(AlbumProgress {
                     retry: true,
                     ..AlbumProgress::step(format!(
-                        "{stage} · 等候 Flickr 更新，讀回第 {} 次",
-                        attempt + 1
+                        "{stage} · 等候 Flickr 更新，{} 秒後自動重查，不重送變更",
+                        f64::from(delay) / 1000.0
                     ))
                 });
-                std::thread::sleep(std::time::Duration::from_millis(600 * u64::from(attempt)));
+                std::thread::sleep(std::time::Duration::from_millis(u64::from(delay)));
             }
-            let result = self.check_members(album, ids, present, albums, stage, report);
+            let result = self.read_members(album, ids, check, albums, stage, report);
             (result, self.calls - start)
         })
     }
@@ -787,23 +815,37 @@ impl AlbumProgress {
     }
 }
 
-// Short consistency delays are common. Bound foreground retries by both
-// request count and attempts. A longer wait belongs to the background queue.
-fn confirm_read(mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
-    for attempt in 0..2 {
-        let (result, calls) = read(attempt);
-        match result {
-            Err(reason)
-                if attempt == 0
-                    && calls < 4
-                    && (reason.starts_with("目標仍有")
-                        || reason.starts_with("來源仍列出")
-                        || reason.contains("相簿歸屬與預期不符")
-                        || (reason.contains("相簿分頁") && !reason.contains("筆數不符"))) =>
-            {
-                continue
-            }
-            other => return other,
+// Keep the destination gate inside the original operation. Only repeat reads:
+// after this function returns an error the background queue cannot remove a source.
+fn confirm_read(target: bool, mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
+    let delays: &[u32] = if target {
+        &[0, 2000, 6000, 15000, 30000]
+    } else {
+        &[0, 600]
+    };
+    let mut previous = 0;
+    for (attempt, &delay) in delays.iter().enumerate() {
+        let (result, calls) = read(delay);
+        let Err(reason) = result else { return Ok(()) };
+        let cost = calls.saturating_sub(previous);
+        previous = calls;
+        let transient = reason.contains("相簿歸屬與預期不符")
+            || reason.starts_with("相簿分頁變動")
+            || reason.starts_with("照片分頁不完整")
+            || if target {
+                reason.starts_with("目標仍有")
+                    || reason.starts_with("相簿分頁筆數不符")
+                    || reason.starts_with(ALBUM_UNAVAILABLE)
+            } else {
+                reason.starts_with("來源仍列出")
+            };
+        let affordable = if target {
+            calls.saturating_add(cost) <= 20
+        } else {
+            calls < 4
+        };
+        if !transient || !affordable || attempt + 1 == delays.len() {
+            return Err(reason);
         }
     }
     unreachable!()
@@ -878,24 +920,17 @@ fn excluded_from_source(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
     Present,
+    Target,
     Absent,
     RemovalSource,
 }
 
 fn verify_members(
     ids: &[String],
-    present: bool,
+    check: Check,
     read: impl FnMut(u64) -> Result<unfiled::Page>,
 ) -> Result<()> {
-    let missing = scan_members(
-        ids,
-        if present {
-            Check::Present
-        } else {
-            Check::Absent
-        },
-        read,
-    )?;
+    let missing = scan_members(ids, check, read)?;
     if !missing.is_empty() {
         return Err(format!("目標仍有 {} 張未查到。", missing.len()));
     }
@@ -938,6 +973,19 @@ fn scan_members(
             if !seen.insert(id) {
                 return Err("相簿分頁有重複項目。".into());
             }
+        }
+        // Immediately after an add Flickr can return the new IDs with the
+        // old total. Only a complete set of positive, unique ID matches on
+        // the target proves success. Never use this exception for removal.
+        if check == Check::Target
+            && pending.is_empty()
+            && full_prefix
+            && page == p.pages
+            && length <= 500
+            && p.total > 0
+            && seen.len() as u64 > p.total
+        {
+            return Ok(Vec::new());
         }
         // A stable, short final page still proves membership for IDs we saw.
         // Never treat missing IDs as absent, or loosen a transfer or post-write gate.
@@ -1199,7 +1247,7 @@ mod tests {
                 writes += 1;
             }
             if step == Step::Target {
-                verify_members(&ids, true, |_| {
+                verify_members(&ids, Check::Present, |_| {
                     reads += 1;
                     Ok(page(100))
                 })?;
@@ -1225,7 +1273,7 @@ mod tests {
             ..page(20)
         }))
         .is_err());
-        assert!(verify_members(&ids, true, |_| Ok(page(99))).is_err());
+        assert!(verify_members(&ids, Check::Present, |_| Ok(page(99))).is_err());
     }
     #[test]
     fn batch_limit() {
@@ -1278,12 +1326,89 @@ mod tests {
         assert_eq!(actions, [Step::Add, Step::Add]);
     }
     #[test]
+    fn transfer_waits_for_live_ids_then_removes_once_even_if_total_lags() {
+        let ids: Vec<_> = (99..=132).map(|n| n.to_string()).collect();
+        let page = |n| unfiled::Page {
+            photos: vec![],
+            videos: (1..=n).map(|i| i.to_string()).collect(),
+            pages: 1,
+            total: 98,
+        };
+        // Preflight and absence checks stay strict.
+        assert!(verify_members(&ids, Check::Present, |_| Ok(page(132))).is_err());
+        assert!(verify_members(&["133".into()], Check::Absent, |_| Ok(page(132))).is_err());
+        assert!(verify_members(&ids, Check::Target, |_| Ok(unfiled::Page {
+            videos: (1..=132).chain([132]).map(|n| n.to_string()).collect(),
+            ..page(132)
+        }))
+        .is_err());
+        for new_album in [true, false] {
+            let mut waits = vec![];
+            let mut added = 0;
+            let mut removed = 0;
+            let writes = &ids[usize::from(new_album)..];
+            perform("move", writes, |step, _| {
+                match step {
+                    Step::Add => added += 1,
+                    Step::Remove => removed += 1,
+                    Step::Target => {
+                        return confirm_read(true, |delay| {
+                            waits.push(delay);
+                            let size = match waits.len() {
+                                1 => 98,
+                                2 => 131,
+                                _ => 132,
+                            };
+                            (
+                                verify_members(&ids, Check::Target, |_| Ok(page(size))),
+                                waits.len() as u32,
+                            )
+                        })
+                    }
+                    Step::Source => (),
+                }
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(waits, [0, 2000, 6000]);
+            assert_eq!((added, removed), (writes.len(), 1));
+        }
+    }
+    #[test]
+    fn unresolved_target_stops_before_removal_without_replaying_writes() {
+        for (msg, cost, expected) in [
+            ("Flickr HTTP 429", 1, 1),
+            ("無權存取", 1, 1),
+            ("相簿分頁筆數不符。", 1, 5),
+            ("目標仍有 1 張未查到。", 12, 1),
+            (ALBUM_UNAVAILABLE, 1, 5),
+        ] {
+            let mut calls = 0;
+            let mut writes = 0;
+            assert!(perform("move", &["7".into()], |step, _| {
+                match step {
+                    Step::Add => {
+                        writes += 1;
+                        Ok(())
+                    }
+                    Step::Target => confirm_read(true, |_| {
+                        calls += 1;
+                        (Err(msg.into()), cost * calls)
+                    }),
+                    _ => panic!("source must be untouched"),
+                }
+            })
+            .is_err());
+            assert_eq!((writes, calls), (1, expected));
+        }
+    }
+    #[test]
     fn delayed_membership_only_retries_reads() {
         let mut actions = Vec::new();
         let ids = vec!["7".into()];
         perform("move", &ids, |step, _| {
             if step == Step::Target || step == Step::Source {
-                return confirm_read(|n| {
+                return confirm_read(step == Step::Target, |n| {
                     actions.push(step);
                     (
                         if n == 0 {
@@ -1320,7 +1445,7 @@ mod tests {
             ("來源仍列出照片 1。", 1, 2),
         ] {
             let mut n = 0;
-            assert!(confirm_read(|_| {
+            assert!(confirm_read(false, |_| {
                 n += 1;
                 (Err(msg.into()), calls)
             })
@@ -1363,8 +1488,8 @@ mod tests {
         .unwrap();
         assert!(pending.is_empty());
         assert_eq!(calls, 11);
-        assert!(verify_members(&["5210".into()], false, read).is_err());
-        assert!(verify_members(&ids, true, read).is_err());
+        assert!(verify_members(&["5210".into()], Check::Absent, read).is_err());
+        assert!(verify_members(&ids, Check::Present, read).is_err());
         let mut ids = ids;
         ids.extend(["5210".into(), "5211".into()]);
         let pending = scan_members(&ids, Check::RemovalSource, read).unwrap();
@@ -1415,7 +1540,7 @@ mod tests {
     #[test]
     fn stale_total_cannot_verify_removal_even_when_every_requested_id_is_missing() {
         let mut calls = 0;
-        let error = verify_members(&["330".into()], false, |_| {
+        let error = verify_members(&["330".into()], Check::Absent, |_| {
             calls += 1;
             Ok(unfiled::Page {
                 photos: vec![],
@@ -1446,9 +1571,9 @@ mod tests {
         );
         let read = |_| Api::decode_page("me", &root, 3, 1, true, true, None);
         let ids = vec!["7".to_string()];
-        assert!(verify_members(&ids, true, read).is_ok());
-        assert!(verify_members(&ids, false, read).is_err());
-        assert!(verify_members(&ids, true, |_| {
+        assert!(verify_members(&ids, Check::Present, read).is_ok());
+        assert!(verify_members(&ids, Check::Absent, read).is_err());
+        assert!(verify_members(&ids, Check::Present, |_| {
             let mut p = read(1)?;
             p.videos.push("6".into());
             Ok(p)
@@ -1475,11 +1600,11 @@ mod tests {
                 pages: 2,
             })
         };
-        assert!(verify_members(&ids, true, read).is_ok());
-        assert!(verify_members(&ids, false, read).is_err());
-        assert!(verify_members(&["8".into()], false, read).is_ok());
-        assert!(verify_members(&["8".into()], false, |_| read(1)).is_err());
-        assert!(verify_members(&["8".into()], true, read).is_err());
+        assert!(verify_members(&ids, Check::Present, read).is_ok());
+        assert!(verify_members(&ids, Check::Absent, read).is_err());
+        assert!(verify_members(&["8".into()], Check::Absent, read).is_ok());
+        assert!(verify_members(&["8".into()], Check::Absent, |_| read(1)).is_err());
+        assert!(verify_members(&["8".into()], Check::Present, read).is_err());
     }
     #[test]
     fn album_lookup_failure_is_not_an_empty_success_or_a_failed_write() {

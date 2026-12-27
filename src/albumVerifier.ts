@@ -70,6 +70,8 @@ function wait(ms: number, signal: AbortSignal) {
 const paginationError = (s: string) => /相簿分頁|照片分頁不完整/.test(s);
 export const automaticRemovalLimit = 100;
 const retryDelay = [2000, 6000];
+const driftDelay = [15000, 30000];
+const extraPageLimit = 30;
 const limited = (s: string) =>
   /HTTP 429\b|限流|每小時最多|請求額度不足/.test(s);
 
@@ -204,8 +206,8 @@ export class AlbumVerifier {
       await ready();
     };
     let pending = [...new Set(plan.remaining)].filter((id) => live.has(id));
-    // An incomplete list cannot prove absence. Give the service time to
-    // settle, then allow one read-only pass instead of replaying whole scans.
+    // Never infer absence from an incomplete listing. Space out read-only
+    // checks and bound both the rounds and the extra Flickr calls.
     let unavailable = albumUnavailable(job.cause);
     let drift = job.manual || paginationError(job.cause) || unavailable;
     // Do not rescan the same incomplete listing for a bounded detach.
@@ -218,9 +220,14 @@ export class AlbumVerifier {
           pending.length <= automaticRemovalLimit &&
           job.cause.includes("相簿分頁筆數不符")));
     let halted = false;
+    const directWait = new AbortController();
+    signal.addEventListener("abort", () => directWait.abort(), { once: true });
     const stopReads = () => {
       halted = true;
+      directWait.abort();
     };
+    const waitForDirect = (ms: number) =>
+      (host.wait ?? wait)(ms, directWait.signal);
     if (drift && !unavailable && !job.manual && pending.length) {
       if (direct) {
         this.publish(job, {
@@ -229,11 +236,14 @@ export class AlbumVerifier {
           stopReads,
           text:
             "Flickr 已接受解除，分頁筆數不符。15 秒後逐筆核對來源，最多 " +
-            pending.length +
+            Math.min(
+              automaticRemovalLimit,
+              pending.length * (1 + driftDelay.length),
+            ) +
             " 次查詢，不重送解除。",
         });
-      } else report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更", true);
-      await sleep(15000);
+      } else report("Flickr 分頁不一致，15 秒後自動核實，不會重送變更", true);
+      await (direct ? waitForDirect(15000) : sleep(15000));
     }
     let reason = "";
     // A source can disappear after its last member is removed. Verify the
@@ -261,12 +271,13 @@ export class AlbumVerifier {
         reason = "Flickr 找不到相簿，尚未逐筆核對歸屬。";
         return;
       }
+      const conflicts: string[] = [];
       for (const [i, id] of pending.entries()) {
         await ready();
         if (stop()) return;
         if (halted) {
           reason = "已停止逐張核實。";
-          break;
+          return;
         }
         if (!live.has(id)) continue;
         const source = plan.fromById?.get(id) ?? plan.from;
@@ -274,18 +285,18 @@ export class AlbumVerifier {
         const adding = plan.mode !== "remove";
         if ((removing && !source) || (adding && !plan.to)) {
           reason = "缺少來源或目標相簿 ID。";
-          break;
+          return;
         }
         try {
           if ((await host.usage()) >= 2899) {
             reason = "已保留操作額度，請稍後再查。";
-            break;
+            return;
           }
           await ready();
           if (stop()) return;
           if (halted) {
             reason = "已停止逐張核實。";
-            break;
+            return;
           }
           if (!live.has(id)) continue;
           this.publish(job, {
@@ -303,19 +314,55 @@ export class AlbumVerifier {
             reason = "部分選片尚未列在目標相簿。";
           else if (removing && albums.includes(source))
             reason = "部分選片仍在來源相簿。";
-          else verified.add(id);
+          else {
+            verified.add(id);
+            continue;
+          }
+          conflicts.push(id);
         } catch (e) {
           reason = e instanceof Error ? e.message : String(e);
-          break;
+          return;
         }
       }
+      return conflicts;
     };
     if (unavailable || direct) {
-      await checkContexts();
+      let budget = automaticRemovalLimit;
+      for (const delay of [0, ...driftDelay]) {
+        if (delay) {
+          this.publish(job, {
+            running: true,
+            waiting: true,
+            stopReads,
+            text: `仍有 ${pending.length} 筆待確認，${delay / 1000} 秒後自動重查歸屬，不重送解除。`,
+          });
+          await waitForDirect(delay);
+        }
+        if (stop()) return;
+        if (halted) {
+          reason = "已停止逐張核實。";
+          break;
+        }
+        budget -= pending.length;
+        const conflicts = await checkContexts();
+        // Only a valid but stale response merits another read. Never
+        // repeat a failed request, a manual pass or a stopped batch.
+        if (
+          job.manual ||
+          unavailable ||
+          halted ||
+          !conflicts?.length ||
+          conflicts.length > budget
+        )
+          break;
+        pending = conflicts.filter((id) => live.has(id));
+        if (!pending.length) break;
+      }
       pending = [];
     }
     let failures = 0;
     let round = 0;
+    let extraPages = 0;
     // Every round drains all unread pages before revisiting mismatches.
     // Consecutive service errors have their own limit, independent of batch size.
     rounds: while (round <= retryDelay.length && pending.length && !stop()) {
@@ -323,6 +370,7 @@ export class AlbumVerifier {
       // round may revisit a failed read, even when it produced no row.
       const retry: string[] = [];
       let scanned = false;
+      let pageReads = 0;
       const members = host.members;
       if (members && !(drift && pending.length <= 20)) {
         try {
@@ -330,8 +378,12 @@ export class AlbumVerifier {
             plan,
             pending,
             async (album, page) => {
+              if (drift && round && extraPages >= extraPageLimit)
+                throw Error("相簿分頁補查已達上限。");
               await reserve();
               if (stop()) throw Error("已取消");
+              pageReads++;
+              if (drift && round) extraPages++;
               report(`第 ${round + 1} 輪 · 核對相簿 ${album} 第 ${page} 頁`);
               return members(album, page);
             },
@@ -360,10 +412,7 @@ export class AlbumVerifier {
             await checkContexts();
             break rounds;
           }
-          if (paginationError(reason)) {
-            drift = true;
-            break rounds;
-          }
+          if (paginationError(reason)) drift = true;
           if (/重新連線並確認授權/.test(reason)) break rounds;
           job.rateLimited = limited(reason);
           // A failed or incomplete page cannot establish absence. Do not
@@ -421,14 +470,28 @@ export class AlbumVerifier {
       }
       if (stop()) return;
       pending = retry.filter((id) => live.has(id));
-      if (!pending.length || drift || round >= retryDelay.length) break;
-      round++;
+      const delays = drift ? driftDelay : retryDelay;
+      if (!pending.length || job.manual || round >= delays.length) break;
+      const costly = drift && extraPages + pageReads > extraPageLimit;
+      const directFallback =
+        drift &&
+        paginationError(reason) &&
+        !!host.contexts &&
+        pending.length <= automaticRemovalLimit &&
+        (costly || round + 1 === delays.length);
+      if (costly && !directFallback) break;
+      const delay = delays[round++];
       if (!job.rateLimited) {
         report(
-          `第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 筆`,
+          `第 ${round} 輪結束，${delay / 1000} 秒後自動重查未確認的 ${pending.length} 筆，不重送變更`,
           true,
         );
-        await sleep(retryDelay[round - 1]);
+        await sleep(delay);
+      }
+      if (stop()) return;
+      if (directFallback) {
+        await checkContexts();
+        break;
       }
     }
     await ready();

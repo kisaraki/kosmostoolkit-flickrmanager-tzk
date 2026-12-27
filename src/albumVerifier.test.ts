@@ -347,7 +347,130 @@ test("completed sources and unsent chunks are excluded from follow-up queries", 
   assert.match(history.at(-1)!.text, /1 筆未送出解除/);
 });
 
-test("143 Auto Upload removals with 6334/6403 entries stop after one delayed pass and a manual read can recover", async () => {
+test("34 moves see 132/98 target IDs, then wait for the 1730/1764 source to settle automatically", async () => {
+  const p = indexed(34, "move");
+  p.pageCounts.set("11", 4);
+  let scans = 0;
+  const { v, waits, results, history, reads } = create(
+    async () => photo(),
+    undefined,
+    async (album, page) => {
+      if (album === "22")
+        return {
+          ...pageOf(
+            Array.from({ length: 131 }, (_, i) => String(i + 2)),
+            98,
+          ),
+          videos: ["1"],
+        };
+      if (page === 1) scans++;
+      const ids = Array.from({ length: page === 4 ? 230 : 500 }, (_, i) =>
+        String(35 + (page - 1) * 500 + i),
+      );
+      return pageOf(ids, scans === 1 ? 1764 : 1730, 4);
+    },
+  );
+  await v.add(p, "相簿分頁筆數不符。");
+  assert.deepEqual(waits, [15000, 15000]);
+  assert.equal(scans, 2);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(results, [{ ok: p.remaining, missing: [] }]);
+  assert.ok(history.at(-1)?.success);
+});
+test("add and create cannot accept a count delta or duplicates as proof, wait for every target ID", async () => {
+  for (const mode of ["add", "create"]) {
+    const p = indexed(34, mode);
+    let scans = 0;
+    const { v, waits, results } = create(
+      async () => photo(),
+      undefined,
+      async () => {
+        scans++;
+        return pageOf(
+          [
+            ...p.remaining.slice(1),
+            scans === 1 ? "999" : scans === 2 ? "2" : "1",
+          ],
+          30,
+        );
+      },
+    );
+    await v.add(p, "相簿分頁筆數不符。");
+    assert.deepEqual(waits, [15000, 15000, 30000]);
+    assert.deepEqual(results, [{ ok: p.remaining, missing: [] }]);
+  }
+});
+test("automatic detach waits and revisits only IDs still in the source", async () => {
+  const calls: string[] = [];
+  const { v, waits, results } = create(
+    async () => photo(),
+    undefined,
+    undefined,
+    async (id) => {
+      calls.push(id);
+      return id === "2" && calls.length <= 3 ? ["11"] : [];
+    },
+  );
+  await v.add(indexed(3, "remove"), "相簿分頁筆數不符。");
+  assert.deepEqual(calls, ["1", "2", "3", "2"]);
+  assert.deepEqual(waits, [15000, 15000]);
+  assert.deepEqual(results, [{ ok: ["1", "3", "2"], missing: [] }]);
+});
+
+test("a stubborn source total falls back to live membership on both sides of a move", async () => {
+  const p = indexed(34, "move");
+  let pages = 0;
+  const items: string[] = [];
+  const { v, results, waits, history } = create(
+    async () => photo(),
+    undefined,
+    async (album) => {
+      pages++;
+      return album === "22" ? pageOf(p.remaining) : pageOf(["90"], 35);
+    },
+    async (id) => {
+      items.push(id);
+      return id === "1" ? ["22", "11"] : id === "2" ? [] : ["22"];
+    },
+  );
+  await v.add(p, "相簿分頁筆數不符。");
+  assert.deepEqual(waits, [15000, 15000, 30000]);
+  assert.equal(pages, 4);
+  assert.deepEqual(items, p.remaining);
+  assert.deepEqual(results, [
+    { ok: p.remaining.slice(2), missing: ["1", "2"] },
+  ]);
+  assert.ok(history.at(-1)?.retry);
+});
+
+test("logout or a replacement during the automatic delay cancels further reads", async () => {
+  for (const clear of [true, false]) {
+    const p = indexed(34, "add");
+    let pages = 0,
+      waits = 0,
+      finishes = 0;
+    const v = new AlbumVerifier({
+      members: async () => {
+        pages++;
+        return pageOf(["1"], 2);
+      },
+      read: async () => photo(),
+      usage: async () => 0,
+      blocked: () => false,
+      status: () => {},
+      finish: () => {
+        finishes++;
+      },
+      wait: async () => {
+        if (++waits === 2) clear ? v.clear() : v.supersede(p.remaining);
+      },
+    });
+    await v.add(p, "相簿分頁筆數不符。");
+    assert.deepEqual([pages, waits, finishes], [1, 2, 0]);
+  }
+});
+
+test("143 Auto Upload removals with 6334/6403 entries stop after three delayed passes and a manual read can recover", async () => {
   const p = indexed(143, "remove");
   p.to = "";
   p.pageCounts.set("11", 13);
@@ -367,8 +490,8 @@ test("143 Auto Upload removals with 6334/6403 entries stop after one delayed pas
   );
   await v.add(p, "相簿分頁筆數不符。");
   assert.equal(v.active, false);
-  assert.deepEqual(waits, [15000]);
-  assert.equal(pages.length, 13);
+  assert.deepEqual(waits, [15000, 15000, 30000]);
+  assert.equal(pages.length, 39);
   assert.deepEqual(results, [{ ok: [], missing: p.remaining }]);
   assert.match(history.at(-1)!.text, /6334 筆.*6403 筆/);
   const retry = history.at(-1)!.retry!;
@@ -376,8 +499,8 @@ test("143 Auto Upload removals with 6334/6403 entries stop after one delayed pas
   retry();
   retry();
   while (v.active) await new Promise((r) => setImmediate(r));
-  assert.deepEqual(waits, [15000]);
-  assert.equal(pages.length, 26);
+  assert.deepEqual(waits, [15000, 15000, 30000]);
+  assert.equal(pages.length, 52);
   assert.deepEqual(reads, []);
   assert.equal(results[1].ok.length, 143);
   assert.ok(history.at(-1)?.success);
@@ -401,7 +524,7 @@ test("a drifted page never restarts on dismissal, logout or a newer change", asy
     assert.equal(results.length, 1);
   }
 });
-test("a small page mismatch uses one pass of direct reads, manual recheck excludes confirmations", async () => {
+test("a small page mismatch retries only unresolved IDs, manual recheck excludes confirmations", async () => {
   let stale = true;
   const { v, history, reads, results } = create(
     async (id) => (stale && id === "2" ? photo("11") : photo()),
@@ -415,7 +538,7 @@ test("a small page mismatch uses one pass of direct reads, manual recheck exclud
   stale = false;
   history.at(-1)!.retry!();
   while (v.active) await new Promise((r) => setImmediate(r));
-  assert.deepEqual(reads, ["1", "2", "3", "2"]);
+  assert.deepEqual(reads, ["1", "2", "3", "2", "2", "2"]);
   assert.deepEqual(results[1], { ok: ["2"], missing: [] });
 });
 test("dismissing an ongoing check does not reopen the alert on persistent drift", async () => {
@@ -431,7 +554,7 @@ test("dismissing an ongoing check does not reopen the alert on persistent drift"
   assert.equal(history.at(-1), null);
 });
 
-test("impossible 12-page total stops after one page, explicit read checks 330 sources once and never guesses", async () => {
+test("impossible 12-page total checks only page one per round, explicit read checks 330 sources once and never guesses", async () => {
   let pages = 0;
   const calls: string[] = [];
   const p = indexed(330, "remove");
@@ -450,7 +573,7 @@ test("impossible 12-page total stops after one page, explicit read checks 330 so
     },
   );
   await v.add(p, "相簿分頁筆數不符。");
-  assert.equal(pages, 1);
+  assert.equal(pages, 3);
   assert.equal(calls.length, 0);
   assert.equal(results[0].missing.length, 330);
   const manual = history.at(-1)!;
@@ -458,7 +581,7 @@ test("impossible 12-page total stops after one page, explicit read checks 330 so
   manual.retry!();
   manual.retry!();
   while (v.active) await new Promise((r) => setImmediate(r));
-  assert.equal(pages, 1);
+  assert.equal(pages, 3);
   assert.equal(reads.length, 0);
   assert.deepEqual(calls, p.remaining);
   assert.equal(results[1].ok.length, 329);

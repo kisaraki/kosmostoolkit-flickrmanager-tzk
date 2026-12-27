@@ -74,6 +74,7 @@ export async function verifyPages(
     const seen = new Set<string>();
     let pages = 1,
       total: number | undefined;
+    let fullPrefix = true;
     for (let page = 1; page <= pages; page++) {
       if (budget-- <= 0) throw Error("相簿頁數增加，停止本輪分頁核實。");
       const row = await read(album, page);
@@ -89,15 +90,29 @@ export async function verifyPages(
         throw Error(
           `相簿分頁筆數不符。Flickr 回報 ${total} 筆，但 ${pages} 頁最多容納 ${pages * 500} 筆。`,
         );
-      for (const id of [...row.ids, ...row.videos]) {
+      const entries = [...row.ids, ...row.videos];
+      if (entries.length > 500) throw Error("相簿分頁超過 500 筆。");
+      for (const id of entries) {
         if (seen.has(id)) throw Error("相簿分頁含重複項目。");
         seen.add(id);
+        wanted.delete(id);
       }
+      // Flickr can list the newly added IDs before updating the total.
+      // Only the target can be proven from positive matches alone.
+      if (
+        positive &&
+        !wanted.size &&
+        fullPrefix &&
+        page === row.pages &&
+        total > 0 &&
+        seen.size > total
+      )
+        break;
+      fullPrefix &&= entries.length === 500;
       if (seen.size > total || (page === pages && seen.size !== total))
         throw Error(
           `相簿分頁筆數不符。第 ${page} 頁累計 ${seen.size} 筆，Flickr 回報共 ${total} 筆。`,
         );
-      for (const id of [...row.ids, ...row.videos]) wanted.delete(id);
       if (positive && !wanted.size) break;
     }
     for (const id of ids) {
