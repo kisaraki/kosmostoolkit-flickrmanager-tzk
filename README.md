@@ -7,7 +7,7 @@
 | 使用目的 | 閱讀順序 |
 | --- | --- |
 | 安裝與整理照片 | [快速開始](#快速開始) → [安裝與升級](#安裝與升級) → [操作指南](handbook/USAGE.md) → [HELP 操作手冊](#help-操作手冊) |
-| 交給 Codex 或其他 AI 重建 | [交接任務與可複製提示詞](Agent.md) → [代理工作規則](AGENTS.md) → [建置與排錯](handbook/REBUILD.md) |
+| 交給 Codex 或其他 AI 重建 | [交付原始碼](handbook/RELEASE.md#只交付原始碼) → [複製 AI 任務](Agent.md#可直接貼給-ai-的任務) → [重建](#從原始碼重建) → [驗收紀錄](handbook/ACCEPTANCE.md#交付紀錄) |
 | 接手開發與發行 | [架構、資料與流程](handbook/ARCHITECTURE.md) → [驗收清單](handbook/ACCEPTANCE.md) → [簽章與發行](handbook/RELEASE.md) → [授權](#授權) |
 
 ## 快速開始
@@ -39,23 +39,34 @@
 
 ## 從原始碼重建
 
-取得完整倉庫或原始碼 ZIP，保留隱藏目錄、兩份鎖定檔及 `jury/`。**只需重建程式時，無須 Flickr 帳號、AI 模型、開發者帳號或原作者的更新私鑰。** 建置工具與相依套件首次下載需要網路。
+**交給另一個單位時，請指定完整 Git 提交或附校驗碼的原始碼 ZIP。** 同一個產品版本可能有多次文件修訂。重建本機程式不需要 Flickr 帳號、AI 模型、Apple 開發者帳號或原作者的更新私鑰。首次取得建置工具與套件需要網路。
 
-```sh
-git clone https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk.git
-cd kosmostoolkit-flickrmanager-tzk
-```
+### 交付方
 
-要重現某次交接，請以交付的完整 commit 或包含重建工具的標籤為準。已解壓原始碼時，直接在包含 `package.json` 與 `Cargo.toml` 的根目錄開啟終端機。
+在已驗收的 Git 提交上執行 `node scripts/handoff.mjs`。它會在 `release/` 的新目錄產生三個檔案，供其他單位接手。
 
-| 主機 | 先備環境 | 檢查環境及版本 | 重建主程式 |
+| 檔案 | 用途 |
+| --- | --- |
+| `tzKflickrmanager-source-….zip` | 該提交的完整原始碼、測試、圖示、授權及文件 |
+| `SHA256SUMS.txt` | 檢查 ZIP 是否完整 |
+| `HANDOFF.txt` | 產品版本、完整 Git 提交、ZIP 名稱與下一步 |
+
+交付前核對封包內容，附上[驗收紀錄](handbook/ACCEPTANCE.md#交付紀錄)。若不便傳輸 ZIP，也可提供[公開倉庫](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk)及完整提交編號。詳見[原始碼交付](handbook/RELEASE.md#只交付原始碼)。
+
+### 接手方
+
+1. 按[重建手冊](handbook/REBUILD.md)核對來源並準備全新副本。保留 `.cargo/`、`jury/`、`package-lock.json`、`Cargo.lock` 及所有圖示。
+2. 使用 Codex 或其他 AI 時，將包含 `package.json` 和 `Cargo.toml` 的根目錄開為工作區，複製 [Agent.md 的任務](Agent.md#可直接貼給-ai-的任務)。[AGENTS.md](AGENTS.md) 提供倉庫工作規則。自行建置也可用下表。
+3. 核對[建置結果](handbook/ACCEPTANCE.md)，分別記錄主機、產物架構、版本、測試和未驗證項目。
+
+| 建置主機 | 檢查環境 | 編譯、測試及封裝 | 預期主程式產物 |
 | --- | --- | --- | --- |
-| Apple Silicon Mac | Xcode 命令列工具、Node.js／npm、Rust stable | `npm run rebuild -- --check` | `npm run rebuild` |
-| Windows x64 | PowerShell 7、MSVC C++ 與 Windows SDK、WebView2、Node.js／npm、Rust MSVC | `npm.cmd run rebuild -- --check` | `npm.cmd run rebuild` |
+| Apple Silicon Mac | `npm run rebuild -- --check` | `npm run rebuild` | `tzKflickrmanager.app` |
+| Windows x64、MSVC | `npm.cmd run rebuild -- --check` | `npm.cmd run rebuild` | `tzKflickrmanager_<版本>_x64-setup.exe` |
 
-重建會用 `npm ci` 重建本目錄的 `node_modules`、編譯兩套前端、執行 TypeScript 和 Rust 測試，再產生主程式的 macOS `.app` 或 Windows `-setup.exe`，最後列出路徑。它不會啟動程式、安裝、發佈、要求登入或傳送照片。詳見[逐步操作與失敗排查](handbook/REBUILD.md)。
+完整重建會用 `npm ci` 重建副本內的 `node_modules`、建置兩套前端、測試整個工作區，再封裝相簿管理主程式。完成時印出「已重建，尚未安裝」與檔案路徑。程式不會自動啟動或發佈。
 
-本倉庫包含兩個獨立桌面程式。`tzKflickrmanager` 對應 Rust 套件 `album-index`，使用 `flickr-core` 處理 Flickr 操作。`Frame Jury` 對應 `frame-jury`，提供本機資料夾評審。兩者共用部分介面與建置環境，分別封裝。
+主程式使用 Rust 套件 `album-index` 和共用核心 `flickr-core`。若也需要本機評審程式 `frame-jury`，請按[同時建置 Frame Jury](handbook/REBUILD.md#同時建置-frame-jury)另行封裝。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
 
 ## 常用操作
 

@@ -4,17 +4,22 @@
 
 ## 只交付原始碼
 
-交付同一個已檢查的 commit。Git 匯出只包含已提交檔案，先確認 `git status --short`，檢查變更與授權。原始碼 ZIP 可在沒有 Git 紀錄的電腦使用。以下以 macOS 為例，輸出到倉庫以外的目錄。
+交付方需要 Git 和 Node.js。請使用經過測試的提交，保留工作中的修改。若另有未完成工作，在另一個乾淨副本操作。先確認 `git rev-parse HEAD` 是要交付的版本，然後從根目錄執行。macOS 和 Windows 指令相同。
 
-```zsh
-rev=$(git rev-parse HEAD)
-out=$(mktemp -d)
-git archive --format=zip --prefix=tzKflickrmanager/ -o "$out/source-$rev.zip" "$rev"
-(cd "$out" && shasum -a 256 "source-$rev.zip" > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
-echo "$out"
+```sh
+git status --short --branch
+git rev-parse HEAD
+node scripts/handoff.mjs
 ```
 
-將 ZIP、完整 commit、校驗碼與 [驗收紀錄](ACCEPTANCE.md#交付紀錄) 一起交給接手者。另一路徑是 `zsh scripts/package-local.zsh --source-only`，可從沒有 Git 的目錄打包目前工作檔至 `release/FlickrManager-source.zip`。它會收錄清單中的目錄和未提交內容，交付前檢視 `unzip -Z1` 清單，勿含金鑰、個人測試資料、帳號紀錄或建置快取。新增根目錄檔案時也要維護來源清單。兩種方式都要保留 [MIT 授權](../LICENSE) 和著作權聲明。
+[匯出工具](../scripts/handoff.mjs)使用 Git 的已提交內容。偵測到已追蹤檔案有變更時會停止，未追蹤和忽略的本機文件不會打包。它不需要 npm 套件、帳號、原始照片或更新私鑰，也不會安裝或上傳。每次在 `release/` 建立新目錄，避免覆寫先前的驗收資料。
+
+1. **檢查**　打開 `HANDOFF.txt`，確認版本、完整提交、檔名與雜湊。檢視 ZIP 清單，確認保留 [MIT 授權](../LICENSE)、文件、兩個程式和隱藏目錄，排除帳號紀錄、憑證、私鑰、使用者照片及建置快取。工具不會自動判斷已提交的內容是否含敏感資訊。
+2. **重建**　使用剛產生的 ZIP，按[收件流程](REBUILD.md#收到原始碼-zip)在新位置解壓。照 [Agent.md](../Agent.md) 重建，填寫[每個平台的驗收紀錄](ACCEPTANCE.md#交付紀錄)。匯出成功只證明檔案已經打包。
+3. **移交**　將 ZIP、`SHA256SUMS.txt`、`HANDOFF.txt` 與驗收紀錄放在一起。連同目標平台及交付範圍提供給接手方，從可信管道另附完整提交或 ZIP 雜湊。校驗碼可比對同一份 ZIP，從 GitHub 另下載相同提交的 ZIP 可能有不同壓縮格式。
+4. **再現**　若接手方已有同一提交的 Git 副本，直接核對 `git rev-parse HEAD`。若只有已驗證的原始碼 ZIP，原封轉交該份 ZIP 和紀錄即可，重建不依賴 Git。
+
+在沒有 Git 紀錄的 Mac，若確實要打包**目前工作檔**，可用 `zsh scripts/package-local.zsh --source-only`。它依路徑清單輸出 `release/FlickrManager-source.zip`，可包含未提交檔案。請先查驗內容，記錄實際 SHA-256，勿將它標記成未經確認的原始提交。新增根目錄檔案時須同步維護清單。
 
 ## 交付範圍
 

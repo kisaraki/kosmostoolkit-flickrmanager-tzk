@@ -2,6 +2,17 @@
 
 [首頁](../README.md) · [重建](REBUILD.md) · [驗收](ACCEPTANCE.md)
 
+## 重建時要保留的邊界
+
+| 部分 | 啟動與設定 | 建置結果 |
+| --- | --- | --- |
+| 相簿主程式 | [React](../src/main.tsx)、[Rust](../src-tauri/src/main.rs)、[Tauri](../src-tauri/tauri.conf.json) | `dist/` 嵌入 `album-index`，以 `tzKflickrmanager` 封裝 |
+| 本機評審 | [React](../jury/src/main.tsx)、[Rust](../jury/src-tauri/src/main.rs)、[Tauri](../jury/src-tauri/tauri.conf.json) | `jury/dist/` 嵌入 `frame-jury`，獨立封裝為 Frame Jury |
+| Flickr 核心 | [Rust 函式庫](../flickr-core/src/lib.rs)與[依賴](../flickr-core/Cargo.toml) | 由主程式引用，無獨立安裝包 |
+| 建置與驗收 | [npm 指令](../package.json)、[工作區](../Cargo.toml)、[重建腳本](../scripts/rebuild.mjs) | 一份 npm 鎖定檔與一份 Cargo 鎖定檔，測試涵蓋三個 Rust 成員 |
+
+`npm run build` 先檢查兩套 TypeScript，再產生兩套前端。主程式從 [README](../README.md#help-操作手冊) 擷取 HELP，請保留完整原檔及標記。兩個桌面程式各讀自己的 Tauri 設定，分別維護產品識別、權限、圖示及版本。重建相簿管理不需啟動模型或評審服務。
+
 ## 從哪裡讀程式
 
 兩個桌面程式共用 npm 相依套件和部分 React 元件，分別執行 Tauri 程序。[Cargo workspace](../Cargo.toml) 包含三個成員。`album-index` 是主程式的 Rust 套件名，對外的執行檔名稱為 `tzKflickrmanager`，請保留兩者的對應。

@@ -6,20 +6,68 @@
 
 ## 1. 確定來源
 
+先選擇下列一種取得方式。固定交付方提供的完整提交或 ZIP，不用版本字樣推測程式來源。未收到校驗碼時，請將自行計算的雜湊記為本次收件紀錄，不能據此宣稱已核對交付方原件。
+
+### 收到原始碼 ZIP
+
+從含 `HANDOFF.txt`、`SHA256SUMS.txt` 和單一原始碼 ZIP 的目錄開始。將交接單與交付方提供的可信版本或雜湊比對。以下命令用於本專案匯出的封包。請先檢視清單只有預期的 ZIP 名稱，校驗失敗就停止。
+
+macOS，使用 zsh
+
+```zsh
+(
+  set -eu
+  shasum -a 256 -c SHA256SUMS.txt
+  dest=$(mktemp -d)
+  ditto -x -k tzKflickrmanager-source-*.zip "$dest"
+  echo "$dest/tzKflickrmanager"
+)
+```
+
+Windows，使用 PowerShell 7
+
+```powershell
+$zips = @(Get-ChildItem -File tzKflickrmanager-source-*.zip)
+if ($zips.Count -ne 1) { throw "請確認交接資料夾只含一份原始碼 ZIP" }
+$zip = $zips[0]
+$sum = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash
+if ((Get-Content -Raw SHA256SUMS.txt).Trim() -ne "$sum  $($zip.Name)") { throw "檔名或校驗碼不符" }
+$dest = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N"))
+Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dest
+Join-Path $dest "tzKflickrmanager"
+```
+
+兩段指令最後都會列出解壓後的根目錄。請在該處開啟工作區與終端機。若要長期保留，請在建置前將解壓的整個資料夾移至專用的開發目錄。從其他來源收到 ZIP 時，另依實際檔名和目錄結構核對。沒有 `.git/` 仍可完成本機重建。
+
+### 收到 Git 提交
+
+把下方 `FULL_COMMIT` 換成交付單中的完整提交編號。在新的父目錄執行。核對最後印出的 HEAD 和交接單一致，工作樹應無變更。
+
 ```sh
 git clone https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk.git
 cd kosmostoolkit-flickrmanager-tzk
+git switch --detach FULL_COMMIT
 git rev-parse HEAD
 git status --short --branch
 ```
 
-- 已指定完整 commit 時，在新的 clone 中執行 `git switch --detach <完整提交編號>`，將尖括號內容換成該值。版本號相同的文件提交仍可能不同。**舊的 v0.8.1 標籤早於此次交接文件**，重現舊標籤請走下方手動流程或使用該版說明。
-- 原始碼 ZIP 請先核對來源與校驗碼，再解壓至獨立可寫目錄。macOS 用 `shasum -a 256 原始碼.zip`，PowerShell 用 `Get-FileHash -Algorithm SHA256 .\原始碼.zip`。根目錄應有 `.cargo/config.toml`、`package-lock.json`、`Cargo.lock`、`scripts/`、`src/`、`src-tauri/`、`flickr-core/` 和 `jury/`。勿從已安裝程式抽取原始碼。
-- 使用同一個終端機，在根目錄完成以下作業。避免混入其他專案設定的 `CARGO_BUILD_TARGET`、`CARGO_TARGET_DIR`、`RUSTFLAGS` 或簽章環境變數。首次建置需取得 npm、Cargo、Rust 平台及 Tauri 打包資源。來源包沒有預載這些相依套件。
+需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.8.4`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
+
+### 根目錄核對
+
+| 缺少的內容 | 影響 |
+| --- | --- |
+| `package.json`、`package-lock.json`、`tsconfig.json`、`index.html`、`src/` | npm 安裝、型別檢查及前端建置 |
+| `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`flickr-core/` | Rust 工作區、鎖定版本和 Windows GNU 交叉編譯設定 |
+| `src-tauri/`、`jury/`，含兩套 Tauri 設定、圖示、權限與程式碼 | 即使只封裝主程式，前端建置及測試仍會讀取另一個成員 |
+| `README.md`、`Agent.md`、`AGENTS.md`、`handbook/`、`LICENSE`、`scripts/` | 內嵌 HELP、文件測試、重建工具與授權 |
+| `docs/`、`.github/`、`packaging/` | 下載頁、安裝驗收流程及正式發行資源 |
+
+請使用全新輸出目錄。一般本機重建在新的終端機中進行，不載入 `scripts/dev-env.zsh`。若沿用其他專案的 shell，先確認沒有殘留的 `CARGO_BUILD_TARGET`、`CARGO_TARGET_DIR`、`RUSTFLAGS` 或簽章設定。無須列印整份環境變數。首次建置需取得 npm、Cargo、Rust 平台及 Tauri 打包資源，原始碼包不含離線相依套件。
 
 ## 2. 準備環境
 
-本次實測基準為 macOS 15.8.4 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
+v0.8.4 的 Mac 建置參考環境為 macOS 15.8.4 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
 
 ### macOS Apple Silicon
 
@@ -29,13 +77,17 @@ git status --short --branch
 brew install node rustup
 export PATH="$(brew --prefix rustup)/bin:$PATH"
 rustup toolchain install stable
-rustup default stable
+export RUSTUP_TOOLCHAIN=stable
 rustup component add rustfmt clippy
-npm run rebuild -- --check
-npm run rebuild
 ```
 
-已有其他專案設定的預設工具鏈時，可在本次 shell 用 `export RUSTUP_TOOLCHAIN=stable` 選擇工具鏈。專案另有 `source scripts/dev-env.zsh`，會切換至 Homebrew 的 rustup 並設定共用的 `~/Library/Caches/FlickrManager/target`。驗證乾淨重建時可省略它，或另外指派全新的 `CARGO_TARGET_DIR`。
+工具就緒後，在專案根目錄執行
+
+```zsh
+npm run rebuild -- --check && npm run rebuild
+```
+
+上面的環境變數只影響目前終端機。專案另有 `source scripts/dev-env.zsh`，會切換至 Homebrew 的 rustup 並設定共用的 `~/Library/Caches/FlickrManager/target`。驗證乾淨重建時可省略它，或另外指派全新的 `CARGO_TARGET_DIR`。
 
 ### Windows x64
 
@@ -45,15 +97,29 @@ npm run rebuild
 $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
 rustup toolchain install stable-x86_64-pc-windows-msvc
 rustup component add rustfmt clippy
-npm.cmd run rebuild -- --check
-npm.cmd run rebuild
+```
+
+工具就緒後，在專案根目錄執行
+
+```powershell
+npm.cmd run rebuild -- --check && npm.cmd run rebuild
 ```
 
 若要在 Windows 一併建置 Frame Jury，可直接執行 `pwsh -File scripts/build-windows.ps1`。此腳本會重新安裝相依套件、測試並封裝兩套程式。原生 MSVC 流程不使用 Mac 的 MinGW 設定。
 
 ## 3. 核對輸出
 
-`npm run rebuild -- --check` 只顯示工具與目標目錄，並核對 npm、npm 鎖定檔、Rust 主套件及 Tauri 主程式版本。它無法代替實際編譯，也不檢查 WebView2 或所有系統工具。`npm run rebuild` 在檢查後依序執行安裝、編譯、測試及對應平台的封裝，任一步失敗即停止。最後檢查主執行檔或安裝檔存在且非空。
+[重建腳本](../scripts/rebuild.mjs)會按順序列出執行的命令。發生錯誤時，先處理第一個失敗階段，再由同一來源重跑。
+
+| 最後完成的步驟 | 已驗證的範圍 | 下一步 |
+| --- | --- | --- |
+| `--check` | Node、npm、Rust、Cargo、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
+| `npm ci` | 依 npm 鎖定檔取得套件 | 建置兩個前端 |
+| `npm run build` | TypeScript 與兩個 Vite 產物 | 執行工作區測試 |
+| `npm test` | 前端測試及 Rust 工作區預設測試 | 封裝指定平台主程式 |
+| 「已重建，尚未安裝」 | 主程式或安裝檔存在且非空 | [核對架構、版本、校驗碼和測試範圍](ACCEPTANCE.md) |
+
+環境檢查不會驗證 WebView2、SDK 或所有封裝工具。完整重建到達最後一步後，仍須分開記錄啟動和安裝結果。
 
 | 項目 | 預設位置 |
 | --- | --- |

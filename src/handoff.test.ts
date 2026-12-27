@@ -34,3 +34,47 @@ test("handoff documents link to existing local files and sections", () => {
     }
   }
 });
+
+test("a source archive has both applications, build inputs and the documented tools", () => {
+  const files = [
+    ".cargo/config.toml",
+    ".github/workflows/installers.yml",
+    "LICENSE",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package-lock.json",
+    "tsconfig.json",
+    "src/main.tsx",
+    "flickr-core/src/lib.rs",
+    "flickr-core/Cargo.toml",
+    "scripts/rebuild.mjs",
+    "scripts/handoff.mjs",
+    "scripts/build-windows.ps1",
+    "scripts/release.zsh",
+    "scripts/package-local.zsh",
+    "packaging/macos/preinstall",
+    "packaging/macos/postinstall",
+  ];
+  for (const prefix of ["", "jury/"]) {
+    const native = prefix + "src-tauri/";
+    const config = JSON.parse(read(resolve(root, native + "tauri.conf.json")));
+    files.push(
+      prefix + "index.html",
+      prefix + "src/main.tsx",
+      native + "build.rs",
+      native + "Cargo.toml",
+      native + "src/main.rs",
+      native + "capabilities/default.json",
+      ...config.bundle.icon.map((icon: string) => native + icon),
+    );
+    const hook = config.bundle.windows?.nsis?.installerHooks;
+    if (hook) files.push(native + hook);
+  }
+  for (const file of files) {
+    const stat = statSync(resolve(root, file), { throwIfNoEntry: false });
+    assert.ok(
+      stat?.isFile() && stat.size > 0,
+      "缺少重建檔案或檔案為空 " + file,
+    );
+  }
+});
