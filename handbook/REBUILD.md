@@ -128,7 +128,7 @@ npm.cmd run rebuild -- --check && npm.cmd run rebuild
 | 主程式 Windows 原生 | `target/release/bundle/nsis/tzKflickrmanager_<版本>_x64-setup.exe` |
 | 從 Mac 交叉編譯 Windows | `target/x86_64-pc-windows-gnu/release/bundle/nsis/` |
 
-若指定了 `CARGO_TARGET_DIR`，用其值取代上表的 `target`。交付前依 [驗收清單](ACCEPTANCE.md) 檢查架構、版本與校驗碼。請勿將未簽署更新的本機產物放進官方自動更新通道。
+若指定了 `CARGO_TARGET_DIR`，用其值取代上表的 `target`。交付前依 [驗收清單](ACCEPTANCE.md) 檢查架構、版本與校驗碼。Mac 的原始輸出可能只有執行檔簽章。請先依清單對本機副本簽署整個 app、封裝並解壓複驗。請勿將未簽署更新的本機產物放進官方自動更新通道。
 
 ## 4. 手動分步建置
 

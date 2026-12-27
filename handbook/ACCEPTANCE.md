@@ -24,17 +24,29 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-4. macOS 在 zsh 核對產物和 CPU，將 app 封裝成此次交付用的 ZIP 後才計算 ZIP 的校驗碼。此步不安裝。若已存在同名 ZIP，先選新的交付檔名。
+4. **macOS 本機驗收**　核對架構與版本後，將這次建置的 app 複製到暫存目錄。在該副本補上整個 app 的本機 ad-hoc 簽章，封裝 ZIP 並解壓複驗。此流程不會讀取開發者私鑰或修改已安裝程式。只適用於自行建置的本機測試版，勿以此取代其他發行者的正式簽章。
 
 ```zsh
-app="${CARGO_TARGET_DIR:-target}/release/bundle/macos/tzKflickrmanager.app"
-file "$app/Contents/MacOS/tzKflickrmanager"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
-ditto -c -k --keepParent "$app" tzKflickrmanager-local.zip
-shasum -a 256 tzKflickrmanager-local.zip
+(
+  set -eu
+  app="${CARGO_TARGET_DIR:-target}/release/bundle/macos/tzKflickrmanager.app"
+  file "$app/Contents/MacOS/tzKflickrmanager"
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+  stage=$(mktemp -d)
+  copy="$stage/tzKflickrmanager.app"
+  ditto --norsrc --noextattr "$app" "$copy"
+  codesign --force --deep --sign - "$copy"
+  codesign --verify --strict --deep "$copy"
+  ditto -c -k --keepParent "$copy" "$stage/tzKflickrmanager-local.zip"
+  ditto -x -k "$stage/tzKflickrmanager-local.zip" "$stage/unpacked"
+  codesign --verify --strict --deep "$stage/unpacked/tzKflickrmanager.app"
+  shasum -a 256 "$stage/tzKflickrmanager-local.zip"
+)
 ```
 
-5. Windows 在 PowerShell 查核本次版本與雜湊，核對輸出為 x64。若為 GNU 交叉建置，使用實際產物路徑。
+兩次驗證均通過才使用最後列出的 ZIP，驗收後請移至交付目錄。若原始輸出顯示 `code has no resources but signature indicates they must be present`，可能只有內部執行檔已有簽章。若副本仍失敗，保留錯誤並查驗打包內容。這種本機簽章沒有 Apple Developer ID 或公證，請勿關閉系統安全防護。
+
+5. Windows 在 PowerShell 查核本次版本與雜湊，核對輸出為 x64。若為 GNU 交叉建置，使用實際產物路徑。NSIS 安裝程式本身可能顯示為 PE32。請另核對應用程式執行檔的架構及建置日誌中的 `Target: x64`。在 Mac 上可用 `file target/x86_64-pc-windows-gnu/release/tzKflickrmanager.exe`，應看到 `PE32+` 和 `x86-64`。
 
 ```powershell
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
