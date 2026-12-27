@@ -90,3 +90,8 @@ test("HELP distinguishes index workers from Flickr verification", () => {
       term,
     );
 });
+
+test("HELP describes creating a destination during a move and keeps quota in the sidebar", () => {
+  assert.ok(searchHelp(sections, "轉移相簿 建立新相簿 封面 全部核實").length);
+  assert.equal(searchHelp(sections, "底部 REST").length, 0);
+});

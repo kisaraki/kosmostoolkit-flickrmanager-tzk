@@ -633,7 +633,8 @@ function Library() {
     [description, describe] = useState(""),
     [primary, cover] = useState("");
   const draftTarget = drafts.find((a) => a.id === to);
-  const creating = mode === "create" || !!draftTarget;
+  const newDestination = mode === "move" && to === "@new";
+  const creating = mode === "create" || newDestination || !!draftTarget;
   const title = draftTarget?.title ?? albumTitle.trim();
   const visibleAlbums = useMemo(
     () => filterAlbums(catalogue, search),
@@ -1766,7 +1767,7 @@ function Library() {
                                   add: "加入目標相簿，預設保留原歸屬",
                                   create:
                                     "以作業區選片建立 Flickr 相簿並指定封面",
-                                  move: "核實全部加入目標後，才解除原相簿歸屬",
+                                  move: "轉移至既有或新建相簿，核實全數加入後才解除來源",
                                   remove:
                                     "只解除符合來源的選片，保留原檔及其他相簿",
                                 }[m]
@@ -1889,9 +1890,6 @@ function Library() {
         )}
         footer={
           <>
-            <span>
-              REST　{usageError ? "—" : used.toLocaleString()} / 3,000 次
-            </span>
             <Background
               flags={library.flags.size}
               monitor={monitor}
@@ -2182,8 +2180,11 @@ function Library() {
                 最多 {calls} 次寫入，另需至少 {minReads}{" "}
                 次讀回核對，實際依相簿頁數而定。本程式近一小時尚餘{" "}
                 {Math.max(0, 3000 - used)} 次
-                {from && from !== src ? "，另需分頁檢查來源相簿" : ""}
-                。若預估可省下請求，會先讀取目標相簿，略過已加入的項目。預查、補查與同步另計讀取用量。
+                {from && from !== src ? "，另需分頁檢查來源相簿" : ""}。
+                {!creating &&
+                  mode !== "remove" &&
+                  "若預估可省下請求，會先讀取目標相簿，略過已加入的項目。"}
+                預查、補查與同步另計讀取用量。
                 若回應延遲，將自動在背景核實，請勿重送變更。
                 {calls + minReads + used > 3000 && (
                   <strong>目前額度不足，請減少選取數量或稍後再試。</strong>
@@ -2215,7 +2216,7 @@ function Library() {
                     value={from}
                     onChange={(e) => {
                       origin(e.target.value);
-                      if (!draftTarget) target("");
+                      if (!creating) target("");
                     }}
                   >
                     <option value="">請選擇所有選片共同的來源相簿</option>
@@ -2236,27 +2237,39 @@ function Library() {
               )}
               {mode !== "create" && (
                 <>
-                  <label>
-                    搜尋目標
-                    <input
-                      value={find}
-                      onChange={(e) => {
-                        setFind(e.target.value);
-                        target("");
-                      }}
-                      placeholder="相簿名稱"
-                    />
-                  </label>
+                  {!newDestination && (
+                    <label>
+                      搜尋目標
+                      <input
+                        value={find}
+                        onChange={(e) => {
+                          setFind(e.target.value);
+                          target("");
+                        }}
+                        placeholder="相簿名稱"
+                      />
+                    </label>
+                  )}
                   <label>
                     目標相簿
                     <select
                       value={to}
                       onChange={(e) => {
-                        target(e.target.value);
-                        describe("");
+                        const value = e.target.value;
+                        if (value === "@new" && !albumTitle)
+                          nameAlbum(find.trim().slice(0, 255));
+                        target(value);
+                        if (value !== "@new") describe("");
                       }}
                     >
-                      <option value="">請選擇</option>
+                      <option value="">
+                        {mode === "move"
+                          ? "選擇既有相簿或建立新相簿"
+                          : "請選擇"}
+                      </option>
+                      {mode === "move" && (
+                        <option value="@new">＋ 建立新相簿</option>
+                      )}
                       {filterAlbums(catalogue, find, origins).map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.title} ·{" "}
