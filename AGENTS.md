@@ -1,0 +1,23 @@
+# tzKflickrmanager 專案工作規則
+
+適用本倉庫。請以繁體中文（臺灣）說明結果，使用介面上的「相簿、作業區、核實、待複核」等名稱。首次接手先讀 [Agent.md](Agent.md) 的任務範圍和 [README](README.md) 的產品說明。依工作選讀下列文件，直接核對當前分支的程式與測試。
+
+## 收到「重建」時
+
+1. 確認目前位置是含 `package.json`、`Cargo.toml`、`src-tauri/`、`flickr-core/`、`jury/` 的根目錄。記錄作業系統、CPU、來源 commit 或 ZIP 校驗碼。Git 工作樹先看 `git status --short --branch`。保留未提交的變更，重現指定版本時用獨立副本。
+2. 依 [重建手冊](handbook/REBUILD.md) 在目標主機準備工具。安裝或更新前確認平台。macOS 優先 Homebrew，Windows 優先 PowerShell 7 和 WinGet，Linux 工具優先 apt。Node 套件用 npm，Python 如有需要優先用 uv。此專案的正式桌面目標為 macOS Apple Silicon 和 Windows x64。
+3. 在乾淨副本執行 `npm run rebuild -- --check`，接著 `npm run rebuild`。Windows 使用 `npm.cmd`。第二個命令會替換 `node_modules`。保留兩份 lockfile，遇到錯誤先找出第一個失敗命令。僅需重建時，不附帶升級套件、重寫功能或修改版本號。
+4. 依 [驗收清單](handbook/ACCEPTANCE.md) 回報來源、環境、命令、結果、產物路徑及未驗證項目。來源包可在無 Git 的目錄解壓重建。只交付要求的平台與產物，不把交叉編譯當成原生安裝驗收。
+
+## 修改程式時
+
+- 從 [架構圖與操作契約](handbook/ARCHITECTURE.md) 定位入口。先用可重複的測試覆蓋問題，再做最小範圍修改。Tauri 命令變更須同時檢查前端參數、Rust 註冊、序列化和權限。
+- 所有 Flickr 寫入以已連線帳號、已載入 ID、實際權限及最新核實為準。轉移先確認目標，後解除來源。缺頁、逾時、觸發限流、找不到相簿都不能推導成刪除成功。背景工作只重查，避免重送寫入。
+- 照片和影片都進批次清單。保護待刪除相簿的帳號隔離、每日批次上限、原始版本、確認與復原。快取只作加速，切勿用快取取代永久刪除前的版本檢查。
+- 原始金鑰、OAuth 回呼網址、含簽章的資訊、真實照片和本機資料不得放入對話、提交、測試資料或日誌。一般建置只用模擬資料。連線、付費、刪除、安裝或公開發行依當次及既有授權執行。開啟刪除權限連線可能觸發每日清理。
+- HELP 由 `README.md` 的 HELP 標記區產生。保留 01–12、每節一行原則與三欄表格，更新 `src/help.test.ts` 和 [操作指南](handbook/USAGE.md)。建置相關變更同步更新本手冊及 `scripts/package-local.zsh` 的來源清單。
+- 常規檢查用 `npm run build`、`npm test`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`git diff --check`。變更測試或跨平台腳本時也跑相應的交接驗收。既有例外或平台限制如實列出。
+
+## 分開處理的工作
+
+`scripts/package-local.zsh` 無參數會寫入使用者的 Applications。`scripts/release.zsh` 會存取發行私鑰。單純交接請用 `npm run rebuild` 或 `git archive`。需要正式發行或建立其他單位的更新通道時，先依 [發行手冊](handbook/RELEASE.md) 確認目標倉庫、簽章、公鑰與版本。

@@ -1,0 +1,60 @@
+# 架構、資料與操作契約
+
+[首頁](../README.md) · [重建](REBUILD.md) · [驗收](ACCEPTANCE.md)
+
+## 從哪裡讀程式
+
+兩個桌面程式共用 npm 相依套件和部分 React 元件，分別執行 Tauri 程序。[Cargo workspace](../Cargo.toml) 包含三個成員。`album-index` 是主程式的 Rust 套件名，對外的執行檔名稱為 `tzKflickrmanager`，請保留兩者的對應。
+
+```mermaid
+flowchart TD
+  ui["Flickr 工作區 · src/main.tsx"] --> view["共用瀏覽介面 · src/studio.tsx"]
+  ui --> idx["圖庫、快取、批次與核實"]
+  idx --> db["IndexedDB / localStorage"]
+  idx -->|invoke / Channel| app["album-index · src-tauri"]
+  app --> core["flickr-core"]
+  core --> remote["Flickr API 與媒體服務"]
+  core --> local["系統憑證庫、用量及待刪除紀錄"]
+  app --> update["GitHub Releases 更新"]
+  jury["Frame Jury · jury/src/main.tsx"] --> view
+  jury -->|invoke| jr["frame-jury · jury/src-tauri"]
+  jr --> files["本機影像、進度與匯出"]
+  jr --> model["本機模型或使用者確認的付費評審"]
+```
+
+| 要改的功能 | 第一個入口 | 下一步追蹤 |
+| --- | --- | --- |
+| 瀏覽、搜尋、比較與選取 | [Studio](../src/studio.tsx)、[主工作區](../src/main.tsx) | `browser.ts`、`filters.ts`、`compare.tsx`、`basket.ts`、`batchStrip.tsx`、`photoIndex.worker.ts` |
+| 登入、權限、Flickr 命令 | [Rust 命令註冊](../src-tauri/src/main.rs) | [認證](../flickr-core/src/auth.rs)、[API](../flickr-core/src/lib.rs)、[用量](../flickr-core/src/quota.rs) |
+| 縮圖、完整索引與每週工作 | [圖庫索引](../src/libraryIndex.ts)、[本機快取](../src/localCache.ts) | `useLibrary.ts`、`thumbnail.ts`、`retention.ts`、`membershipIndex.ts`、`weeklyJob.ts`、`weekly.ts` |
+| 待處理照片 | [分類器](../flickr-core/src/unfiled.rs) | `unfiled_step` 命令、[分類測試](../flickr-core/src/unfiled/tests.rs) |
+| 選片加入、解除、轉移 | [來源比對](../src/removal.ts)、[背景核實](../src/albumVerifier.ts) | `apply_batch`、`add_selection`、`check_members`、`albumChecks.ts`、`membershipPages.ts` |
+| 相簿本身的更名、刪除 | [介面操作](../src/albumAdmin.ts)、[命令](../src-tauri/src/album_admin.rs) | [相簿預覽與執行](../flickr-core/src/album_admin.rs) |
+| 個別媒體、EXIF 與原檔 | [編輯器](../src/photoEditor.tsx) | [編輯與刪除](../flickr-core/src/edits.rs)、[ExifTool](../flickr-core/src/metadata.rs) |
+| 待刪除與復原 | [介面](../src/trash.tsx) → [命令](../src-tauri/src/trash.rs) | [本機紀錄、復原與每日清理](../flickr-core/src/trash.rs) |
+| 說明與更新 | [HELP](../src/helpDialog.tsx)、[更新介面](../src/updates.tsx) | `README.md`、`src/help.ts`、[更新驗證](../src-tauri/src/updates.rs)、[Tauri 設定](../src-tauri/tauri.conf.json) |
+| 本機評審與付費複評 | [Frame Jury](../jury/src/main.tsx) → [命令](../jury/src-tauri/src/main.rs) | [掃描、評審、匯出](../jury/src-tauri/src/lib.rs)、[模型](../jury/src-tauri/src/cloud.rs)、[進度](../jury/src-tauri/src/progress.rs) |
+
+## 一次整理如何完成
+
+1. **連線**　WebView 發出 `login`。Rust 透過臨時回環網址與瀏覽器完成授權。首次設定的 API 金鑰對由原生憑證庫保存，OAuth 授權只屬於當次連線。取得帳號識別後才讀對應的快取。唯讀、編輯、可刪除三種權限對應不同操作。
+2. **讀取**　`photos` 載入分頁，`reload_day` 處理拍攝日。超過 500 筆依拍攝日分群，涵蓋照片和影片。縮圖與影片封面走預覽流程，影片播放導向 Flickr。`Library` 只承認這次連線載入或由作業區保留的 ID。`work` 透過 `spawn_blocking` 取得共享狀態鎖。處理縮圖和索引的平行工作不代表可任意平行重送寫入。
+3. **選片**　以 Flickr ID 去重。檢視、勾選、星等及待複核分開管理。切換日期或相簿保留膠片作業區，桃紅框是照片、藍框是影片。一般作業區與待刪除的選片分開。解除來源候選取選片歸屬聯集，確認畫面列出符合與不符合筆數。
+4. **寫入**　`apply_batch` 檢查帳號、目標、來源及選片。加入時可用快取估算重複數，只能依即時讀到的目標 ID 略過寫入。轉移時先加入並核實整批已在目標，再解除相符來源。單純解除時只送出已核對的交集，其餘留在作業區。新增相簿需封面，本機空相簿待首次放入媒體才建立遠端相簿。
+5. **核實與同步**　將確認成功、已送出待查、未送出分開處理。背景核實按受影響項目查詢，目標必須有正面證據。只解除時，不能因歸屬清單少了一個 ID 就斷定成功。分頁不完整、拒絕存取及查無相簿需保留不確定狀態。重查只讀取，不能重播原寫入。核實後只刷新受影響的群組、歸屬與索引。
+6. **錯誤處理**　[問題提示](../src/problem.tsx) 與 [狀態燈](../src/signals.ts) 區分下一步、技術原因和是否仍在執行。停止核實不會撤銷已送達 Flickr 的變更。手動完整重建保留為資料不一致時的修復入口。
+
+## 索引與 API 成本
+
+| 資料 | 生命週期與重建原則 |
+| --- | --- |
+| 記憶體中的檢視 | 同一連線保存完整圖庫最多 100,000 筆，其他檢視合計最多 25,000 筆、五個檢視。大型圖庫超過兩分鐘再切回時先比對相簿清單、總數及首頁 ID。後頁若等量替換，首頁可能無法發現變化。 |
+| 磁碟快取 | WebView 的 `tzk-photo-cache` 按帳號分隔。縮圖與基本清單 90 天，照片資訊 24 小時，歸屬 7 天。有效期限和升級規則見 [retention.ts](../src/retention.ts)。`localStorage` 另存空相簿草稿、快取代次和更新偏好。 |
+| 每週重建 | 以本地週一為界，本週首次啟動並連線時執行，可從中斷處接續。沿用已完整讀取的圖庫或相簿。待處理分類只可用本週已核對時間和筆數的一般相簿排除候選。完全無相簿、僅屬於自動上傳的照片或影片都應保留。 |
+| REST 用量 | `quota.rs` 在送出前預留，每小時滾動上限 3,000 次，相鄰預留至少 1,050 毫秒。每週工作達 2,800 次會讓出額度。這是本機計數，其他裝置的用量需另計。縮圖傳輸另行觀察。 |
+
+## 不可由快取重建的資料
+
+- macOS 的 `~/Library/Application Support/tzKflickrmanager/`、Windows 的 `%LOCALAPPDATA%\tzKflickrmanager\` 含 `usage.json` 及 `trash/`。待刪除紀錄用帳號衍生檔名、鎖檔、移入時間、原相簿、版本、個別識別與清理批次。同一電腦的開發版和正式版可能共用這些資源。**清除建置快取時不得刪除這些狀態。**
+- `Stage` 只在本機隱藏，Flickr 原歸屬仍在。`Restore` 補足遺失的歸屬，必要時以原名稱重建並沿用替代相簿。`Purge` 永久刪除已核對項目，`Empty` 包含畫面篩選以外的項目。取得刪除權限的每日首次清理固定最舊最多 50 筆，當天重啟只接續該批。版本變動或無法核實時保留待處理狀態。
+- Frame Jury 從本機檔案建立清單，挑片進度在其本機資料目錄，依來源資料夾識別。付費流程先估價與確認，使用原檔。兩套程式不共用 Flickr 授權、付費金鑰或照片清單。交接僅需原始碼及測試資料，勿附帶任何一套程式的實際使用者資料。

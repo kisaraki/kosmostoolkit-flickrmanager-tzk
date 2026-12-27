@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "app:mac": "npm run build && tauri build --bundles app && cd jury && tauri build --bundles app",
     "app:windows": "npm run build && tauri build --bundles nsis && cd jury && tauri build --bundles nsis",
-    "test": "tsx --test src/*.test.ts && cargo test --workspace"
+    "test": "tsx --test src/*.test.ts && cargo test --workspace --locked",
+    "rebuild": "node scripts/rebuild.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
