@@ -1,0 +1,184 @@
+.poolMeters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 1 1 520px;
+  min-width: 318px;
+  max-width: 680px;
+  column-gap: clamp(8px, 1.25vw, 20px);
+  margin: 0 clamp(3px, 1vw, 16px);
+}
+.poolMeters [data-lane="1"],
+.threadDetail[data-lane="1"] {
+  --lane: #5bb5ff;
+}
+.poolMeters [data-lane="2"],
+.threadDetail[data-lane="2"] {
+  --lane: #ff67ab;
+}
+.poolMeters [data-lane="3"],
+.threadDetail[data-lane="3"] {
+  --lane: #52d9b3;
+}
+.poolMeters [data-lane="4"],
+.threadDetail[data-lane="4"] {
+  --lane: #ffbe65;
+}
+.threadMeter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.threadMeter b,
+.threadDetail b {
+  color: var(--lane);
+}
+.threadMeter span {
+  min-width: 2.5em;
+  text-align: right;
+  color: var(--text);
+}
+.threadMeter[data-state="idle"] span {
+  color: var(--muted);
+}
+.threadTrack {
+  position: relative;
+  overflow: hidden;
+  height: 5px;
+  border-radius: 3px;
+  background: #414347;
+  flex: 1;
+}
+.threadTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lane);
+}
+.threadMeter[data-state="idle"] .threadTrack::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--lane);
+  opacity: 0.16;
+}
+.threadMeter[data-state="working"] i {
+  animation: threadSweep 1.05s ease-in-out alternate infinite;
+}
+@keyframes threadSweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(163%);
+  }
+}
+footer button.taskToggle {
+  flex: 0 1 180px;
+  min-width: 129px;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 2px 5px;
+  border-radius: 4px;
+  min-height: 21px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+.taskToggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.taskToggle svg:last-child {
+  margin-left: auto;
+}
+footer button.taskToggle:hover {
+  background: #37393d;
+  color: white;
+}
+footer button.taskToggle[data-running="true"] {
+  color: #9dd5ff;
+}
+.taskToggle[data-running="true"] svg:first-child {
+  animation: taskBeat 1.4s ease-in-out infinite alternate;
+}
+@keyframes taskBeat {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+footer button.taskToggle[data-warning="true"] svg:first-child {
+  color: var(--gold);
+}
+footer .taskReport {
+  text-align: left;
+  white-space: normal;
+}
+footer .taskReport span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.taskReport em {
+  font-style: normal;
+  float: right;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.threadDetail {
+  display: grid;
+  grid-template-columns: 16px 85px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+}
+.threadDetail span {
+  color: #ced0d5;
+  text-align: right;
+}
+.taskReport .jobDetail {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin: 10px 0;
+}
+.taskReport .jobDetail p {
+  margin: 3px 0 0;
+}
+.taskReport > p {
+  color: #b8bbc1;
+  font-size: 12px;
+}
+@media (max-width: 1120px) {
+  .poolMeters {
+    flex-basis: 370px;
+  }
+  footer button.taskToggle {
+    flex-basis: 154px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .threadMeter[data-state="working"] i,
+  .taskToggle[data-running="true"] svg:first-child {
+    animation: none;
+  }
+}
+
+.shell:not(.jury) > footer > small {
+  text-wrap: balance;
+}
+@media (min-width: 1200px) {
+  .shell:not(.jury) > footer > small {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}

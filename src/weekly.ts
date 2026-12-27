@@ -20,6 +20,7 @@ export type CacheStatus = {
   error?: boolean;
   done?: boolean;
   deferred?: boolean;
+  waiting?: boolean;
 };
 type Host = {
   ready: (api: boolean) => Promise<void>;

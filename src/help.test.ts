@@ -77,3 +77,16 @@ test("HELP explains index reuse and safeguards", () => {
   ])
     assert.ok(searchHelp(sections, text).length, text);
 });
+
+test("HELP distinguishes index workers from Flickr verification", () => {
+  for (const term of [
+    "底部四色進度條 執行緒",
+    "背景工作 上次核實",
+    "停用 待命",
+    "最後更新時間 REST",
+  ])
+    assert.ok(
+      searchHelp(sections, term).some((s) => s.title.startsWith("11")),
+      term,
+    );
+});

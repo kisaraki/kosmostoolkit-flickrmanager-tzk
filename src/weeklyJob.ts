@@ -37,12 +37,16 @@ export function startWeekly(
     for (;;) {
       signal.throwIfAborted();
       if (host.busy() || host.paused() || !navigator.onLine) {
-        if (!navigator.onLine) status({ text: "每週快取 · 等候網路恢復" });
+        if (!navigator.onLine)
+          status({ waiting: true, text: "每週快取 · 等候網路恢復" });
         await sleep(400);
         continue;
       }
       if (api && (await invoke<number>("usage")) >= 2800) {
-        status({ text: "每週快取 · 保留 200 次 API 額度，稍後接續" });
+        status({
+          waiting: true,
+          text: "每週快取 · 保留 200 次 API 額度，稍後接續",
+        });
         await sleep(60000);
         continue;
       }
@@ -85,16 +89,19 @@ export function startWeekly(
           return;
         }
         if (/HTTP 429|限流|每小時最多/.test(message)) {
-          status({ text: "每週快取 · Flickr 限流，稍後自動接續" });
+          status({
+            waiting: true,
+            text: "每週快取 · Flickr 限流，稍後自動接續",
+          });
           await sleep(60000);
         } else if (
           /清單變動|快取版本已變動/.test(message) &&
           !message.includes("分頁")
         ) {
-          status({ text: "每週快取 · 等候相簿更新" });
+          status({ waiting: true, text: "每週快取 · 等候相簿更新" });
           await sleep(5000);
         } else if (attempt < 2) {
-          status({ text: "每週快取 · 稍後接續。" + message });
+          status({ waiting: true, text: "每週快取 · 稍後接續。" + message });
           await sleep(30000 * (attempt + 1));
         } else {
           status({
@@ -106,7 +113,7 @@ export function startWeekly(
       }
     }
   }
-  status({ text: "每週快取 · 等候圖庫載入" });
+  status({ waiting: true, text: "每週快取 · 等候圖庫載入" });
   const task = navigator.locks
     ? navigator.locks.request("tzk-weekly-" + owner, { signal }, run)
     : run();

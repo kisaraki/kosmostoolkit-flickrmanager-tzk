@@ -1,3 +1,4 @@
+import type { Report } from "./workerProgress";
 import { assetOrder, type Options } from "./browser";
 import { within } from "./common";
 import {
@@ -27,7 +28,11 @@ export type Segment = Filter & {
   start: number;
   reuse: boolean;
 };
-export type Part = { positions: Uint32Array; counts: [string, number][] };
+export type Part = {
+  examined: number;
+  positions: Uint32Array;
+  counts: [string, number][];
+};
 export type Result = {
   groups: [string, number][];
   day: string;
@@ -69,7 +74,7 @@ export class Partition {
   private entries: Entry[] = [];
   private ordered: Entry[] = [];
   private counts = new Map<string, number>();
-  run(segment: Segment): Part {
+  run(segment: Segment, report?: Report): Part {
     const { options, kind, range, rows, reset, start } = segment;
     if (reset) this.entries = [];
     // An unchanged query only needs to examine the appended suffix.
@@ -79,6 +84,8 @@ export class Partition {
     }
     const first = segment.reuse ? this.entries.length : 0;
     for (let i = 0; i < rows.length; i++) {
+      if ((i & 1023) === 0 && rows.length >= 1024)
+        report?.("建檔", i, rows.length);
       const row = rows[i];
       this.entries.push({
         row,
@@ -87,10 +94,13 @@ export class Partition {
         day: cameraDay(row.date),
       });
     }
+    const examined = this.entries.length - first;
     const q = options.text.trim().toLocaleLowerCase();
     const counts = this.counts;
     const matches: Entry[] = [];
     for (let i = first; i < this.entries.length; i++) {
+      if (((i - first) & 1023) === 0 && examined >= 1024)
+        report?.("篩選", i - first, examined);
       const e = this.entries[i];
       if (
         (q && !e.lower.includes(q)) ||
@@ -102,6 +112,7 @@ export class Partition {
       matches.push(e);
     }
     const compare = assetOrder(options.order, options.stars);
+    if (compare && matches.length >= 1024) report?.("排序", 0, matches.length);
     if (compare) matches.sort((a, b) => compare(a.row, b.row));
     if (!this.ordered.length) this.ordered = matches;
     else if (!compare) {
@@ -124,6 +135,7 @@ export class Partition {
       this.ordered = combined;
     }
     return {
+      examined,
       positions: Uint32Array.from(this.ordered, (e) => e.position),
       counts: [...counts],
     };
@@ -132,7 +144,12 @@ export class Partition {
 
 // Runs arrive in arbitrary order. Use the original Flickr position for all
 // ties so append operations and thread counts never change the display order.
-export function mergeParts(rows: Row[], parts: Part[], options: Options) {
+export function mergeParts(
+  rows: Row[],
+  parts: Part[],
+  options: Options,
+  report?: Report,
+) {
   const counts = new Map<string, number>();
   let size = 0;
   for (const part of parts) {
@@ -145,6 +162,7 @@ export function mergeParts(rows: Row[], parts: Part[], options: Options) {
   const compare = assetOrder(options.order, options.stars);
   const cursors = parts.map(() => 0);
   for (let k = 0; k < size; k++) {
+    if ((k & 1023) === 0 && size >= 1024) report?.("合併", k, size);
     let winner = -1,
       position = -1;
     for (let i = 0; i < parts.length; i++) {

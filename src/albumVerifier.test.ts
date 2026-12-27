@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AlbumVerifier, type Verification } from "./albumVerifier";
+import {
+  AlbumVerifier,
+  type Verification,
+  type CheckTrace,
+} from "./albumVerifier";
 import type { ReadMembers } from "./membershipPages";
 import {
   resumeRemoval,
@@ -32,6 +36,7 @@ function create(
     reads: string[] = [],
     results: { ok: string[]; missing: string[] }[] = [];
   const history: (Verification | null)[] = [];
+  const traces: (CheckTrace | null)[] = [];
   const v = new AlbumVerifier({
     members,
     contexts,
@@ -42,13 +47,14 @@ function create(
     usage,
     blocked: () => false,
     status: (status) => history.push(status),
+    trace: (state) => traces.push(state),
     finish: (_, ok, missing) =>
       results.push({ ok: [...ok], missing: [...missing] }),
     wait: async (ms) => {
       waits.push(ms);
     },
   });
-  return { v, waits, reads, results, history };
+  return { v, waits, reads, results, history, traces };
 }
 test("automatically drains the last page, only rechecking mismatches", async () => {
   let lag = true;
@@ -692,4 +698,39 @@ test("missing targets and malformed context lists cannot verify an addition", as
     await v.add(plan(1), "");
     assert.deepEqual(results[0].missing, ["1"]);
   }
+});
+
+test("footer keeps live counts after closing the banner and clears on logout", async () => {
+  const { v, history, traces, reads } = create(async () => photo("22"));
+  const pending = v.add(plan(3), "");
+  v.dismiss();
+  await pending;
+  assert.equal(history.at(-1), null);
+  assert.ok(
+    traces.some((t) => t?.running && t.verified === 2 && t.total === 3),
+  );
+  assert.equal(traces.at(-1)?.success, true);
+  assert.equal(traces.at(-1)?.verified, 3);
+  assert.deepEqual(reads, ["1", "2", "3"]);
+  v.clear();
+  assert.equal(traces.at(-1), null);
+});
+test("footer records waits and stops on unresolved checks without reopening the banner", async () => {
+  const { v, history, traces, reads } = create(async () => photo("11"));
+  const pending = v.add(plan(1), "");
+  v.dismiss();
+  await pending;
+  assert.equal(history.at(-1), null);
+  assert.ok(traces.some((t) => t?.waiting));
+  const last = traces.at(-1);
+  assert.ok(last?.problem && !last.running);
+  assert.equal(last.verified, 0);
+  assert.equal(reads.length, 3);
+});
+test("superseded checks cannot repopulate footer", async () => {
+  const { v, traces } = create(async () => photo("22"));
+  const running = v.add(plan(1), "");
+  v.supersede(["1"]);
+  await running;
+  assert.equal(traces.at(-1), null);
 });

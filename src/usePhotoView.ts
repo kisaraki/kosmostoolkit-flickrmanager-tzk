@@ -1,3 +1,4 @@
+import { WorkerProgress, type Pulse } from "./workerProgress";
 import { useEffect, useMemo, useRef, useState } from "react";
 import IndexWorker from "./photoIndex.worker?worker&inline";
 import {
@@ -46,14 +47,16 @@ class ViewPool {
   constructor(
     count: number,
     private done: (input: Input, view: View) => void,
-    private fail: () => void,
+    private fail: (reason: string) => void,
+    private monitor: WorkerProgress,
   ) {
     try {
       const ports: MessagePort[] = [];
       for (let i = 0; i < count; i++) {
         const worker = new IndexWorker({ name: "Flickr index " + (i + 1) });
         this.workers.push(worker);
-        worker.onerror = worker.onmessageerror = this.fail;
+        worker.onerror = worker.onmessageerror = () =>
+          this.fail("執行緒 " + (i + 1) + " 回報錯誤");
         if (i) {
           const { port1, port2 } = new MessageChannel();
           worker.postMessage({ lane: port2 }, [port2]);
@@ -61,11 +64,16 @@ class ViewPool {
         }
       }
       this.workers[0].postMessage({ ports }, ports);
-      this.workers[0].onmessage = (e: MessageEvent<Result | null>) => {
+      this.workers[0].onmessage = (
+        e: MessageEvent<(Result & { examined: number }) | Pulse | null>,
+      ) => {
+        if (!this.workers.length) return;
+        if (e.data && "lane" in e.data) return this.monitor.report(e.data);
         const job = this.active;
         window.clearTimeout(this.timer);
         this.active = undefined;
-        if (!job || !e.data) return this.fail();
+        if (!job || !e.data) return this.fail("無法取得分區結果");
+        this.monitor.finish(e.data.positions.length, e.data.examined);
         this.previous = job;
         if (!this.next) {
           const { groups, day, positions } = e.data;
@@ -105,20 +113,22 @@ class ViewPool {
       range,
       options,
       reset: prefix === 0,
-      rows: photos
-        .slice(prefix)
-        .map(({ id, title, date, uploaded }) => ({
-          id,
-          title,
-          date,
-          uploaded,
-        })),
+      rows: photos.slice(prefix).map(({ id, title, date, uploaded }) => ({
+        id,
+        title,
+        date,
+        uploaded,
+      })),
     };
     try {
+      this.monitor.start(this.workers.length, reuse && !job.rows.length);
       this.workers[0].postMessage({ job });
-      this.timer = window.setTimeout(this.fail, 30000);
+      this.timer = window.setTimeout(
+        () => this.fail("本機整理超過 30 秒"),
+        30000,
+      );
     } catch {
-      this.fail();
+      this.fail("無法送出本機整理工作");
     }
   }
   close() {
@@ -143,6 +153,7 @@ export function usePhotoView(
     [src, photos, grouped, preferred, kind, range, options],
   );
   const [last, setLast] = useState<{ input: Input; view: View }>();
+  const [monitor] = useState(() => new WorkerProgress());
   const [failed, fallback] = useState(false);
   const pool = useRef<ViewPool | null>(null);
   const large = photos.length > 500;
@@ -150,13 +161,15 @@ export function usePhotoView(
   const count = threadCount(navigator.hardwareConcurrency);
   useEffect(() => {
     if (!threaded) {
+      if (!failed) monitor.reset();
       setLast(undefined);
       return;
     }
     let alive = true;
-    const fail = () => {
+    const fail = (reason: string) => {
       if (alive) {
         pool.current?.close();
+        monitor.reset(reason);
         fallback(true);
       }
     };
@@ -167,16 +180,17 @@ export function usePhotoView(
           if (alive) setLast({ input, view });
         },
         fail,
+        monitor,
       );
     } catch {
-      fail();
+      fail("無法啟動本機執行緒");
     }
     return () => {
       alive = false;
       pool.current?.close();
       pool.current = null;
     };
-  }, [src, threaded, count]);
+  }, [src, threaded, count, failed, monitor]);
   useEffect(() => {
     if (threaded) pool.current?.request(input);
   }, [input, threaded]);
@@ -185,6 +199,7 @@ export function usePhotoView(
       return {
         ...immediate(input),
         pending: false,
+        monitor,
         threads: 0,
         fallback: large,
       };
@@ -202,8 +217,9 @@ export function usePhotoView(
       day: previous?.view.day ?? "",
       filtered: show ? previous.view.filtered : [],
       pending: previous?.input !== input,
+      monitor,
       threads: count,
       fallback: false,
     };
-  }, [input, threaded, last, count]);
+  }, [input, threaded, last, count, monitor]);
 }

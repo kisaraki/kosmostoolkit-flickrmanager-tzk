@@ -1,3 +1,4 @@
+import { WorkerProgress, throttleSteps, type Step } from "./workerProgress";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { arrange, initialOptions } from "./browser";
@@ -139,4 +140,74 @@ test("no matches, no stale counts or indexes", () => {
   };
   const parts = [new Partition().run(sliceFor(q, 0, 0, 1))];
   verify(rows, q, mergeParts(rows, parts, q.options));
+});
+
+test("each lane reports its own work for full, incremental and filtered indexes", () => {
+  const slots = Array.from({ length: 4 }, () => new Partition());
+  const all = photos(17003);
+  const start = { ...query, rows: all.slice(0, 17000) };
+  const reports: Step[] = [];
+  const report = (phase: Step["phase"], done: number, total: number) =>
+    reports.push({ phase, done, total });
+  const parts = slots.map((p, i) => p.run(sliceFor(start, 0, i, 4), report));
+  assert.deepEqual(
+    parts.map((p) => p.examined),
+    [4250, 4250, 4250, 4250],
+  );
+  const merged = mergeParts(start.rows, parts, start.options, report);
+  assert.equal(merged.order.length, 17000);
+  for (const phase of ["建檔", "篩選", "合併"])
+    assert.ok(
+      reports.some((r) => r.phase === phase && r.done > 0 && r.done < r.total),
+      phase,
+    );
+  const extra = { ...start, rows: all.slice(17000), reset: false, reuse: true };
+  assert.deepEqual(
+    slots.map((p, i) => p.run(sliceFor(extra, 17000, i, 4)).examined),
+    [0, 1, 1, 1],
+  );
+  const filter = {
+    ...extra,
+    rows: [],
+    reuse: false,
+    options: { ...query.options, text: "xyz" },
+  };
+  const filtered = slots.map((p, i) => p.run(sliceFor(filter, 17003, i, 4)));
+  assert.ok(filtered.every((p) => p.positions.length === 0));
+  assert.equal(
+    filtered.reduce((n, p) => n + p.examined, 0),
+    all.length,
+  );
+});
+test("rapid worker messages are throttled and snapshots stay local to a single view", () => {
+  const p = new WorkerProgress();
+  let now = 0;
+  const reports: Step[] = [];
+  const tick = throttleSteps(
+    (step) => {
+      reports.push(step);
+      p.report({ ...step, lane: 1 });
+    },
+    () => now,
+  );
+  p.start(4, false);
+  for (; now <= 300; now++) tick("篩選", now, 500);
+  assert.equal(reports.length, 6);
+  assert.equal(p.snapshot().lanes[1]?.done, 300);
+  assert.equal(p.snapshot().lanes[0]?.done, 0);
+  p.report({ lane: 1, phase: "完成", done: 500, total: 500 });
+  p.finish(175, 500);
+  assert.equal(p.snapshot().visible, 175);
+  p.report({ lane: 1, phase: "篩選", done: 100, total: 500 });
+  assert.equal(p.snapshot().lanes[1]?.phase, "完成");
+  p.start(4, true);
+  assert.deepEqual(
+    p.snapshot().lanes.map((v) => v?.phase),
+    ["分群", undefined, undefined, undefined],
+  );
+  p.reset("timeout");
+  assert.equal(p.snapshot().failure, "timeout");
+  p.reset();
+  assert.equal(p.snapshot().lanes.length, 0);
+  assert.equal(p.snapshot().failure, undefined);
 });

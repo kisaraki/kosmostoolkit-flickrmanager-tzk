@@ -1,3 +1,5 @@
+import { Background } from "./background";
+import type { CheckTrace } from "./albumVerifier";
 import { Trash2 } from "lucide-react";
 import {
   TRASH,
@@ -405,6 +407,7 @@ function Library() {
     [to, target] = useState(""),
     [find, setFind] = useState(""),
     [step, confirm] = useState(false);
+  const [checkTrace, setCheckTrace] = useState<CheckTrace | null>(null);
   const [verification, showVerification] = useState<Verification | null>(null);
   const [usageError, setUsageError] = useState("");
   const [used, setUsed] = useState(0);
@@ -463,15 +466,8 @@ function Library() {
         : 0,
     shownMedia.length,
   );
-  const { groups, day, filtered, pending, threads, fallback } = usePhotoView(
-    src,
-    shownMedia,
-    grouped,
-    preferredDay,
-    kind,
-    range,
-    options,
-  );
+  const { groups, day, filtered, pending, threads, fallback, monitor } =
+    usePhotoView(src, shownMedia, grouped, preferredDay, kind, range, options);
   const retained = useMemo(
     () =>
       day && day !== ALL && basket.size
@@ -552,6 +548,7 @@ function Library() {
         observed: syncMembership,
         blocked: () => lock.current,
         status: showVerification,
+        trace: setCheckTrace,
         finish: (plan, confirmed, missing, unsent, pagination) => {
           // In a partially dispatched transfer every target ID was verified
           // before the first source write. Keep unsent IDs in their sources.
@@ -1895,6 +1892,17 @@ function Library() {
             <span>
               REST　{usageError ? "—" : used.toLocaleString()} / 3,000 次
             </span>
+            <Background
+              flags={library.flags.size}
+              monitor={monitor}
+              threads={threads}
+              fallback={fallback}
+              activity={activity}
+              check={checkTrace}
+              weekly={weekly}
+              paused={cachePaused}
+              busy={trashProgress || busy}
+            />
             <small>
               This product uses the Flickr API but is not endorsed or certified
               by SmugMug, Inc.

@@ -12,6 +12,7 @@ import {
 
 export type Verification = {
   text: string;
+  waiting?: boolean;
   running?: boolean;
   problem?: boolean;
   success?: boolean;
@@ -19,7 +20,16 @@ export type Verification = {
   directCount?: number;
   stopReads?: () => void;
 };
+export type CheckTrace = Pick<
+  Verification,
+  "text" | "running" | "waiting" | "problem" | "success"
+> & {
+  verified: number;
+  total: number;
+  at: number;
+};
 type Host = {
+  trace?: (value: CheckTrace | null) => void;
   members?: ReadMembers;
   observed?: (id: string, albums: string[]) => void;
   contexts?: (id: string) => Promise<string[]>;
@@ -79,6 +89,7 @@ export class AlbumVerifier {
     this.jobs = [];
     this.tail = Promise.resolve();
     this.hidden = undefined;
+    this.host.trace?.(null);
     this.retryJob = undefined;
     this.host.status(null);
   }
@@ -101,7 +112,10 @@ export class AlbumVerifier {
       }
     for (const job of this.jobs) if (!job.live.size) job.controller.abort();
     this.jobs = this.jobs.filter((j) => j.live.size);
-    if (active && !active.live.size) this.host.status(null);
+    if (active && !active.live.size) {
+      this.host.trace?.(null);
+      this.host.status(null);
+    }
   }
   add(plan: AlbumIntent, error: string, manual = false) {
     this.supersede(plan.ids);
@@ -123,7 +137,7 @@ export class AlbumVerifier {
         await this.run(job);
       } catch (e) {
         if (!job.controller.signal.aborted && job.live.size)
-          this.host.status({
+          this.publish(job, {
             problem: true,
             text: "背景核實未完成。" + String(e) + " 未重送變更。",
           });
@@ -134,9 +148,25 @@ export class AlbumVerifier {
     });
     return this.tail;
   }
-  private show(job: Job, text: string) {
-    if (!job.controller.signal.aborted && job.live.size && this.hidden !== job)
-      this.host.status({ text, running: true });
+  // Dismissing a banner never stops verification. Keep the read-only footer
+  // informed, without retaining the retry callback or the photo selection.
+  private publish(job: Job, value: Verification, force = false) {
+    if (job.controller.signal.aborted || !job.live.size) return;
+    const { text, running, problem, success } = value;
+    this.host.trace?.({
+      text,
+      running,
+      waiting: value.waiting,
+      problem,
+      success,
+      verified: job.verified.size,
+      total: job.live.size,
+      at: Date.now(),
+    });
+    if (this.hidden !== job || force) this.host.status(value);
+  }
+  private show(job: Job, text: string, waiting = false) {
+    this.publish(job, { text, running: true, waiting });
   }
   private async run(job: Job) {
     const { host } = this;
@@ -148,10 +178,11 @@ export class AlbumVerifier {
     } = job;
     const stop = () => signal.aborted || !live.size;
     const sleep = (ms: number) => (host.wait ?? wait)(ms, signal);
-    const report = (suffix: string) =>
+    const report = (suffix: string, waiting = false) =>
       this.show(
         job,
         "背景核實 · " + verified.size + " / " + live.size + " 筆　" + suffix,
+        waiting,
       );
     const ready = async () => {
       while (!stop() && host.blocked()) await sleep(250);
@@ -160,12 +191,12 @@ export class AlbumVerifier {
       await ready();
       if (stop()) return;
       if (job.rateLimited) {
-        report("Flickr 限流，稍後自動繼續");
+        report("Flickr 限流，稍後自動繼續", true);
         await sleep(60000);
         job.rateLimited = false;
       }
       if (!stop() && (await host.usage()) >= 2899) {
-        report("保留操作額度，稍後自動繼續");
+        report("保留操作額度，稍後自動繼續", true);
         do {
           await sleep(60000);
         } while (!stop() && (await host.usage()) >= 2899);
@@ -191,16 +222,17 @@ export class AlbumVerifier {
       halted = true;
     };
     if (drift && !unavailable && !job.manual && pending.length) {
-      if (direct && this.hidden !== job) {
-        host.status({
+      if (direct) {
+        this.publish(job, {
           running: true,
+          waiting: true,
           stopReads,
           text:
             "Flickr 已接受解除，分頁筆數不符。15 秒後逐筆核對來源，最多 " +
             pending.length +
             " 次查詢，不重送解除。",
         });
-      } else report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更");
+      } else report("Flickr 分頁不一致，15 秒後只補查一次，不會重送變更", true);
       await sleep(15000);
     }
     let reason = "";
@@ -256,14 +288,13 @@ export class AlbumVerifier {
             break;
           }
           if (!live.has(id)) continue;
-          if (this.hidden !== job)
-            host.status({
-              running: true,
-              text:
-                (unavailable ? "Flickr 找不到相簿，改查選片歸屬 · " : "") +
-                `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認 ${verified.size} 筆`,
-              stopReads,
-            });
+          this.publish(job, {
+            running: true,
+            text:
+              (unavailable ? "Flickr 找不到相簿，改查選片歸屬 · " : "") +
+              `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認 ${verified.size} 筆`,
+            stopReads,
+          });
           const albums = await querySets(read, id);
           if (stop()) return;
           if (!live.has(id)) continue;
@@ -383,7 +414,7 @@ export class AlbumVerifier {
             break rounds;
           job.rateLimited = limited(result.failure);
           if (!job.rateLimited && cursor < pending.length) {
-            report("讀取暫時失敗，稍後自動繼續");
+            report("讀取暫時失敗，稍後自動繼續", true);
             await sleep(retryDelay[failures - 1]);
           }
         } else failures = 0;
@@ -393,7 +424,10 @@ export class AlbumVerifier {
       if (!pending.length || drift || round >= retryDelay.length) break;
       round++;
       if (!job.rateLimited) {
-        report(`第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 筆`);
+        report(
+          `第 ${round} 輪結束，稍後只重查未確認的 ${pending.length} 筆`,
+          true,
+        );
         await sleep(retryDelay[round - 1]);
       }
     }
@@ -407,11 +441,11 @@ export class AlbumVerifier {
       ),
     );
     host.finish(plan, ok, missing, unsent, drift && missing.size > 0);
-    if (this.hidden === job && !unsent.size) return;
     // Keep only unresolved IDs. A newer edit, logout or double click
     // invalidates the prompt, and this queue has no write command.
     let retry: (() => void) | undefined;
     if (
+      (this.hidden !== job || unsent.size) &&
       drift &&
       missing.size &&
       (!unsent.size || plan.mode === "remove") &&
@@ -434,24 +468,28 @@ export class AlbumVerifier {
       };
     }
     if (unsent.size) {
-      host.status({
-        problem: true,
-        retry,
-        directCount: retry && host.contexts ? missing.size : undefined,
-        text:
-          (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
-          ok.size +
-          " 筆。" +
-          unsent.size +
-          (plan.mode === "remove"
-            ? " 筆未送出解除，已保留在作業區。"
-            : " 筆未送出解除，請核對目標後再處理來源。") +
-          (missing.size ? missing.size + " 筆仍無法確認。" + reason : "") +
-          " 技術原因　" +
-          job.cause,
-      });
+      this.publish(
+        job,
+        {
+          problem: true,
+          retry,
+          directCount: retry && host.contexts ? missing.size : undefined,
+          text:
+            (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
+            ok.size +
+            " 筆。" +
+            unsent.size +
+            (plan.mode === "remove"
+              ? " 筆未送出解除，已保留在作業區。"
+              : " 筆未送出解除，請核對目標後再處理來源。") +
+            (missing.size ? missing.size + " 筆仍無法確認。" + reason : "") +
+            " 技術原因　" +
+            job.cause,
+        },
+        true,
+      );
     } else if (missing.size) {
-      host.status({
+      this.publish(job, {
         problem: true,
         retry,
         directCount:
@@ -470,8 +508,8 @@ export class AlbumVerifier {
           " 已停止查詢，未重送變更。" +
           (unavailable ? " " + job.cause : ""),
       });
-    } else if (this.hidden !== job) {
-      host.status({
+    } else {
+      this.publish(job, {
         success: true,
         text:
           (job.manual ? "已核實 " : "已自動核實 ") +
