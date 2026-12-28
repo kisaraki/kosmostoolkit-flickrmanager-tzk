@@ -26,6 +26,7 @@ fn needed(mode: &str, count: usize) -> usize {
 struct Selection<'a> {
     write: &'a [String],
     verify: &'a [String],
+    existing: Option<&'a mut HashSet<String>>,
 }
 
 // The estimate is only a cost hint. Only a fresh signed album read can
@@ -468,6 +469,7 @@ impl Api {
             Selection {
                 write: &ids[1..],
                 verify: ids,
+                existing: None,
             },
             &[],
             report,
@@ -501,6 +503,7 @@ impl Api {
             Selection {
                 write: ids,
                 verify: ids,
+                existing: None,
             },
             albums,
             report,
@@ -512,6 +515,7 @@ impl Api {
         ids: &[String],
         albums: &[Album],
         hint: usize,
+        existing: &mut HashSet<String>,
         report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
         if !self.access.can_write() {
@@ -533,7 +537,11 @@ impl Api {
             pages,
             self.member_reader(to, albums, "正在比對目標，略過已加入的項目", report),
         )?;
-        let existing = ids.len() - pending.len();
+        let skipped = ids.len() - pending.len();
+        if skipped > 0 {
+            let sending: HashSet<_> = pending.iter().collect();
+            existing.extend(ids.iter().filter(|id| !sending.contains(id)).cloned());
+        }
         // When the live read found every ID there is no intervening write
         // to verify. For partial overlap check the entire selection after adding.
         if !pending.is_empty() {
@@ -547,12 +555,13 @@ impl Api {
                 Selection {
                     write: &pending,
                     verify: ids,
+                    existing: Some(existing),
                 },
                 albums,
                 report,
             )?;
         }
-        Ok(existing)
+        Ok(skipped)
     }
     fn remove_chunk(&mut self, from: &str, chunk: &[String]) -> Result<()> {
         self.call(
@@ -773,7 +782,11 @@ impl Api {
         albums: &[Album],
         report: &dyn Fn(AlbumProgress),
     ) -> Result<usize> {
-        let Selection { write: ids, verify } = selection;
+        let Selection {
+            write: ids,
+            verify,
+            mut existing,
+        } = selection;
         let mut added = verify.len() - ids.len();
         let mut removed = 0;
         let total = verify.len();
@@ -805,11 +818,14 @@ impl Api {
                         "正在加入目標相簿 · 第 {added} / {total} 張"
                     )));
                     let joined = chunk.join(",");
-                    self.call(
+                    let reply = self.call(
                         "flickr.photosets.addPhoto",
                         true,
                         &[("photoset_id", to), ("photo_id", &joined)],
                     )?;
+                    if let Some(known) = existing.as_deref_mut() {
+                        record_duplicate(known, &joined, &reply);
+                    }
                 }
                 Step::Remove => {
                     let start = removed + 1;
@@ -852,6 +868,13 @@ impl AlbumProgress {
             writing: true,
             ..Self::step(text)
         }
+    }
+}
+
+// Both skipped entries and Flickr's already-in-album reply are no-ops for counts.
+fn record_duplicate(known: &mut HashSet<String>, id: &str, reply: &Value) {
+    if reply["stat"] == "fail" && num(&reply["code"]) == Some(3) {
+        known.insert(id.into());
     }
 }
 
@@ -1286,6 +1309,21 @@ mod tests {
         for day in ["2026-02-29", "0000-00-00", "", "2023-04-30T00:00:00"] {
             assert!(day_limits(day).is_err())
         }
+    }
+    #[test]
+    fn duplicate_add_replies_preserve_the_exact_media_ids() {
+        let mut known = HashSet::from(["8".to_owned()]);
+        for (id, reply) in [
+            ("7", serde_json::json!({"stat":"ok"})),
+            ("8", serde_json::json!({"stat":"fail","code":3})),
+            ("9", serde_json::json!({"stat":"fail","code":"3"})),
+        ] {
+            let body = Api::parse_reply("flickr.photosets.addPhoto", reply)
+                .unwrap()
+                .unwrap();
+            record_duplicate(&mut known, id, &body);
+        }
+        assert_eq!(known, HashSet::from(["8".to_owned(), "9".to_owned()]));
     }
     #[test]
     fn add_overlap_is_only_a_hint_and_live_target_controls_writes() {

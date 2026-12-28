@@ -144,3 +144,8 @@ test("HELP covers separate move gates and pending reads", () => {
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });
+
+test("HELP explains sidebar counts, duplicate additions and unavailable totals", () => {
+  for (const term of ["側欄即時筆數", "待統計", "目標原有項目", "符合本數"])
+    assert.ok(searchHelp(sections, term).some((s) => s.title.startsWith("02")));
+});

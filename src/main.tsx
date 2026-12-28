@@ -1,3 +1,5 @@
+import { SidebarCounts } from "./sidebarCounts";
+import { needsRefresh } from "./membershipIndex";
 import { Background } from "./background";
 import type { CheckTrace } from "./albumVerifier";
 import { Trash2 } from "lucide-react";
@@ -33,7 +35,14 @@ import { CachedImage, PreviewRetry, retryThumbnails } from "./cachedImage";
 import { RemoveDialog } from "./removeDialog";
 import { Problem } from "./problem";
 import { groupPicks, withoutPicks, type Origins } from "./removal";
-import { useCallback, useState, useRef, useMemo, useEffect } from "react";
+import {
+  useCallback,
+  useState,
+  useRef,
+  useReducer,
+  useMemo,
+  useEffect,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
@@ -73,6 +82,7 @@ import {
   isDraft,
   type Album,
   type CatalogChange,
+  type AlbumPreview,
 } from "./albumAdmin";
 import { BatchStrip } from "./batchStrip";
 import { albumActions } from "./batchActions";
@@ -98,10 +108,15 @@ import {
   project,
   cameraDay,
   needsGroups,
+  virtualCounts,
   type VerifiedFields,
   type Photo,
   type Mutation,
 } from "./reload";
+function freshSets(id: string) {
+  const row = membership(id);
+  return row && !needsRefresh(row) ? row.ids : undefined;
+}
 function Library() {
   const [cacheOwner, setOwner] = useState("");
   const [weekly, setWeekly] = useState<CacheStatus>();
@@ -129,9 +144,15 @@ function Library() {
   const [maintenance, manageIndex] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [frame, setFrame] = useState(emptyFrame);
-  const { loaded, pages, total, scan } = frame;
+  const { loaded, pages, total } = frame;
   const [inTrash, viewTrash] = useState(false);
   const [trashRows, setTrashRows] = useState<TrashItem[]>([]);
+  const [counts] = useState(() => new SidebarCounts());
+  const [countVersion, recount] = useReducer((n: number) => n + 1, 0);
+  const nav = useMemo(
+    () => counts.view(trashRows),
+    [counts, countVersion, trashRows],
+  );
   const [trashPrompt, askTrash] = useState<TrashPrompt | null>(null);
   const [trashPoint, trashMenu] = useState<number[] | null>(null);
   const [trashProgress, setTrashProgress] = useState("");
@@ -149,6 +170,13 @@ function Library() {
           ),
     [inTrash, trashRows, trashMap, frame.photos],
   );
+  const scan = useMemo(
+    () =>
+      frame.scan && trashRows.length
+        ? { ...frame.scan, ...virtualCounts(photos) }
+        : frame.scan,
+    [frame.scan, trashRows, photos],
+  );
   const [activity, status] = useState<Activity | null>(null);
   const scanning = !!activity && !activity.error;
   const [search, setSearch] = useState(""),
@@ -165,7 +193,11 @@ function Library() {
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
-  const catalogue = useMemo(() => albumList(albums, drafts), [albums, drafts]);
+  const catalogue = useMemo(
+    () => albumList(nav.albums, drafts),
+    [nav.albums, drafts],
+  );
+  const remote = useMemo(() => new Map(albums.map((a) => [a.id, a])), [albums]);
   const photoCount = useMemo(
     () => [...basket.values()].filter(({ photo }) => !photo.video).length,
     [basket],
@@ -184,6 +216,8 @@ function Library() {
     setCacheAccount("");
     verifier.clear();
     index.close();
+    counts.reset();
+    recount();
     setFrame(emptyFrame());
     setMedia("all");
     setNormalBasket(new Map());
@@ -270,10 +304,19 @@ function Library() {
           restored,
           new Set(result.affected),
         );
+        counts.restored(restored);
+        recount();
         index.restored(ids, affected, !!result.error);
       }
       const deleted = new Set(result.deleted);
       if (deleted.size) {
+        counts.deleted(deleted, (id) => {
+          const row = trashMap.get(id);
+          return (
+            row && { video: row.video, albums: row.originals.map((a) => a.id) }
+          );
+        });
+        recount();
         for (const id of deleted) {
           confirmedDeleted.current.add(id);
           waiting.current.delete(id);
@@ -438,7 +481,7 @@ function Library() {
   }, [!!busy]);
   const [options, setOptions] = useState(initialOptions);
   const incomplete = loaded < pages || !!frame.gap,
-    match = (id: string) => albums.find((a) => a.id === id),
+    match = (id: string) => remote.get(id),
     label = (id: string) =>
       id === TRASH
         ? "待刪除相簿"
@@ -446,7 +489,9 @@ function Library() {
           ? "待處理照片"
           : match(id)?.title || "所有照片與影片";
   const activeAlbum = match(src);
-  const autoAlbums = albums.filter((a) => a.title.trim() === "自動上傳");
+  const numberLabel = (n?: number) =>
+    !session ? "" : n === undefined ? "待統計" : n.toLocaleString() + " 筆";
+  const autoAlbums = nav.albums.filter((a) => a.title.trim() === "自動上傳");
   const [preferredDay, pickDay] = useState("");
   const videoCount = useMemo(
     () => photos.reduce((n, p) => n + Number(!!p.video), 0),
@@ -523,7 +568,19 @@ function Library() {
                 : prev,
             );
         },
+        listed: (id, total, rows) => {
+          if (!id) {
+            counts.inventory(total);
+            if (rows) counts.fromCache(rows, freshSets);
+          } else if (rows) {
+            if (id === unfiled) counts.unfiled(rows);
+            else counts.listed(id, rows);
+          }
+          recount();
+        },
         catalog: (list) => {
+          counts.catalog(list);
+          recount();
           rememberCatalog(list);
           setAlbums(list);
         },
@@ -543,6 +600,8 @@ function Library() {
       );
     }
     commitMemberships(plan, ids);
+    counts.apply(plan, ids, freshSets);
+    recount();
     index.verifiedAlbum(plan, ids);
   }
   const [verifier] = useState(
@@ -743,7 +802,19 @@ function Library() {
       setBusy("");
     }
   }
-  async function albumFinished(change: CatalogChange) {
+  async function albumFinished(
+    change: CatalogChange,
+    preview: AlbumPreview | null,
+  ) {
+    const media = new Map(preview?.photos.map((p) => [p.id, p]));
+    counts.deleted(change.ids, (id) => {
+      const row = media.get(id);
+      return (
+        row && { video: row.video, albums: [change.album.id, ...row.others] }
+      );
+    });
+    counts.admin(change.album.id, change.removed, change.renamed);
+    recount();
     openAlbumMenu(null);
     for (const key of change.ids) {
       confirmedDeleted.current.add(key);
@@ -801,7 +872,26 @@ function Library() {
       index.sync(scope.current);
       return;
     }
+    if (
+      change.kind === "delete" ||
+      (change.kind === "batch" && change.deleted.size)
+    ) {
+      counts.deleted(
+        change.kind === "delete" ? new Set([change.id]) : change.deleted,
+        (id) => {
+          const entry = normalBasket.get(id);
+          const known = new Set(membership(id)?.ids);
+          if (entry?.source) known.add(entry.source);
+          return { video: entry?.photo.video, albums: [...known] };
+        },
+      );
+      recount();
+    }
     cacheMutation(change);
+    if (change.kind === "catalog" && change.rescan) {
+      const full = index.inventory();
+      if (full) counts.fromCache(full, freshSets);
+    }
     if (change.kind === "delete") verifier.supersede([change.id]);
     if (change.kind === "batch") verifier.supersede(change.deleted);
     if (change.kind === "catalog") verifier.supersede(change.ids);
@@ -884,6 +974,7 @@ function Library() {
     let plan: AlbumIntent = {
       photos: chosen.filter((p) => ids.has(p.id)),
       mode,
+      counted: { added: new Set(), removed: new Set() },
       from: removal ? removal[0][0] : from,
       fromById,
       to: creating ? "" : to,
@@ -910,6 +1001,7 @@ function Library() {
           removal?: RemovalProgress;
           skipped?: string[];
           existing?: number;
+          existingIds?: string[];
           created: string | null;
           error: string | null;
         };
@@ -935,6 +1027,9 @@ function Library() {
           onProgress,
         });
         existing = receipt.existing ?? 0;
+        plan.existingIds = new Set(
+          receipt.existingIds ?? (existing === ids.size ? ids : []),
+        );
         writing = true;
         if (removal && receipt.skipped?.length) {
           // The source changed since preview. A skipped ID was never dispatched.
@@ -948,8 +1043,16 @@ function Library() {
           setSearch("");
         }
         error = receipt.error ?? undefined;
-        if (error && receipt.removal)
+        if (error && receipt.removal) {
           plan = resumeRemoval(plan, receipt.removal);
+          // Dispatching any removal proves every target passed the write gate.
+          // Partial and repeated readbacks share the same counted ID sets.
+          if (plan.mode === "move")
+            counts.apply({ ...plan, mode: "add" }, ids, freshSets);
+          if (plan.confirmed?.size)
+            counts.apply(plan, plan.confirmed, freshSets);
+          recount();
+        }
       } catch (e) {
         error = String(e);
       } finally {
@@ -1041,6 +1144,14 @@ function Library() {
         lock.current || cacheState.current.scanning || verifier.active,
       paused: () => cacheState.current.cachePaused,
       status: setWeekly,
+      indexed: (photos) => {
+        const current = confirmedDeleted.current.size
+          ? photos.filter((p) => !confirmedDeleted.current.has(p.id))
+          : photos;
+        counts.inventory(current.length);
+        counts.fromCache(current, freshSets);
+        recount();
+      },
     });
     stopWeekly.current = stop;
     return stop;
@@ -1218,19 +1329,18 @@ function Library() {
               disabled={!session || !!busy}
             >
               <Images size={16} />
-              所有照片與影片
+              <span>所有照片與影片</span>
+              <small>{numberLabel(nav.total)}</small>
             </button>
             <button
               className={"nav virtual-album " + (special ? "current" : "")}
               disabled={!session || !!busy}
               onClick={() => load(unfiled)}
-              title="完全沒有相簿，或只屬於「自動上傳」。僅在本機彙整。"
+              title="完全沒有相簿，或只屬於「自動上傳」。顯示待統計時，開啟此項即可核對數量。"
             >
               <FolderMinus size={16} />
-              待處理照片
-              <small>
-                {special && scan?.photos ? total.toLocaleString() : ""}
-              </small>
+              <span>待處理照片</span>
+              <small>{numberLabel(nav.pending)}</small>
             </button>
             <button
               title="只在本機隱藏。右鍵可清空並永久刪除全部項目"
@@ -1243,21 +1353,25 @@ function Library() {
               }}
             >
               <Trash2 size={16} />
-              待刪除相簿<small>{trashRows.length} 筆</small>
+              <span>待刪除相簿</span>
+              <small>{numberLabel(trashRows.length)}</small>
             </button>
             {autoAlbums.length ? (
               autoAlbums.map((a) => (
                 <button
                   key={a.id}
                   className={"nav " + (src === a.id ? "current" : "")}
-                  disabled={!!busy}
+                  disabled={!!busy || !remote.has(a.id)}
                   title={"自動上傳 · " + a.id}
                   onClick={() => load(a.id)}
                 >
                   <Folder size={16} />
-                  自動上傳{autoAlbums.length > 1 ? " · " + a.id : ""}
+                  <span>
+                    自動上傳{autoAlbums.length > 1 ? " · " + a.id : ""}
+                  </span>
                   <small>
-                    {a.count} 張{a.videos ? " · " + a.videos + " 部" : ""}
+                    {a.count.toLocaleString()} 張
+                    {a.videos ? " · " + a.videos.toLocaleString() + " 部" : ""}
                   </small>
                 </button>
               ))
@@ -1279,7 +1393,12 @@ function Library() {
               }}
             >
               我的相簿{" "}
-              <small>{(albums.length + drafts.length).toLocaleString()}</small>
+              <small title="符合搜尋的相簿數量及全部相簿數量，含本機空相簿">
+                {search.trim()
+                  ? visibleAlbums.length.toLocaleString() + " / "
+                  : ""}
+                {catalogue.length.toLocaleString()}
+              </small>
               <button
                 className="plain"
                 title="新增空相簿"
@@ -1320,22 +1439,23 @@ function Library() {
                   <button
                     title={
                       a.title +
+                      (!remote.has(a.id) ? " · 等候 Flickr 清單更新" : "") +
                       " · " +
                       a.count +
                       " 張照片" +
                       (a.videos === null ? "" : " · " + a.videos + " 部影片")
                     }
                     key={a.id}
-                    disabled={!!busy}
+                    disabled={!!busy || !remote.has(a.id)}
                     className={"nav " + (src === a.id ? "current" : "")}
                     aria-haspopup="menu"
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      if (busy || !session) return;
+                      if (busy || !session || !remote.has(a.id)) return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       notify("");
                       openAlbumMenu({
-                        album: a,
+                        album: remote.get(a.id)!,
                         x: e.clientX || rect.left + 18,
                         y: e.clientY || rect.bottom,
                       });
@@ -1348,7 +1468,10 @@ function Library() {
                     <Folder size={15} />
                     <span>{a.title}</span>
                     <small>
-                      {a.count} 張{a.videos ? " · " + a.videos + " 部" : ""}
+                      {a.count.toLocaleString()} 張
+                      {a.videos
+                        ? " · " + a.videos.toLocaleString() + " 部"
+                        : ""}
                     </small>
                   </button>
                 ),
@@ -1625,6 +1748,7 @@ function Library() {
                     {frame.gap?.retained ? "保留原清單" : "已載入"}{" "}
                     {(photos.length - videoCount).toLocaleString()} 張照片、
                     {videoCount.toLocaleString()} 部影片　／　
+                    {trashRows.length ? "Flickr " : ""}
                     {total.toLocaleString()} 筆 　·　
                     {frame.gap?.retained ? "本次讀取 " : ""}
                     {loaded} / {pages || 1} 頁
@@ -1949,7 +2073,7 @@ function Library() {
           access={session}
           changeAccess={changeAccess}
           close={() => openAlbumMenu(null)}
-          finish={(change) => void albumFinished(change)}
+          finish={albumFinished}
         />
       )}
       {session && sync && (
@@ -2131,7 +2255,7 @@ function Library() {
                       </option>
                     )}
                     {catalogue
-                      .filter((a) => !isDraft(a))
+                      .filter((a) => !isDraft(a) && remote.has(a.id))
                       .map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.title} · {a.count + (a.videos ?? 0)} 筆
@@ -2176,7 +2300,11 @@ function Library() {
                         <option value="@new">＋ 建立新相簿</option>
                       )}
                       {filterAlbums(catalogue, find, origins).map((a) => (
-                        <option key={a.id} value={a.id}>
+                        <option
+                          key={a.id}
+                          value={a.id}
+                          disabled={!isDraft(a) && !remote.has(a.id)}
+                        >
                           {a.title} ·{" "}
                           {isDraft(a)
                             ? "本機空相簿"

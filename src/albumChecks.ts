@@ -9,6 +9,9 @@ export type AlbumIntent = {
   ids: Set<string>;
   remaining: string[];
   confirmed?: Set<string>;
+  existingIds?: Set<string>;
+  // Shared across the original receipt, partial verification and read-only retry.
+  counted?: { added: Set<string>; removed: Set<string> };
   unsent?: Set<string>;
   pageCounts?: Map<string, number>;
   title: string;

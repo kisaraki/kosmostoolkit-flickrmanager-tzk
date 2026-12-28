@@ -98,6 +98,8 @@ struct AlbumReceipt {
     #[serde(skip_serializing_if = "HashSet::is_empty")]
     skipped: HashSet<String>,
     existing: usize,
+    #[serde(rename = "existingIds")]
+    existing_ids: HashSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     removal: Option<RemovalProgress>,
     created: Option<String>,
@@ -130,6 +132,7 @@ fn record_album(
         removal: None,
         created: created.into_inner(),
         existing: 0,
+        existing_ids: HashSet::new(),
         error,
     })
 }
@@ -420,6 +423,7 @@ async fn apply_batch(
         let mut skipped = HashSet::new();
         let mut removal = RemovalProgress::default();
         let mut existing = 0;
+        let mut existing_ids = HashSet::new();
         let mut receipt = record_album(
             |event| {
                 let _ = on_progress.send(event);
@@ -463,9 +467,14 @@ async fn apply_batch(
                             (id, title.trim() != "自動上傳")
                         }
                         Destination::Existing { id, overlap } => {
-                            existing = lib
-                                .api()?
-                                .add_selection(&id, &ids, &index, overlap, report)?;
+                            existing = lib.api()?.add_selection(
+                                &id,
+                                &ids,
+                                &index,
+                                overlap,
+                                &mut existing_ids,
+                                report,
+                            )?;
                             let regular = index
                                 .iter()
                                 .any(|a| a.id == id && !flickr_core::unfiled::automatic(a));
@@ -509,6 +518,7 @@ async fn apply_batch(
             },
         )?;
         receipt.existing = existing;
+        receipt.existing_ids = existing_ids;
         receipt.skipped = skipped;
         if receipt.error.is_some() && !origins.is_empty() {
             receipt.removal = Some(removal);

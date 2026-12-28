@@ -67,6 +67,9 @@ type Host = {
   selection: () => Iterable<string>;
   restore?: (items: Photo[]) => Promise<Photo[]>;
   publish: (view: Frame) => void;
+  // Only accepted live results. Cached frames and local projections must not
+  // undo a newer sidebar change when the user navigates.
+  listed?: (src: string, total: number, rows?: Photo[]) => void;
   catalog: (albums: Album[]) => void;
   scanCheckpoints?: (albums: Album[]) => Promise<Record<string, unknown>>;
   completeAlbum?: (album: Album, ids: Set<string>) => void;
@@ -794,6 +797,7 @@ export class LibraryIndex {
               .map(keepPreview),
           );
           valid();
+          host.listed?.(src, photos.length, photos);
           this.display(
             {
               src,
@@ -905,6 +909,16 @@ export class LibraryIndex {
                 },
               }
             : undefined;
+          const actual = retained
+            ? this.current.total
+            : Math.max(
+                0,
+                (short ? seen.size : total) +
+                  photos.length -
+                  (seen.size - videoCount),
+              );
+          if (!gap && (done || (!src && page === 1)))
+            host.listed?.(src, actual, done ? photos : undefined);
           this.display(
             {
               src,
@@ -912,14 +926,7 @@ export class LibraryIndex {
               loaded: page,
               pages,
               ...(gap && { gap }),
-              total: retained
-                ? this.current.total
-                : Math.max(
-                    0,
-                    (short ? seen.size : total) +
-                      photos.length -
-                      (seen.size - videoCount),
-                  ),
+              total: actual,
               scan: null,
             },
             done,

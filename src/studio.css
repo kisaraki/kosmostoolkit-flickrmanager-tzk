@@ -128,6 +128,11 @@ aside {
 .folderroot svg {
   color: #acaeb4;
 }
+.shell:not(.jury) .nav small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .nav small {
   margin-left: auto;
   font-size: 11px;

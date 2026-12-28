@@ -25,7 +25,7 @@ type Props = {
   access: Access;
   changeAccess: (access: Access) => Promise<void>;
   close: () => void;
-  finish: (change: CatalogChange) => void;
+  finish: (change: CatalogChange, preview: AlbumPreview | null) => void;
 };
 type Mode = "rename" | "remove" | "purge" | "purgeAll";
 export function AlbumMenu({
@@ -185,7 +185,7 @@ export function AlbumMenu({
           error: String(e) + " 請核對 Flickr 狀態，勿重送。",
         };
       }
-      finish(catalogChange(album, action, result));
+      finish(catalogChange(album, action, result), preview);
     } catch (e) {
       fail(String(e));
     } finally {

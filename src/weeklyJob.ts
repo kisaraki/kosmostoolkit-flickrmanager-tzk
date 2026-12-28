@@ -13,6 +13,7 @@ export function startWeekly(
     busy: () => boolean;
     paused: () => boolean;
     status: (value: CacheStatus) => void;
+    indexed: (photos: Photo[]) => void;
   },
 ) {
   const control = new AbortController();
@@ -61,6 +62,11 @@ export function startWeekly(
       try {
         await rebuild(week, {
           ...cache,
+          publish: async (photos, sets, stamp) => {
+            await cache.publish(photos, sets, stamp);
+            if (sets && !signal.aborted && cache.version() === stamp)
+              host.indexed(photos);
+          },
           inventory: host.inventory,
           albums: host.albums,
           ready,
