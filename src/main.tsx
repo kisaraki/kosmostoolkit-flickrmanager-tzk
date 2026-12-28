@@ -65,7 +65,7 @@ import type { Access, PhotoAction } from "./photoActions";
 import { usePhotoView } from "./usePhotoView";
 import { initialOptions } from "./browser";
 import { useLibrary, useVisiblePage } from "./useLibrary";
-import { batchCost } from "./common";
+import { batchCost, FLICKR_GRID_PAGE_SIZE, take } from "./common";
 import { AlbumMenu, type AlbumTarget } from "./albumMenu";
 import {
   albumList,
@@ -393,6 +393,7 @@ function Library() {
     await refresh({ kind: "batch", ids, ...result });
   }
   const [page, go] = useState(1),
+    [pageSize, setPageSize] = useState(FLICKR_GRID_PAGE_SIZE),
     [busy, setBusy] = useState(""),
     [notice, setNotice] = useState<Notice | null>(null);
   const dismiss = useCallback(
@@ -487,7 +488,13 @@ function Library() {
     reset();
   }
   const library = useLibrary(filtered, selected, select, go, undefined, true);
-  const shownPage = useVisiblePage(page, library.items.length, go, pending);
+  const shownPage = useVisiblePage(
+    page,
+    library.items.length,
+    go,
+    pending,
+    pageSize,
+  );
   function reset() {
     library.clear();
     go(1);
@@ -577,9 +584,9 @@ function Library() {
       ? [day]
       : [
           ...new Set(
-            library.items
-              .slice((shownPage - 1) * 40, shownPage * 40)
-              .map((p) => cameraDay(p.date)),
+            take(library.items, shownPage, pageSize).map((p) =>
+              cameraDay(p.date),
+            ),
           ),
         ];
   useEffect(() => {
@@ -1134,6 +1141,8 @@ function Library() {
         title={label(src)}
         hideCount={special && !scan?.photos}
         page={shownPage}
+        pageSize={pageSize}
+        setPageSize={setPageSize}
         go={go}
         image={(it) => it.thumb}
         busy={!!busy}

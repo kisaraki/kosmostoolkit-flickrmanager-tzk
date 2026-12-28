@@ -1,3 +1,9 @@
+import {
+  DEFAULT_PAGE_SIZE,
+  FLICKR_GRID_PAGE_SIZE,
+  pageCount,
+  take,
+} from "./common";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -119,4 +125,31 @@ test("Command and Control selection shortcuts work on either platform", () => {
       undefined,
     );
   }
+});
+
+test("Flickr grid pages, list pages and cross-page ranges agree at the 500-item boundary", () => {
+  const grid = FLICKR_GRID_PAGE_SIZE;
+  const rows = Array.from({ length: 1001 }, (_, n) => ({
+    id: n + 1,
+    video: n === 499,
+  }));
+  assert.equal(grid, 500);
+  assert.equal(DEFAULT_PAGE_SIZE, 40);
+  assert.deepEqual(
+    [0, 499, 500, 501, 1000, 1001].map((n) => pageCount(n, grid)),
+    [1, 1, 1, 2, 2, 3],
+  );
+  assert.equal(take(rows, 1, grid).length, 500);
+  assert.equal(take(rows, 2, grid)[0].id, 501);
+  assert.equal(take(rows, 3, grid).length, 1);
+  for (const index of [0, 39, 40, 499, 500, 501, 999, 1000]) {
+    for (const size of [grid, DEFAULT_PAGE_SIZE]) {
+      const page = pageOf(index, size);
+      assert.equal(take(rows, page, size)[index % size].id, index + 1);
+    }
+  }
+  assert.deepEqual(
+    [...chooseIds(rows, new Set<number>([8]), 500, 499, true, true)],
+    [8, 500, 501],
+  );
 });

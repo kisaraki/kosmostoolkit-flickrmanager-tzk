@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE_SIZE, pageCount } from "./common";
 import { useMemo, useState, useEffect } from "react";
 import {
   libraryView,
@@ -11,8 +12,9 @@ export function useVisiblePage(
   count: number,
   go: (page: number) => void,
   pending = false,
+  pageSize = DEFAULT_PAGE_SIZE,
 ) {
-  const visible = Math.min(page, Math.max(1, Math.ceil(count / 40)));
+  const visible = Math.min(page, pageCount(count, pageSize));
   useEffect(() => {
     if (!pending && page !== visible) go(visible);
   }, [page, visible, go, pending]);

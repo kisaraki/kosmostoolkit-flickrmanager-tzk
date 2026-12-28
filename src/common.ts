@@ -32,6 +32,12 @@ export const batchCost = (mode: string, n: number) =>
   (mode === "remove" ? 0 : n) + (mode === "add" ? 0 : Math.ceil(n / 50));
 export const split = (i: number, top: number, extra: number) =>
   i < top ? "精選" : i < top + extra ? "潛力" : "未入選";
-export function take<T>(all: T[], p: number) {
-  return all.slice((p - 1) * 40, p * 40);
+
+// Local display pages are independent of Flickr's REST page size.
+export const DEFAULT_PAGE_SIZE = 40;
+export const FLICKR_GRID_PAGE_SIZE = 500;
+export const pageCount = (count: number, size: number) =>
+  Math.max(1, Math.ceil(count / size));
+export function take<T>(all: T[], p: number, size = DEFAULT_PAGE_SIZE) {
+  return all.slice((p - 1) * size, p * size);
 }

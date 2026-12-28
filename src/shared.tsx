@@ -1,3 +1,4 @@
+import { pageCount } from "./common";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   Search,
@@ -69,14 +70,16 @@ export function Dates({
 }
 export function Pages({
   page,
+  pageSize,
   count,
   go,
 }: {
   page: number;
+  pageSize: number;
   count: number;
   go: (v: number) => void;
 }) {
-  const n = Math.max(1, Math.ceil(count / 40));
+  const n = pageCount(count, pageSize);
   return (
     <div className="pager">
       <button

@@ -55,7 +55,7 @@ import {
   selectionAction,
   keepOne,
 } from "./browser";
-import { take } from "./common";
+import { DEFAULT_PAGE_SIZE, FLICKR_GRID_PAGE_SIZE, take } from "./common";
 import "./studio.css";
 import { shortcut, type PhotoAction } from "./photoActions";
 type Mode = "grid" | "list" | "view" | "compare";
@@ -106,6 +106,51 @@ function Thumb({ src, name }: { src?: string; name: string }) {
     />
   );
 }
+
+// Keep the grid cells addressable for range selection and keyboard scrolling.
+// Only mount CachedImage near the viewport: it starts an IPC request before
+// the browser can apply native lazy loading to the resulting data URL.
+const observers = new WeakMap<Element, IntersectionObserver>();
+const pendingThumbs = new WeakMap<Element, () => void>();
+function GridThumb({ src, name }: { src: string; name: string }) {
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const [ready, show] = useState(false);
+  useEffect(() => {
+    const cell = placeholder.current?.parentElement;
+    const root = cell?.closest(".scroller");
+    if (!cell || !root || typeof IntersectionObserver === "undefined") {
+      show(true);
+      return;
+    }
+    let observer = observers.get(root);
+    if (!observer) {
+      observer = new IntersectionObserver(
+        (entries, self) => {
+          for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting) continue;
+            self.unobserve(target);
+            pendingThumbs.get(target)?.();
+            pendingThumbs.delete(target);
+          }
+        },
+        { root, rootMargin: "280px 0px" },
+      );
+      observers.set(root, observer);
+    }
+    pendingThumbs.set(cell, () => show(true));
+    observer.observe(cell);
+    return () => {
+      observer.unobserve(cell);
+      pendingThumbs.delete(cell);
+    };
+  }, []);
+  return ready ? (
+    <Thumb src={src} name={name} />
+  ) : (
+    <span ref={placeholder} aria-hidden="true" />
+  );
+}
+
 function Histogram({ src }: { src: string }) {
   const plot = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -272,6 +317,8 @@ type StudioProps<T extends Asset> = {
   options: Options;
   setOptions: (s: Options) => void;
   page: number;
+  pageSize?: number;
+  setPageSize?: (size: number) => void;
   go: (next: number) => void;
   image: (item: T) => string | undefined;
   left: ReactNode;
@@ -306,8 +353,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
   const { items, page, selected, local, options, busy, ranked, library } = p;
   const only = !ranked && library.subset === "selected";
   const ordinal = (n: number) => p.ordinal?.(n) ?? n + 1;
-  const visible = take(items, page),
-    start = (page - 1) * 40;
+  const pageSize = p.pageSize ?? DEFAULT_PAGE_SIZE;
+  const visible = take(items, page, pageSize),
+    start = (page - 1) * pageSize;
   const [cursor, focus] = useState(0),
     [mode, view] = useState<Mode>("grid"),
     [side, left] = useState(true),
@@ -361,7 +409,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     pin(index);
     focus(reference);
     anchor.current = reference;
-    p.go(pageOf(reference));
+    p.go(pageOf(reference, pageSize));
   }
   function enterCompare() {
     if (busy) return;
@@ -377,7 +425,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (!pair) return;
     pin(pair[0]);
     focus(pair[1]);
-    p.go(pageOf(pair[1]));
+    p.go(pageOf(pair[1], pageSize));
     anchor.current = pair[1];
     change("compare");
   }
@@ -417,11 +465,20 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       return;
     }
     focus(n);
-    if (pageOf(n) !== page) p.go(pageOf(n));
+    const target = pageOf(n, pageSize);
+    if (target !== page) p.go(target);
   }
-  function change(next: Mode) {
+  function change(next: Mode, target = index) {
     if (next !== "compare") pin(-1);
     if (next !== "view" && next !== "compare") {
+      // Single and compare keep the paging of the view they were opened from.
+      const nextSize =
+        next === "grid" ? FLICKR_GRID_PAGE_SIZE : DEFAULT_PAGE_SIZE;
+      if (p.setPageSize && pageSize !== nextSize) {
+        focus(target);
+        p.setPageSize(nextSize);
+        p.go(pageOf(target, nextSize));
+      }
       last.current = next;
       expand(false);
     }
@@ -524,7 +581,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     focus(0);
     pop(null);
     magnify(1);
-    change("grid");
+    change("grid", 0);
   }, [p.scope]);
   useEffect(() => {
     const pos = index - start;
@@ -606,8 +663,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         arrowleft: -1,
         arrowdown: cols,
         arrowup: -cols,
-        pageup: -40,
-        pagedown: 40,
+        pageup: -pageSize,
+        pagedown: pageSize,
         home: -index,
         end: items.length - 1 - index,
       };
@@ -648,7 +705,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     ["view", "單張檢視 (E)", <Picture size={16} />],
     ["compare", "雙張比較 (C)", <Columns2 size={16} />],
   ];
-  const [navigatorOpen, setNavigatorOpen] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(true);
   const marks = (
     <>
       <Rating
@@ -1064,6 +1121,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   const n = start + k,
                     checked = !ranked && selected.has(it.id),
                     name = it.title || "未命名",
+                    src = p.image(it),
                     rating = options.stars[it.id] || 0;
                   return (
                     <article
@@ -1102,7 +1160,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             navigate(n);
                         }}
                       >
-                        <Thumb src={p.image(it)} name={name} />
+                        {!local &&
+                        mode === "grid" &&
+                        src?.startsWith("https://") ? (
+                          <GridThumb src={src} name={name} />
+                        ) : (
+                          <Thumb src={src} name={name} />
+                        )}
                         {it.video && (
                           <span className="video-label">▶ 影片</span>
                         )}
@@ -1216,8 +1280,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             <div className="rack">
               <Pages
                 page={page}
+                pageSize={pageSize}
                 count={items.length}
-                go={(v) => navigate((v - 1) * 40)}
+                go={(v) => navigate((v - 1) * pageSize)}
               />
               <span className="counter">
                 {item
@@ -1283,77 +1348,74 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         {showRight && (
           <aside className="inspector">
             <details
-              open={navigatorOpen}
-              onToggle={(e) => setNavigatorOpen(e.currentTarget.open)}
+              open={previewOpen}
+              onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
               className="fold"
             >
-              <summary>導覽預覽</summary>
-              <div className="inside">
-                {item ? (
-                  <>
-                    <button
-                      className={active ? "navigator picked" : "navigator"}
-                      data-media={item.video ? "video" : "photo"}
-                      title={item.video ? "在 Flickr 播放影片" : "切換單張檢視"}
-                      onClick={open}
-                    >
-                      <Thumb src={thumb} name={label} />
-                      {item.video && (
-                        <span className="video-label">▶ 在 Flickr 播放</span>
-                      )}
-                    </button>
-                    {local && thumb && <Histogram src={thumb} />}
-                    <div className="filename" title={label}>
-                      {label}
+              <summary>相片預覽</summary>
+              {previewOpen && (
+                <div className="inside photo-preview">
+                  {item ? (
+                    <>
+                      <button
+                        className={active ? "navigator picked" : "navigator"}
+                        data-media={item.video ? "video" : "photo"}
+                        title={
+                          item.video ? "在 Flickr 播放影片" : "切換單張檢視"
+                        }
+                        onClick={open}
+                      >
+                        <Thumb src={thumb} name={label} />
+                        {item.video && (
+                          <span className="video-label">▶ 在 Flickr 播放</span>
+                        )}
+                      </button>
+                      {local && thumb && <Histogram src={thumb} />}
+                      <div className="filename" title={label}>
+                        {label}
+                      </div>
+                      <dl>
+                        {item.album && (local || !p.memberships) && (
+                          <>
+                            <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
+                            <dd>{item.album}</dd>
+                          </>
+                        )}
+                        <dt>{item.fallback ? "修改時間" : "拍攝時間"}</dt>
+                        <dd>{d || "—"}</dd>
+                        {item.size != null && (
+                          <>
+                            <dt>檔案大小</dt>
+                            <dd>{sizes(item.size)}</dd>
+                          </>
+                        )}
+                        {item.uploaded && (
+                          <>
+                            <dt>上傳時間</dt>
+                            <dd>{item.uploaded}</dd>
+                          </>
+                        )}
+                        {!local && (
+                          <>
+                            <dt>Flickr ID</dt>
+                            <dd>{item.id}</dd>
+                          </>
+                        )}
+                      </dl>
+                      {p.memberships?.(item)}
+                      {!p.batchStrip && marks}
+                      {p.details?.(item, index)}
+                    </>
+                  ) : (
+                    <div className="vacant">
+                      <Picture size={26} strokeWidth={1.35} />
+                      <span>選取項目後預覽</span>
                     </div>
-                    {navigatorOpen && p.memberships?.(item)}
-                    {!p.batchStrip && marks}
-                  </>
-                ) : (
-                  <div className="vacant">
-                    <Picture size={26} strokeWidth={1.35} />
-                    <span>選取項目後預覽</span>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </details>
             {p.right}
-            {item && (
-              <details open className="fold">
-                <summary>相片資訊</summary>
-                <div className="inside">
-                  <dl>
-                    {item.album && (local || !p.memberships) && (
-                      <>
-                        <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
-                        <dd>{item.album}</dd>
-                      </>
-                    )}
-                    <dt>{item.fallback ? "修改時間" : "拍攝時間"}</dt>
-                    <dd>{d || "—"}</dd>
-                    {item.size != null && (
-                      <>
-                        <dt>檔案大小</dt>
-                        <dd>{sizes(item.size)}</dd>
-                      </>
-                    )}
-                    {item.uploaded && (
-                      <>
-                        <dt>上傳時間</dt>
-                        <dd>{item.uploaded}</dd>
-                      </>
-                    )}
-                    {!local && (
-                      <>
-                        <dt>Flickr ID</dt>
-                        <dd>{item.id}</dd>
-                      </>
-                    )}
-                  </dl>
-                  {p.details?.(item, index)}
-                </div>
-              </details>
-            )}
           </aside>
         )}
       </div>

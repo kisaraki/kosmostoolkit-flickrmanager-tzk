@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE_SIZE } from "./common";
 export type Asset = {
   video?: boolean;
   id: string | number;
@@ -52,7 +53,8 @@ export function assetOrder(
       return (a, b) => (b.size || 0) - (a.size || 0);
   }
 }
-export const pageOf = (i: number) => 1 + Math.floor(Math.max(0, i) / 40);
+export const pageOf = (i: number, size = DEFAULT_PAGE_SIZE) =>
+  1 + Math.floor(Math.max(0, i) / size);
 export function chooseIds<K extends Asset["id"]>(
   items: readonly { id: K }[],
   chosen: Set<K>,

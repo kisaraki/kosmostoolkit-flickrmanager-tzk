@@ -110,3 +110,28 @@ test("HELP directs shared commands to the strip and separates item navigation", 
   for (const stale of ["右欄相簿管理", "清空／清除選取", "主畫面的右鍵選單"])
     assert.equal(searchHelp(sections, stale).length, 0);
 });
+
+test("HELP puts focused media, metadata and album navigation in one preview", () => {
+  for (const term of [
+    "拍攝時間 上傳時間",
+    "Flickr ID",
+    "所屬相簿",
+    "收合 影片封面",
+  ]) {
+    const matches = searchHelp(sections, "相片預覽 " + term);
+    assert.ok(
+      matches.some((s) => s.title.startsWith("08 ")),
+      term,
+    );
+  }
+  for (const old of ["導覽預覽", "相片資訊"])
+    assert.equal(searchHelp(sections, old).length, 0);
+});
+
+test("HELP distinguishes grid, list and API pages", () => {
+  assert.ok(
+    searchHelp(sections, "縮圖 500 清單 40 影片").some((s) =>
+      s.title.startsWith("04 "),
+    ),
+  );
+});
