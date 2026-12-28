@@ -135,3 +135,12 @@ test("HELP distinguishes grid, list and API pages", () => {
     ),
   );
 });
+
+test("HELP covers separate move gates and pending reads", () => {
+  for (const term of [
+    "來源相簿 補查 100",
+    "目標核實 補查",
+    "多來源轉移 已接受 停止",
+  ])
+    assert.ok(searchHelp(sections, term).length, term);
+});

@@ -857,3 +857,49 @@ test("superseded checks cannot repopulate footer", async () => {
   await running;
   assert.equal(traces.at(-1), null);
 });
+
+test("move accepts every ID from a stable short target, but needs a complete source", async () => {
+  const p = indexed(34, "move");
+  const calls: string[] = [];
+  const { v, results, reads, waits } = create(
+    async () => photo(),
+    undefined,
+    async (album) => {
+      calls.push(album);
+      return album === "22" ? pageOf(p.remaining, 68) : pageOf(["99"]);
+    },
+  );
+  await v.add(p, "delayed");
+  assert.deepEqual(results, [{ ok: p.remaining, missing: [] }]);
+  assert.deepEqual(calls, ["22", "11"]);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(waits, []);
+});
+
+test("multi-source transfer rechecks just the pending source and keeps later confirmations", async () => {
+  const p = indexed(4, "move");
+  p.fromById = new Map([
+    ["1", "11"],
+    ["2", "11"],
+    ["3", "33"],
+    ["4", "33"],
+  ]);
+  const fresh: string[] = [];
+  const { v, results, history } = create(
+    async () => photo(),
+    undefined,
+    undefined,
+    async (id) => {
+      fresh.push(id);
+      return ["22", "55"];
+    },
+  );
+  await v.add(
+    resumeRemoval(p, { attempted: ["1", "2"], confirmed: ["3", "4"] }),
+    "Flickr 已接受解除，尚未核實。相簿分頁筆數不符。",
+  );
+  assert.deepEqual(fresh, ["1", "2"]);
+  assert.equal(results[0].ok.length, 4);
+  assert.equal(results[0].missing.length, 0);
+  assert.ok(history.at(-1)?.success);
+});

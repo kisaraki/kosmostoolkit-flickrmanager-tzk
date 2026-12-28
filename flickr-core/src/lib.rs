@@ -39,7 +39,7 @@ fn missing_additions(
     if pages.max(1) >= hint.min(ids.len()) as u64 {
         return Ok(ids.to_vec());
     }
-    scan_members(ids, Check::Present, read)
+    scan_members(ids, Check::Overlap, read)
 }
 pub struct Api {
     http: Client,
@@ -617,10 +617,11 @@ impl Api {
         verify_members(ids, check, self.member_reader(album, albums, stage, report))
     }
 
-    // Only explicit detach operations may narrow the user-approved batch.
-    // A transfer still requires the full source and destination checks.
-    pub fn removal_exclusions(
+    // A move must prove every selected ID, including any missing from a
+    // stale tail. Only an explicit detach can narrow the approved batch.
+    pub fn source_exclusions(
         &mut self,
+        moving: bool,
         album: &str,
         ids: &[String],
         albums: &[Album],
@@ -635,7 +636,7 @@ impl Api {
         } else {
             let pages = scan_members(
                 ids,
-                Check::RemovalSource,
+                Check::Source,
                 self.member_reader(album, albums, stage, report),
             );
             resolve_auto_source(pages, source, ids, || {
@@ -645,6 +646,9 @@ impl Api {
                 self.albums()
             })?
         };
+        if moving && unresolved.len() > 100 {
+            return Err(format!("來源清單仍有 {} 筆缺少歸屬證明，超過自動補查上限 100 筆。請先同步來源或縮小選片範圍。",unresolved.len()));
+        }
         if !unresolved.is_empty() && used()? + unresolved.len() > 3000 {
             return Err(format!(
                 "本小時請求額度不足，仍需核對 {} 筆來源。",
@@ -699,11 +703,12 @@ impl Api {
         report: &dyn Fn(AlbumProgress),
     ) -> Result<()> {
         let start = self.calls;
-        let check = if present {
-            Check::Target
-        } else {
-            Check::Absent
-        };
+        let target_pages = present
+            && !albums
+                .iter()
+                .find(|a| a.id == album)
+                .is_some_and(|a| prefer_contexts(a, ids.len()));
+        let mut supplemented = false;
         confirm_read(present, |delay| {
             if delay > 0 {
                 match used() {
@@ -720,7 +725,42 @@ impl Api {
                 });
                 std::thread::sleep(std::time::Duration::from_millis(u64::from(delay)));
             }
-            let result = self.read_members(album, ids, check, albums, stage, report);
+            let result = if target_pages {
+                // A slow page may lag behind getAllContexts. Only supplement
+                // unresolved IDs, once, inside the original write gate.
+                let before = self.calls;
+                let scan = scan_members(
+                    ids,
+                    Check::Target,
+                    self.member_reader(album, albums, stage, report),
+                );
+                scan.and_then(|missing| {
+                    use unfiled::Reader;
+                    let cost = self.calls - before;
+                    let spent = self.calls - start;
+                    let can_probe = !supplemented
+                        && (delay > 0
+                            || cost.saturating_add(spent) > TARGET_READ_LIMIT
+                            || missing.len() <= cost as usize);
+                    let budget = TARGET_READ_LIMIT.saturating_sub(spent) as usize;
+                    let limit = if can_probe && !missing.is_empty() && missing.len() <= budget {
+                        supplemented = true;
+                        budget.min(2899usize.saturating_sub(used()?))
+                    } else {
+                        0
+                    };
+                    verify_target_remainder(album, &missing, limit, |i, id| {
+                        report(AlbumProgress::step(format!(
+                            "正在補查目標歸屬 · 第 {} / {} 筆，不重送加入",
+                            i + 1,
+                            missing.len()
+                        )));
+                        self.sets(id)
+                    })
+                })
+            } else {
+                self.check_members(album, ids, present, albums, stage, report)
+            };
             (result, self.calls - start)
         })
     }
@@ -815,6 +855,25 @@ impl AlbumProgress {
     }
 }
 
+const TARGET_READ_LIMIT: u32 = 20;
+
+fn verify_target_remainder(
+    album: &str,
+    missing: &[String],
+    budget: usize,
+    mut read: impl FnMut(usize, &str) -> Result<Vec<String>>,
+) -> Result<()> {
+    if missing.len() > budget {
+        return Err(format!("目標仍有 {} 筆未查到。", missing.len()));
+    }
+    for (i, id) in missing.iter().enumerate() {
+        if !read(i, id)?.iter().any(|a| a == album) {
+            return Err(format!("目標仍有選片未查到，項目 {id} 尚未列在目標相簿。"));
+        }
+    }
+    Ok(())
+}
+
 // Keep the destination gate inside the original operation. Only repeat reads:
 // after this function returns an error the background queue cannot remove a source.
 fn confirm_read(target: bool, mut read: impl FnMut(u32) -> (Result<()>, u32)) -> Result<()> {
@@ -840,7 +899,7 @@ fn confirm_read(target: bool, mut read: impl FnMut(u32) -> (Result<()>, u32)) ->
                 reason.starts_with("來源仍列出")
             };
         let affordable = if target {
-            calls.saturating_add(cost) <= 20
+            calls.saturating_add(cost) <= TARGET_READ_LIMIT
         } else {
             calls < 4
         };
@@ -920,9 +979,10 @@ fn excluded_from_source(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
     Present,
+    Overlap,
     Target,
     Absent,
-    RemovalSource,
+    Source,
 }
 
 fn verify_members(
@@ -974,30 +1034,21 @@ fn scan_members(
                 return Err("相簿分頁有重複項目。".into());
             }
         }
-        // Immediately after an add Flickr can return the new IDs with the
-        // old total. Only a complete set of positive, unique ID matches on
-        // the target proves success. Never use this exception for removal.
-        if check == Check::Target
-            && pending.is_empty()
-            && full_prefix
-            && page == p.pages
-            && length <= 500
-            && p.total > 0
-            && seen.len() as u64 > p.total
-        {
-            return Ok(Vec::new());
-        }
-        // A stable, short final page still proves membership for IDs we saw.
-        // Never treat missing IDs as absent, or loosen a transfer or post-write gate.
-        let short_source = check == Check::RemovalSource
-            && full_prefix
+        // Stable pages can prove the presence of an ID even while Flickr's
+        // total lags. Missing IDs must still pass an independent check.
+        let drift =
+            seen.len() as u64 > p.total || (page >= p.pages && seen.len() as u64 != p.total);
+        let usable = full_prefix
             && page == p.pages
             && (1..=500).contains(&length)
-            && (seen.len() as u64) < p.total;
-        if length > 500
-            || seen.len() as u64 > p.total
-            || (page >= p.pages && seen.len() as u64 != p.total && !short_source)
-        {
+            && p.total > 0
+            && match check {
+                Check::Source | Check::Target => true,
+                // Overlap must never turn a partial page into a list of writes.
+                Check::Overlap => pending.is_empty(),
+                Check::Absent | Check::Present => false,
+            };
+        if length > 500 || (drift && !usable) {
             return Err(format!(
                 "相簿分頁筆數不符。第 {page} 頁累計 {} 筆，Flickr 回報共 {} 筆。",
                 seen.len(),
@@ -1048,6 +1099,18 @@ fn validate(mode: &str, from: &str, to: &str, ids: &[String]) -> Result<()> {
     }
     Ok(())
 }
+// Only the post-acknowledgement read can produce this marker. A timeout,
+// quota failure, authentication error or failed write must stop dispatch.
+const ACCEPTED_DETACH: &str = "Flickr 已接受解除，尚未核實。";
+pub fn awaiting_source_read(error: &str) -> bool {
+    error.strip_prefix(ACCEPTED_DETACH).is_some_and(|reason| {
+        reason.starts_with("來源仍列出")
+            || reason.starts_with("相簿分頁筆數不符")
+            || reason.starts_with("照片分頁不完整")
+            || reason.starts_with(ALBUM_UNAVAILABLE)
+            || (reason.starts_with("照片 ") && reason.contains("的相簿歸屬與預期不符。"))
+    })
+}
 fn perform(
     mode: &str,
     ids: &[String],
@@ -1066,8 +1129,7 @@ fn perform(
             send(Step::Remove, part)
                 .map_err(|e| format!("已收到 {} 張解除的回應。{e}", i * REMOVE_BATCH))?;
         }
-        send(Step::Source, ids)
-            .map_err(|e| format!("Flickr 已接受解除，尚未核實。{e} 未重送變更。"))?;
+        send(Step::Source, ids).map_err(|e| format!("{ACCEPTED_DETACH}{e} 未重送變更。"))?;
     }
     Ok(ids.len())
 }
@@ -1454,6 +1516,105 @@ mod tests {
         }
     }
     #[test]
+    fn move_drift_keeps_positive_ids_but_never_proves_absence() {
+        let ids: Vec<_> = (501..=534).map(|n| n.to_string()).collect();
+        let read = |page: u64| {
+            Ok(unfiled::Page {
+                photos: vec![],
+                videos: ((page - 1) * 500 + 1..=(page * 500).min(534))
+                    .map(|i| i.to_string())
+                    .collect(),
+                pages: 2,
+                total: 568,
+            })
+        };
+        assert!(verify_members(&ids, Check::Target, read).is_ok());
+        assert!(verify_members(&["535".into()], Check::Absent, read).is_err());
+        assert!(verify_members(&["535".into()], Check::Target, read).is_err());
+        assert!(missing_additions(&ids, ids.len(), 2, read)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn supplement_only_the_missing_ids_before_any_detach() {
+        let ids = vec!["1".to_owned(), "2".to_owned(), "3".to_owned()];
+        let missing = scan_members(&ids, Check::Target, |_| {
+            Ok(unfiled::Page {
+                photos: vec![],
+                videos: vec!["1".into(), "3".into()],
+                pages: 1,
+                total: 3,
+            })
+        })
+        .unwrap();
+        assert_eq!(missing, ["2"]);
+        for result in [
+            Ok(vec!["22".to_string()]),
+            Ok(vec!["11".to_string()]),
+            Err("HTTP 429".into()),
+        ] {
+            let mut actions = vec![];
+            let ok = perform("move", &ids, |step, _| {
+                actions.push(step);
+                if step == Step::Target {
+                    return verify_target_remainder("22", &missing, 1, |_, id| {
+                        assert_eq!(id, "2");
+                        result.clone()
+                    });
+                }
+                Ok(())
+            });
+            let expected = matches!(result,Ok(ref sets) if sets[0]=="22");
+            assert_eq!(ok.is_ok(), expected);
+            assert_eq!(actions.contains(&Step::Remove), expected);
+            assert_eq!(actions.iter().filter(|s| **s == Step::Add).count(), 3);
+        }
+        assert!(verify_target_remainder("22", &missing, 0, |_, _| panic!("no quota")).is_err());
+        assert!(verify_target_remainder("22", &[], 0, |_, _| panic!("nothing missing")).is_ok());
+    }
+    #[test]
+    fn move_source_and_target_can_have_stale_totals_in_either_direction() {
+        for total in [1, 5] {
+            let read = |_| {
+                Ok(unfiled::Page {
+                    photos: vec![],
+                    videos: vec!["7".into(), "8".into()],
+                    pages: 1,
+                    total,
+                })
+            };
+            for check in [Check::Source, Check::Target] {
+                assert!(verify_members(&["7".into(), "8".into()], check, read).is_ok());
+                assert!(verify_members(&["7".into(), "9".into()], check, read).is_err());
+            }
+            assert!(verify_members(&["9".into()], Check::Absent, read).is_err());
+        }
+    }
+    #[test]
+    fn only_pending_reads_after_accepted_detaches_can_defer() {
+        for (failure, reason, expected) in [
+            (Step::Source, "來源仍列出項目 7。", true),
+            (Step::Source, "相簿分頁筆數不符。", true),
+            (Step::Source, ALBUM_UNAVAILABLE, true),
+            (Step::Source, "HTTP 429", false),
+            (Step::Source, "請重新連線並確認授權範圍。", false),
+            (Step::Source, "相簿分頁有重複項目。", false),
+            (Step::Remove, "相簿分頁筆數不符。", false),
+            (Step::Remove, "timeout", false),
+        ] {
+            let err = perform("remove", &["7".into()], |step, _| {
+                if step == failure {
+                    Err(reason.into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+            assert_eq!(awaiting_source_read(&err), expected, "{err}");
+        }
+    }
+    #[test]
     fn stale_target_stops_move() {
         let mut actions = vec![];
         assert!(perform("move", &["7".into()], |a, _| {
@@ -1481,7 +1642,7 @@ mod tests {
         };
         let ids: Vec<_> = (5110..=5209).map(|n| n.to_string()).collect();
         let mut calls = 0;
-        let pending = scan_members(&ids, Check::RemovalSource, |page| {
+        let pending = scan_members(&ids, Check::Source, |page| {
             calls += 1;
             read(page)
         })
@@ -1490,9 +1651,10 @@ mod tests {
         assert_eq!(calls, 11);
         assert!(verify_members(&["5210".into()], Check::Absent, read).is_err());
         assert!(verify_members(&ids, Check::Present, read).is_err());
+        assert!(verify_members(&ids, Check::Target, read).is_ok());
         let mut ids = ids;
         ids.extend(["5210".into(), "5211".into()]);
-        let pending = scan_members(&ids, Check::RemovalSource, read).unwrap();
+        let pending = scan_members(&ids, Check::Source, read).unwrap();
         assert_eq!(pending, ["5210", "5211"]);
         let skipped = excluded_from_source("11", &pending, |_, id| {
             Ok(if id == "5210" {
@@ -1508,7 +1670,7 @@ mod tests {
     #[test]
     fn short_source_rejects_duplicate_unstable_or_incomplete_prefix() {
         for failure in ["duplicate", "drift", "prefix", "oversize"] {
-            let result = scan_members(&["501".into()], Check::RemovalSource, |page| {
+            let result = scan_members(&["501".into()], Check::Source, |page| {
                 let mut videos: Vec<_> = if page == 1 {
                     (1..=500).map(|n| n.to_string()).collect()
                 } else {

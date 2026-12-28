@@ -77,6 +77,8 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
 | 53 筆符合解除來源、202 筆不符合 | 顯示兩個數字，只送出 53 筆，其餘留在作業區 | [removal](../src/removal.test.ts)、[命令測試](../src-tauri/src/main.rs) |
 | 100 筆有 80 筆即時確認已在目標，或轉移目標未核實 | 前者只寫入 20 筆且核對完整選片，後者不解除來源 | [核心批次測試](../flickr-core/src/lib.rs) |
+| 轉移 34 筆，實收 534 筆、回報 568 筆，或僅缺一筆 | 已明確出現的 ID 可作為歸屬證明，缺少的 ID 未核實前不可解除來源，短頁不能證明已解除 | [核心批次測試](../flickr-core/src/lib.rs) |
+| 跨來源轉移，第一組解除已接受但仍待核實 | 其餘已授權來源各送一次，只補查待確認組。寫入逾時或限流停止派送 | [收據](../src-tauri/src/main.rs)和[背景核實](../src/albumVerifier.test.ts) |
 | 轉移 34 筆，目標列出 132 筆但總數仍為 98 筆 | 已找到全部選片才接續解除，缺任一筆或出現重複 ID 時不能放行。新建目標包含封面 | [目標核實](../flickr-core/src/lib.rs) |
 | 來源只列出 1,730 筆，總數仍為 1,764 筆 | 差額不能證明解除。等待後重讀，只有未確認的項目需補查。登出或新操作可使舊結果失效 | [背景重查](../src/albumVerifier.test.ts) |
 | 相簿分頁缺失、總數變動、API 額度不足 | 保留已核實與未送出清單，有限次重查後停止，沒有重播寫入 | [albumVerifier](../src/albumVerifier.test.ts)、[quota](../flickr-core/src/quota.rs) |

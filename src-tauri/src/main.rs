@@ -329,6 +329,8 @@ fn validate_sources(
 struct RemovalProgress {
     confirmed: Vec<String>,
     attempted: Vec<String>,
+    #[serde(skip)]
+    pending_read: Option<String>,
 }
 impl RemovalProgress {
     fn run(
@@ -351,6 +353,34 @@ impl RemovalProgress {
         self.confirmed.extend_from_slice(ids);
         Ok(())
     }
+
+    // A delayed read on one source must not strand the other approved
+    // groups after a successful target gate. Never replay a dispatched ID.
+    fn move_group(&mut self, result: Result<()>) -> Result<bool> {
+        match result {
+            Ok(()) => Ok(true),
+            Err(error) if flickr_core::awaiting_source_read(&error) => {
+                self.pending_read.get_or_insert(error);
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn check_source_selection(
+    mode: &str,
+    excluded: HashSet<String>,
+    skipped: &mut HashSet<String>,
+) -> Result<()> {
+    if mode == "move" && !excluded.is_empty() {
+        return Err(format!(
+            "有 {} 筆選片不在指定來源，整批尚未轉移。請檢查來源相簿及作業區選片。",
+            excluded.len()
+        ));
+    }
+    skipped.extend(excluded);
+    Ok(())
 }
 
 fn narrow_removal(
@@ -402,12 +432,9 @@ async fn apply_batch(
                 };
                 for (from, part) in &origins {
                     let api = lib.api()?;
-                    let result = if mode == "remove" {
-                        api.removal_exclusions(from, part, &index, report)
-                            .map(|excluded| skipped.extend(excluded))
-                    } else {
-                        api.check_members(from, part, true, &index, "正在檢查來源相簿", report)
-                    };
+                    let result = api
+                        .source_exclusions(mode == "move", from, part, &index, report)
+                        .and_then(|excluded| check_source_selection(&mode, excluded, &mut skipped));
                     result.map_err(|e| {
                         format!(
                             "來源未核實，尚未變更。來源相簿 {from} · {}",
@@ -461,17 +488,24 @@ async fn apply_batch(
                         created: None,
                         writing: false,
                     });
-                    removal.run(part, report, |progress| {
+                    let result = removal.run(part, report, |progress| {
                         lib.api()?
                             .change("remove", from, "", part, &index, progress)
-                    })?;
+                    });
+                    if mode == "move" {
+                        if !removal.move_group(result)? {
+                            continue;
+                        }
+                    } else {
+                        result?;
+                    }
                     if *from == lib.source {
                         for id in part {
                             lib.ids.remove(id);
                         }
                     }
                 }
-                Ok(())
+                removal.pending_read.take().map_or(Ok(()), Err)
             },
         )?;
         receipt.existing = existing;
@@ -748,6 +782,16 @@ mod basket_tests {
         assert_eq!(after.error.as_deref(), Some("delayed"));
     }
     #[test]
+    fn move_never_silently_narrows_a_mixed_selection() {
+        let excluded = HashSet::from(["1".to_string()]);
+        let mut skipped = HashSet::new();
+        assert!(check_source_selection("move", excluded.clone(), &mut skipped).is_err());
+        assert!(skipped.is_empty());
+        check_source_selection("move", HashSet::new(), &mut skipped).unwrap();
+        check_source_selection("remove", excluded.clone(), &mut skipped).unwrap();
+        assert_eq!(skipped, excluded);
+    }
+    #[test]
     fn removal_only_dispatches_live_sources_and_never_an_empty_batch() {
         let mut groups = vec![
             ("a".into(), vec!["1".into(), "2".into()]),
@@ -756,6 +800,33 @@ mod basket_tests {
         narrow_removal(&mut groups, &HashSet::from(["1".into(), "3".into()])).unwrap();
         assert_eq!(groups, vec![("a".to_string(), vec!["2".to_string()])]);
         assert!(narrow_removal(&mut groups, &HashSet::from(["2".into()])).is_err());
+    }
+    #[test]
+    fn a_slow_first_source_keeps_its_receipt_while_the_second_completes() {
+        let mut progress = RemovalProgress::default();
+        let mut sent = vec![];
+        for id in ["1", "2"] {
+            let result = progress.run(&[id.to_owned()], &|_| {}, |report| {
+                sent.push(id);
+                report(AlbumProgress {
+                    text: "remove".into(),
+                    created: None,
+                    writing: true,
+                    retry: false,
+                });
+                if id == "1" {
+                    Err("Flickr 已接受解除，尚未核實。相簿分頁筆數不符。".into())
+                } else {
+                    Ok(1)
+                }
+            });
+            assert_eq!(progress.move_group(result).unwrap(), id == "2");
+        }
+        assert_eq!(sent, ["1", "2"]);
+        assert_eq!(progress.confirmed, ["2"]);
+        assert_eq!(progress.attempted, ["1"]);
+        assert!(progress.pending_read.is_some());
+        assert!(progress.move_group(Err("timeout".into())).is_err());
     }
     #[test]
     fn failed_removal_records_only_dispatched_ids() {

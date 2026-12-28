@@ -97,7 +97,7 @@ export async function verifyPages(
         seen.add(id);
         wanted.delete(id);
       }
-      // Flickr can list the newly added IDs before updating the total.
+      // Flickr can return a stale total in either direction.
       // Only the target can be proven from positive matches alone.
       if (
         positive &&
@@ -105,7 +105,8 @@ export async function verifyPages(
         fullPrefix &&
         page === row.pages &&
         total > 0 &&
-        seen.size > total
+        entries.length > 0 &&
+        seen.size !== total
       )
         break;
       fullPrefix &&= entries.length === 500;
