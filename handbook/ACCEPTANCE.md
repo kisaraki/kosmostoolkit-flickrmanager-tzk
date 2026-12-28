@@ -82,6 +82,7 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 轉移 34 筆，目標列出 132 筆但總數仍為 98 筆 | 已找到全部選片才接續解除，缺任一筆或出現重複 ID 時不能放行。新建目標包含封面 | [目標核實](../flickr-core/src/lib.rs) |
 | 來源只列出 1,730 筆，總數仍為 1,764 筆 | 差額不能證明解除。等待後重讀，只有未確認的項目需補查。登出或新操作可使舊結果失效 | [背景重查](../src/albumVerifier.test.ts) |
 | 相簿分頁缺失、總數變動、API 額度不足 | 保留已核實與未送出清單，有限次重查後停止，沒有重播寫入 | [albumVerifier](../src/albumVerifier.test.ts)、[quota](../flickr-core/src/quota.rs) |
+| 跨機更新待處理照片 | 模擬另一台新增無相簿項目、建立相簿、等量替換成員。檢查切回視窗後的清單、手動重新整理、取消切換、離線保留及筆數失效。確認不傳送本機待刪除標記或重送變更 | [圖庫索引](../src/libraryIndex.test.ts) · [歸屬快取](../src/membershipIndex.test.ts) |
 | 側欄即時筆數 | 轉移含重疊的照片與影片、分段核實、舊清單晚到、移入待刪除相簿及復原後，核對兩處自動上傳、待處理及圖庫總數。確認沒有新增計數用的 Flickr 請求 | [側欄計數](../src/sidebarCounts.test.ts) |
 | 大圖庫切回、每週工作接續、一般相簿異動 | 暖快取不重抓完整圖庫，失效項目重新查詢。分別計算 REST、縮圖、寫入次數 | [libraryIndex](../src/libraryIndex.test.ts)、[weekly](../src/weekly.test.ts)、[分類](../flickr-core/src/unfiled/tests.rs) |
 | 模擬昨日移入 3 筆或 70 筆，同日重啟與跨帳號 | 無異常且有刪除權限時分別最多清理 3、50 筆。當日不補入下一批，不跨帳號。原始版本已改則停止相關刪除 | [trash](../flickr-core/src/trash.rs) |

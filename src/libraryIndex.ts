@@ -85,6 +85,17 @@ class IncompleteAlbum extends PaginationDrift {}
 const dayBudget = Symbol("daily search would exceed album cost");
 const retryDelays = [2500, 8000, 20000];
 const age = 120_000;
+const virtualAge = 30_000;
+type Head = [number, string[]];
+function sameHead(before: Head | undefined, [total, ids]: Head) {
+  return (
+    !!before &&
+    total === before[0] &&
+    ids.length === Math.min(total, 500) &&
+    ids.length === before[1].length &&
+    ids.every((id, i) => id === before[1][i])
+  );
+}
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -110,6 +121,7 @@ export class LibraryIndex {
   private paused = false;
   private cache = new Map<string, { view: Frame; time: number }>();
   private current = emptyFrame();
+  private virtualHead?: Head;
   private albums: Album[] = [];
   private needList = false;
   private catalogRevision = 0;
@@ -135,12 +147,14 @@ export class LibraryIndex {
   constructor(private host: Host) {}
   private cancel() {
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.epoch++;
     this.paused = false;
   }
   close() {
     this.cancel();
     this.cache.clear();
+    this.virtualHead = undefined;
     this.forceLive = false;
     this.current = emptyFrame();
     this.albums = [];
@@ -228,7 +242,10 @@ export class LibraryIndex {
       this.needList = true;
       this.full = false;
     }
-    if (src === unfiled && this.full) this.needList = true;
+    if (src === unfiled && (!hit || Date.now() - hit.time >= virtualAge)) {
+      this.needList = true;
+      if (hit) this.full = false;
+    }
     if (this.full || this.needList) this.schedule(80);
     else this.host.status(null);
   }
@@ -238,9 +255,15 @@ export class LibraryIndex {
       !this.stopped &&
       !this.paused &&
       !this.timer &&
-      Date.now() - this.synced >= age
-    )
-      this.sync(days);
+      Date.now() - this.synced >=
+        (this.current.src === unfiled ? virtualAge : age)
+    ) {
+      if (this.current.src === unfiled && this.current.scan) {
+        // Check for cross-device changes without replaying the account scan.
+        this.needList = true;
+        this.schedule(100);
+      } else this.sync(days);
+    }
   }
   sync(days: string[], full = false) {
     if (this.timer && !this.stopped && !this.paused) return;
@@ -249,6 +272,7 @@ export class LibraryIndex {
     this.full ||=
       this.deferred ||
       full ||
+      this.current.src === unfiled ||
       !this.synced ||
       (!this.current.scan && !this.current.gap && this.current.pages <= 1);
     for (const d of days) this.days.add(d);
@@ -309,7 +333,6 @@ export class LibraryIndex {
       // view intact and let an explicit sync (or a new edit) resume work.
       if (affected.has(this.current.src) && this.synced) {
         this.cancel();
-        this.timer = undefined;
         this.full = false;
         this.deferred = this.stopped = true;
         this.host.status({
@@ -575,6 +598,7 @@ export class LibraryIndex {
       return result;
     };
     let matchedProjection = false;
+    let checkedHead: Head | undefined;
     if (this.needList) {
       let stamp: number, list: Album[];
       // A membership edit can arrive while this call waits for the
@@ -601,7 +625,7 @@ export class LibraryIndex {
           (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
         ) {
           changed = true;
-          if (a.id === src) currentChanged = true;
+          if (a.id === src && b) currentChanged = true;
           this.cache.delete(a.id);
         }
       }
@@ -657,8 +681,24 @@ export class LibraryIndex {
         // A persistent stale catalogue should get one actual listing,
         // not send the user back through the same catalogue retry loop.
         if (!countsMatch && !gap) this.full = true;
+        // A remote edit may replace IDs while keeping both media counts.
+        // A date search cannot add or remove membership.
+        if (currentChanged && !this.changedAt && !this.overlays.size)
+          this.full = true;
       }
-      if (special && changed && !this.changedAt) this.full = true;
+      if (special && !this.changedAt && !this.full) {
+        if (changed) this.full = true;
+        else {
+          // A new unassigned upload changes no photoset. Only compare the
+          // account head; it never authorizes an ID or sets membership.
+          checkedHead = await read<Head>("index_head");
+          valid();
+          if (!sameHead(this.virtualHead, checkedHead)) {
+            this.full = true;
+            this.cache.delete("");
+          }
+        }
+      }
       if (!src && !this.full && !this.changedAt) {
         const [count, top] = await read<[number, string[]]>("index_head");
         valid();
@@ -768,6 +808,12 @@ export class LibraryIndex {
         : await host.scanCheckpoints?.(this.albums);
       valid();
       const byId = new Map(this.albums.map((a) => [a.id, a]));
+      const account = this.cache.get("")?.view;
+      const baseline: Head | undefined =
+        checkedHead ??
+        (account
+          ? [account.total, account.photos.slice(0, 500).map((p) => p.id)]
+          : this.virtualHead);
       for (;;) {
         const { completed, ...report } = await read<ScanReport>(
           "unfiled_step",
@@ -797,6 +843,12 @@ export class LibraryIndex {
               .map(keepPreview),
           );
           valid();
+          this.virtualHead = baseline;
+          if (
+            checkedHead &&
+            checkedHead[1].length === Math.min(500, checkedHead[0])
+          )
+            host.listed?.("", checkedHead[0]);
           host.listed?.(src, photos.length, photos);
           this.display(
             {
@@ -917,6 +969,16 @@ export class LibraryIndex {
                   photos.length -
                   (seen.size - videoCount),
               );
+          if (
+            !src &&
+            done &&
+            this.cache.has(unfiled) &&
+            !sameHead(this.virtualHead, [
+              actual,
+              photos.slice(0, 500).map((p) => p.id),
+            ])
+          )
+            this.cache.delete(unfiled);
           if (!gap && (done || (!src && page === 1)))
             host.listed?.(src, actual, done ? photos : undefined);
           this.display(

@@ -19,6 +19,7 @@ import {
   restorePreviews,
   setCacheAccount,
   rememberCatalog,
+  reconcileUnfiled,
   rememberAlbum,
   scanCheckpoints,
   commitMemberships,
@@ -573,8 +574,10 @@ function Library() {
             counts.inventory(total);
             if (rows) counts.fromCache(rows, freshSets);
           } else if (rows) {
-            if (id === unfiled) counts.unfiled(rows);
-            else counts.listed(id, rows);
+            if (id === unfiled) {
+              reconcileUnfiled(rows);
+              counts.unfiled(rows);
+            } else counts.listed(id, rows);
           }
           recount();
         },
@@ -654,11 +657,14 @@ function Library() {
       if (!lock.current && !verifier.active) index.onFocus(scope.current);
     };
     window.addEventListener("focus", focus);
-    const interval = window.setInterval(() => {
+    const visible = () => {
       if (document.visibilityState === "visible") focus();
-    }, 300000);
+    };
+    document.addEventListener("visibilitychange", visible);
+    const interval = window.setInterval(visible, 300000);
     return () => {
       window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", visible);
       window.clearInterval(interval);
     };
   }, [session, index, verifier, inTrash]);
@@ -684,7 +690,8 @@ function Library() {
       }
     }
     if (id === src && (scanning || loaded)) {
-      index.onFocus(scope.current);
+      if (id === unfiled && !scanning) index.sync([]);
+      else index.onFocus(scope.current);
       return;
     }
     reset();
@@ -1171,7 +1178,7 @@ function Library() {
     );
   const syncButton = syncCommand(
     activity,
-    !groups.length ? "list" : day === ALL ? "page" : "day",
+    special || !groups.length ? "list" : day === ALL ? "page" : "day",
     !!verification?.retry,
   );
   const minReads =
@@ -1336,14 +1343,14 @@ function Library() {
               className={"nav virtual-album " + (special ? "current" : "")}
               disabled={!session || !!busy}
               onClick={() => load(unfiled)}
-              title="完全沒有相簿，或只屬於「自動上傳」。顯示待統計時，開啟此項即可核對數量。"
+              title="完全沒有相簿，或只屬於「自動上傳」。開啟後再按一次，可立即核對其他電腦在 Flickr 的變更。"
             >
               <FolderMinus size={16} />
               <span>待處理照片</span>
               <small>{numberLabel(nav.pending)}</small>
             </button>
             <button
-              title="只在本機隱藏。右鍵可清空並永久刪除全部項目"
+              title="待刪除標記只在本機生效，各台電腦分別清理。右鍵可清空並永久刪除全部項目"
               className={"nav virtual-album " + (inTrash ? "current" : "")}
               disabled={!session || !!busy}
               onClick={() => load(TRASH)}
@@ -1429,7 +1436,7 @@ function Library() {
                       e.preventDefault();
                       editDraft(a);
                     }}
-                    title="本機空相簿 · 加入作業區照片後可同步"
+                    title="本機空相簿 · 加入第一筆媒體並建立 Flickr 相簿後，其他電腦才看得到"
                   >
                     <Folder size={15} />
                     <span>{a.title}</span>
@@ -1708,7 +1715,9 @@ function Library() {
                       ? "開啟索引維護，確認後才會完整重建"
                       : syncButton.retry
                         ? "重讀目前清單，不會重送變更"
-                        : "立即檢查 Flickr 上的變動，平時自動同步";
+                        : special
+                          ? "重查 Flickr 待處理清單，包含其他裝置新增或變更歸屬的項目"
+                          : "立即檢查 Flickr 上的變動，平時自動同步";
                     return (
                       <button
                         key={kind}

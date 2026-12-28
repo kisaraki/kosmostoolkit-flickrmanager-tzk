@@ -91,3 +91,28 @@ test("full listings settle only their own external change hints and retain unver
   assert.deepEqual(m.photos.get("1")?.ids, ["C"]);
   assert.equal(m.photos.get("1")?.staleAlbums?.length, 0);
 });
+
+test("pending refresh invalidates stale empty and auto-only cache hits, without guessing new memberships", () => {
+  const m = setup();
+  m.received("2", ["B"]);
+  m.received("4", ["B"]);
+  m.received("5", []);
+  m.received("6", ["B"]);
+  m.received("7", ["A"]);
+  m.pending.set("3", Promise.resolve([]));
+  const rows = [
+    { id: "1", album: "完全無相簿" },
+    { id: "4", album: "僅自動上傳" },
+    { id: "5", album: "完全無相簿" },
+    { id: "6", album: "完全無相簿" },
+  ];
+  assert.deepEqual(
+    m.reconcileUnfiled(rows, new Set(["B"])),
+    new Set(["1", "2", "3", "6"]),
+  );
+  assert.equal(m.pending.has("3"), false);
+  assert.deepEqual(m.photos.get("1")?.ids, ["A", "C"]);
+  assert.equal(m.photos.get("3")?.uncertain, true);
+  assert.equal(m.photos.get("7")?.uncertain, undefined);
+  assert.equal(m.reconcileUnfiled(rows, new Set(["B"])).size, 0);
+});

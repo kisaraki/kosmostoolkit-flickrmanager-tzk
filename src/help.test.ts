@@ -68,6 +68,8 @@ test("HELP covers local trash, automatic deletion and recovery", () => {
     "每日清理 50 不足",
     "清空待刪除相簿 永久刪除",
     "移入待刪除相簿 手機",
+    "跨機同步 本機空相簿 原機復原",
+    "待處理照片 重新整理 其他日期",
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });

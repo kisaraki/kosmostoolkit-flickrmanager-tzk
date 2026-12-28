@@ -158,3 +158,13 @@ test("deleted shared items, restored memberships and changed album names are cou
   assert.equal(s.view([]).pending, undefined);
   assert.equal(s.view([]).albums[0].title, "改名");
 });
+
+test("a new album on the other machine invalidates a cached pending set, even if every item had a fresh empty membership", () => {
+  const s = setup();
+  s.catalog([a, b, { ...b, id: "44", count: 1, updated: 7 }]);
+  assert.equal(s.view([]).pending, undefined);
+  s.fromCache(photos, (id) => (id === "1" ? ["11", "22"] : ["11"]));
+  assert.equal(s.view([]).pending, undefined);
+  s.unfiled(photos.slice(2));
+  assert.equal(s.view([]).pending, 1);
+});

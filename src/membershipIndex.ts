@@ -74,6 +74,31 @@ export class MembershipIndex {
     return affected;
   }
 
+  // A completed virtual list detects external changes to *negative* cache
+  // entries too. Absence is never evidence of which album a photo joined.
+  reconcileUnfiled(
+    rows: { id: string; album?: string }[],
+    automatic: Set<string>,
+  ) {
+    const pending = new Map(rows.map((p) => [p.id, p.album]));
+    const stale = new Set<string>();
+    for (const [id, row] of this.photos) {
+      if (row.uncertain) continue;
+      const expected = row.ids.every((a) => automatic.has(a));
+      const kind = pending.get(id);
+      if (
+        pending.has(id) === expected &&
+        !(kind === "完全無相簿" && row.ids.length) &&
+        !(kind === "僅自動上傳" && !row.ids.length)
+      )
+        continue;
+      this.pending.delete(id);
+      this.photos.set(id, { ...row, uncertain: true });
+      stale.add(id);
+    }
+    return stale;
+  }
+
   // A changed catalogue count is a hint, not evidence of removals. A subsequent
   // complete listing can settle that album without N per-item context requests.
   suspect(album: string, touched: Set<string>) {

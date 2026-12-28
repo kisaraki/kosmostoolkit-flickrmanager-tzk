@@ -969,3 +969,179 @@ test("unfiled shares completed live albums with weekly work and manual rebuild b
   assert.deepEqual(shared, ["11", "11"]);
   index.close();
 });
+
+test("manual pending refresh reads membership again even when the remote album totals are unchanged", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let remote = [photo("1")];
+  const { h, index } = setup((cmd, a) => {
+    if (cmd === "refresh") return [album];
+    if (cmd === "unfiled_step") return { photos: remote, status: "", step: 1 };
+    if (cmd === "reload_day") return [[photo("1")], 1, 1, 1];
+    throw Error(cmd);
+  });
+  index.open(unfiled);
+  t.mock.timers.tick(80);
+  await flush();
+  remote = [{ ...photo("2", "2026-02-03"), video: true }];
+  index.sync(["2026-01-02"]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.view.photos, remote);
+  assert.deepEqual(h.calls, [
+    "refresh",
+    "unfiled_step",
+    "refresh",
+    "unfiled_step",
+  ]);
+  index.close();
+});
+test("a different device can swap auto upload members without changing either media count", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let updated = 1;
+  const current = () => ({ ...album, title: "自動上傳", count: 2, updated });
+  const { h, index } = setup((cmd, a) => {
+    if (cmd === "refresh") return [current()];
+    if (cmd === "reload_day") return [[photo("1")], 1, 1, 1];
+    return [
+      [a.page === 1 ? photo("1") : photo(String(updated + 1), "2025-10-06")],
+      2,
+      2,
+      [],
+    ];
+  });
+  index.start([current()]);
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  updated++;
+  index.sync(["2026-01-02"]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(
+    h.view.photos.map((p) => p.id),
+    ["1", "3"],
+  );
+  index.close();
+});
+
+test("a second client sees a new unassigned upload without scanning unchanged photosets on every focus", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  let cloud = [photo("1")];
+  const { h, index } = setup((cmd) => {
+    if (cmd === "photos") return [cloud, cloud.length, 1, []];
+    if (cmd === "refresh") return [album];
+    if (cmd === "index_head") return [cloud.length, cloud.map((p) => p.id)];
+    if (cmd === "unfiled_step") return { photos: cloud, step: 1, status: "" };
+    throw Error(cmd);
+  });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  index.start([album]);
+  await tick(80);
+  index.open(unfiled);
+  await tick(80);
+  h.calls = [];
+  const focus = async () => {
+    index.onFocus([]);
+    index.onFocus([]);
+    await tick(100);
+  };
+  await focus();
+  assert.deepEqual(h.calls, []);
+  await tick(30000);
+  await focus();
+  assert.deepEqual(h.calls, ["refresh", "index_head"]);
+  h.calls = [];
+  cloud = [photo("2"), ...cloud];
+  await tick(30000);
+  await focus();
+  assert.deepEqual(h.calls, ["refresh", "index_head", "unfiled_step"]);
+  assert.deepEqual(h.view.photos, cloud);
+  assert.equal(index.inventory(), undefined);
+  h.calls = [];
+  await tick(30000);
+  await focus();
+  assert.deepEqual(h.calls, ["refresh", "index_head"]);
+  index.close();
+});
+test("a warm virtual view picks up an external album change and keeps the previous result when a page is offline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  let stamp = 1,
+    fail = false;
+  const { h, index } = setup((cmd) => {
+    if (cmd === "refresh") return [{ ...album, updated: stamp }];
+    if (cmd === "photos") return [[photo("1")], 1, 1, []];
+    if (cmd === "unfiled_step") {
+      if (fail) throw Error("offline");
+      return { photos: [photo(String(stamp))], step: 1, status: "" };
+    }
+    throw Error(cmd);
+  });
+  const open = async (id: string) => {
+    index.open(id);
+    t.mock.timers.tick(80);
+    await flush();
+  };
+  await open(unfiled);
+  await open("");
+  stamp++;
+  t.mock.timers.tick(31000);
+  await open(unfiled);
+  assert.equal(h.view.photos[0].id, "2");
+  assert.equal(h.activity, null);
+  stamp++;
+  fail = true;
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal((h.activity as Activity | null)?.error, true);
+  assert.equal(h.view.photos[0].id, "2");
+  index.close();
+});
+
+test("cancelling an unfinished album navigation cannot permanently block virtual refresh", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  let id = "1";
+  const { h, index } = setup((cmd) =>
+    cmd === "refresh" ? [album] : { photos: [photo(id)], step: 1, status: "" },
+  );
+  index.open(unfiled);
+  t.mock.timers.tick(80);
+  await flush();
+  index.open("11");
+  index.open(unfiled);
+  id = "2";
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(h.view.photos[0].id, id);
+  index.close();
+});
+test("an account refresh invalidates a warm unfiled list when another device uploads outside every album", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10000 });
+  let remote = [photo("1")];
+  const { h, index } = setup((cmd) => {
+    if (cmd === "refresh") return [album];
+    if (cmd === "photos") return [remote, remote.length, 1, []];
+    if (cmd === "unfiled_step") return { photos: remote, step: 1, status: "" };
+    throw Error(cmd);
+  });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  index.start([album]);
+  await tick(80);
+  index.open(unfiled);
+  await tick(80);
+  index.open("");
+  remote = [photo("2"), ...remote];
+  index.sync([]);
+  await tick(100);
+  index.open(unfiled);
+  await tick(80);
+  assert.deepEqual(h.view.photos, remote);
+  index.close();
+});

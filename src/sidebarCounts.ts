@@ -23,6 +23,26 @@ export class SidebarCounts {
 
   catalog(list: Album[], now = Date.now()) {
     const next = new Map(list.map((a) => [a.id, a]));
+    // A foreign change can turn a cached empty membership into a real one.
+    // Compare before accepting the acknowledgement of our own edits.
+    if (this.pending) {
+      for (const id of new Set([...next.keys(), ...this.albums.keys()])) {
+        if ((this.until.get(id) ?? 0) > now) continue;
+        const before = this.albums.get(id),
+          after = next.get(id);
+        if (
+          !before ||
+          !after ||
+          before.count !== after.count ||
+          before.videos !== after.videos ||
+          before.updated !== after.updated ||
+          this.automatic(id) !== (after.title.trim() === "自動上傳")
+        ) {
+          this.pending = undefined;
+          break;
+        }
+      }
+    }
     for (const [id, deadline] of this.until) {
       const wanted = this.albums.get(id),
         incoming = next.get(id);
@@ -66,12 +86,28 @@ export class SidebarCounts {
   fromCache(photos: { id: string }[], lookup: Memberships) {
     if (photos.length !== this.total) return;
     const pending = new Set<string>();
+    const left = new Map<string, number>();
+    // Empty rows can be fresh by time but older than an album created on
+    // another computer. Require coverage of all ordinary albums.
+    for (const a of this.albums.values()) {
+      if (this.automatic(a.id)) continue;
+      if (a.videos == null) return;
+      left.set(a.id, a.count + a.videos);
+    }
     for (const { id } of photos) {
       const sets = lookup(id);
       if (!sets) return;
-      if (sets.every((a) => this.automatic(a))) pending.add(id);
+      let unassigned = true;
+      for (const album of sets) {
+        if (this.automatic(album)) continue;
+        const n = left.get(album);
+        if (!n) return;
+        left.set(album, n - 1);
+        unassigned = false;
+      }
+      if (unassigned) pending.add(id);
     }
-    this.pending = pending;
+    if ([...left.values()].every((n) => n === 0)) this.pending = pending;
   }
 
   listed(id: string, photos: { video?: boolean }[]) {

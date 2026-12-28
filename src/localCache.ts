@@ -310,6 +310,19 @@ export function cacheMutation(change: Exclude<Mutation, { kind: "album" }>) {
   persist(touched, affected, meta);
 }
 
+export function reconcileUnfiled(rows: Photo[]) {
+  const automatic = new Set(
+    [...catalog.values()]
+      .filter((a) => a.title.trim() === "自動上傳")
+      .map((a) => a.id),
+  );
+  const stale = index.reconcileUnfiled(rows, automatic);
+  if (stale.size) {
+    revision++;
+    persist(stale);
+  }
+}
+
 export function rememberCatalog(list: Album[]) {
   const next = new Map(list.map((a) => [a.id, a]));
   const changedAlbums = new Set<string>(),
