@@ -1,6 +1,7 @@
-//! Account-local recycle bin. Never enqueue from a cache entry or tag on Flickr.
+//! Account-scoped recycle bin. Never enqueue from a cache entry or tag on Flickr.
 //! The journal is separate from all disposable caches. No cloud write before
 //! the deletion/restore intent and the frozen daily selection are on disk.
+pub mod sharing;
 use crate::{
     check_id,
     edits::{delete_text, Info},
@@ -39,6 +40,10 @@ pub struct Item {
 #[derive(Serialize, Deserialize, Default)]
 struct Ledger {
     owner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<sharing::Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared: Option<sharing::Shared>,
     items: Vec<Item>,
     day: String,
     batch: Vec<String>,
@@ -64,6 +69,7 @@ pub enum Action {
 
 #[derive(Serialize, Default)]
 pub struct Outcome {
+    pub sharing: Option<sharing::View>,
     pub items: Vec<Item>,
     pub deleted: Vec<String>,
     pub affected: HashSet<String>,
@@ -91,34 +97,47 @@ struct Journal {
     data: Ledger,
     path: PathBuf,
     _lock: File,
+    local_lock: Option<File>,
+    folder: Option<PathBuf>,
+    cloud: bool,
 }
 fn io(e: impl std::fmt::Display) -> String {
     format!("待刪除相簿紀錄無法存取，已停止。{e}")
 }
 impl Journal {
     fn open(owner: &str) -> Result<Self> {
-        Self::in_dir(&quota::directory()?.join("trash"), owner)
+        sharing::open(&quota::directory()?.join("trash"), owner)
     }
     fn in_dir(dir: &Path, owner: &str) -> Result<Self> {
+        Self::load(dir, owner, true)
+    }
+    fn load(dir: &Path, owner: &str, create: bool) -> Result<Self> {
         if owner.is_empty() {
             return Err("尚未確認 Flickr 帳號".into());
         }
-        fs::create_dir_all(dir).map_err(io)?;
+        if create {
+            fs::create_dir_all(dir).map_err(io)?;
+        }
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let name = URL_SAFE_NO_PAD.encode(Sha256::digest(owner.as_bytes()));
         let path = dir.join(format!("{name}.json"));
         let lock = File::options()
             .write(true)
             .read(true)
-            .create(true)
+            .create(create)
             .truncate(false)
             .open(dir.join(format!("{name}.lock")))
             .map_err(io)?;
         lock.try_lock()
             .map_err(|_| "另一個視窗正在處理待刪除相簿，請稍後再試。")?;
+        if fs::symlink_metadata(&path).is_ok_and(|m| {
+            m.file_type().is_symlink() || !m.is_file() || m.len() > 128 * 1024 * 1024
+        }) {
+            return Err("待刪除紀錄的大小或檔案類型異常。".into());
+        }
         let data: Ledger = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ledger {
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => Ledger {
                 owner: owner.to_string(),
                 ..Default::default()
             },
@@ -143,6 +162,9 @@ impl Journal {
             data,
             path,
             _lock: lock,
+            local_lock: None,
+            folder: None,
+            cloud: false,
         })
     }
     fn save(&self) -> Result<()> {
@@ -458,6 +480,7 @@ fn process(
 ) -> Result<Outcome> {
     let mut result = Outcome::default();
     let ids = match action {
+        Action::Open if journal.cloud => vec![],
         Action::List => vec![],
         Action::Open => {
             let due = journal.data.daily(boot);
@@ -555,7 +578,8 @@ fn process(
                 })?;
                 result.deleted.push(id.clone());
             }
-            journal.data.items.remove(i);
+            let removed = journal.data.items.remove(i);
+            journal.retire(removed.token);
             journal.save()
         })();
         if let Err(e) = step {
@@ -565,6 +589,7 @@ fn process(
             break;
         }
     }
+    result.sharing = journal.view();
     result.items = journal.data.items;
     result.items.sort_by_key(|i| i.added);
     Ok(result)
@@ -693,6 +718,205 @@ mod tests {
                 Ok(())
             }
         }
+    }
+    fn shared_action(
+        dir: &Path,
+        api: &mut Fake,
+        action: Action,
+        targets: Vec<Target>,
+        confirm: &str,
+    ) -> Result<Outcome> {
+        process(
+            api,
+            sharing::open(dir, "user")?,
+            action,
+            targets,
+            confirm,
+            &boot("2099-01-01"),
+            &Progress {
+                send: &|_| {},
+                stopped: &|| false,
+            },
+        )
+    }
+    fn draft(key: &str, title: &str) -> sharing::Draft {
+        sharing::Draft {
+            id: format!("@local-{key}"),
+            title: title.into(),
+            clock: 0,
+        }
+    }
+    fn attach(dir: &Path, remote: &Path, cloud: bool, empty: Vec<sharing::Draft>) {
+        sharing::configure(dir, "user", Some(remote.to_owned()), cloud, empty).unwrap();
+    }
+    #[test]
+    fn network_two_clients_share_the_daily_limit_and_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("A");
+        let b = root.path().join("B");
+        let mut api = Fake::default();
+        let mut j = Journal::in_dir(&a, "user").unwrap();
+        j.data.items = (1..=67).map(row).collect();
+        j.save().unwrap();
+        drop(j);
+        attach(&a, root.path(), false, vec![draft("a", "旅行")]);
+        attach(&b, root.path(), false, vec![draft("b", "登山")]);
+        let j = sharing::open(&a, "user").unwrap();
+        assert_eq!(j.data.shared.as_ref().unwrap().drafts.len(), 2);
+        assert!(sharing::open(&b, "user").is_err());
+        drop(j);
+        let snapshot = shared_action(&b, &mut api, Action::Open, vec![], "").unwrap();
+        assert_eq!(snapshot.items.len(), 17);
+        shared_action(&a, &mut api, Action::Open, vec![], "").unwrap();
+        assert_eq!(api.deleted.len(), 50);
+        assert_eq!(api.deleted.first().unwrap(), "1");
+        assert!(!fs::read_to_string(sharing::open(&a, "user").unwrap().path)
+            .unwrap()
+            .contains(&a.to_string_lossy().to_string()));
+    }
+    #[test]
+    fn network_rejects_stale_photo_and_draft_and_recovers_from_disconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        let a = r.join("A");
+        let b = r.join("B");
+        let nas = r.join("nas");
+        fs::create_dir(&nas).unwrap();
+        let old = draft("one", "原名");
+        attach(&a, &nas, false, vec![old.clone()]);
+        attach(&b, &nas, false, vec![]);
+        sharing::edit(
+            sharing::open(&a, "user").unwrap(),
+            Some(old.clone()),
+            Some(draft("one", "後來")),
+        )
+        .unwrap();
+        assert!(sharing::edit(sharing::open(&b, "user").unwrap(), Some(old), None).is_err());
+        let mut api = Fake::default();
+        let first = shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "")
+            .unwrap()
+            .items
+            .remove(0);
+        shared_action(&b, &mut api, Action::Restore, vec![target(&first)], "").unwrap();
+        assert!(sharing::open(&a, "user").unwrap().data.items.is_empty());
+        assert!(shared_action(
+            &a,
+            &mut api,
+            Action::Purge,
+            vec![target(&first)],
+            "永久刪除 1 筆"
+        )
+        .is_err());
+        fs::rename(&nas, r.join("gone")).unwrap();
+        assert!(shared_action(&b, &mut api, Action::Open, vec![], "").is_err());
+        assert!(!nas.exists());
+        assert!(api.deleted.is_empty());
+        sharing::configure(&b, "user", None, false, vec![]).unwrap();
+        assert!(sharing::open(&b, "user").unwrap().data.items.is_empty());
+        fs::rename(r.join("gone"), &nas).unwrap();
+        let j = sharing::open(&a, "user").unwrap();
+        assert_eq!(j.data.shared.unwrap().drafts[0].title, "後來");
+    }
+    fn copy_replica(from: &Path, to: &Path) {
+        let files = from.join("tzKflickrmanager");
+        for acc in fs::read_dir(files).unwrap() {
+            let acc = acc.unwrap().path().join("replicas");
+            for p in fs::read_dir(acc).unwrap() {
+                let p = p.unwrap().path();
+                fs::copy(&p, to.join(p.strip_prefix(from).unwrap())).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn cloud_merges_separate_offline_edits_restores_tombstones_and_requeue() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = root.join("a");
+        let b = root.join("b");
+        let f = root.join("A cloud");
+        let g = root.join("B cloud");
+        fs::create_dir(&f).unwrap();
+        fs::create_dir(&g).unwrap();
+        let initial = draft("one", "海邊");
+        attach(&a, &f, true, vec![initial.clone()]);
+        attach(&b, &g, true, vec![draft("two", "山上")]);
+        let mut api = Fake::default();
+        let p = shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "")
+            .unwrap()
+            .items
+            .remove(0);
+        shared_action(&b, &mut api, Action::Stage, vec![target(&row(3))], "").unwrap();
+        copy_replica(&f, &g);
+        copy_replica(&g, &f);
+        let old = shared_action(&b, &mut api, Action::Open, vec![], "").unwrap();
+        assert_eq!(old.items.len(), 2);
+        assert!(api.deleted.is_empty());
+        sharing::edit(
+            sharing::open(&b, "user").unwrap(),
+            Some(initial.clone()),
+            None,
+        )
+        .unwrap();
+        sharing::edit(
+            sharing::open(&a, "user").unwrap(),
+            Some(initial),
+            Some(draft("one", "改名")),
+        )
+        .unwrap();
+        shared_action(&b, &mut api, Action::Restore, vec![target(&p)], "").unwrap();
+        copy_replica(&g, &f);
+        let j = sharing::open(&a, "user").unwrap();
+        assert_eq!(j.data.items.len(), 1);
+        assert_eq!(j.data.items[0].id, "3");
+        assert_eq!(j.data.shared.unwrap().drafts, vec![draft("two", "山上")]);
+        drop(j._lock);
+        drop(j.local_lock);
+        let current =
+            shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "").unwrap();
+        assert_eq!(current.items.len(), 2);
+        copy_replica(&f, &g);
+        assert!(shared_action(
+            &b,
+            &mut api,
+            Action::Purge,
+            vec![target(&p)],
+            "永久刪除 1 筆"
+        )
+        .is_err());
+        assert!(api.deleted.is_empty());
+        shared_action(
+            &b,
+            &mut api,
+            Action::Purge,
+            current.items.iter().map(target).collect(),
+            "永久刪除 2 筆",
+        )
+        .unwrap();
+        copy_replica(&g, &f);
+        assert!(sharing::open(&a, "user").unwrap().data.items.is_empty());
+    }
+    #[test]
+    fn shared_folder_isolates_accounts_refuses_corruption_and_mixed_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        let a = r.join("a");
+        attach(&a, r, true, vec![draft("first", "test")]);
+        assert!(
+            sharing::configure(&r.join("b"), "user", Some(r.to_owned()), false, vec![]).is_err()
+        );
+        sharing::configure(&a, "other", Some(r.to_owned()), true, vec![]).unwrap();
+        assert!(sharing::open(&a, "other")
+            .unwrap()
+            .data
+            .shared
+            .unwrap()
+            .drafts
+            .is_empty());
+        let j = sharing::open(&a, "user").unwrap();
+        fs::write(&j.path, b"{").unwrap();
+        drop(j);
+        assert!(sharing::open(&a, "user").is_err());
+        assert!(sharing::open(&a, "other").is_ok());
     }
     fn run(
         dir: &Path,

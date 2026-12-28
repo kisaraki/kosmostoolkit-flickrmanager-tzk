@@ -16,6 +16,7 @@ export type TrashPrompt =
   | { kind: "choose"; plan: DeletionPlan }
   | { kind: "restore" | "purge" | "empty"; items: TrashItem[] };
 type Result = {
+  sharing?: import("./virtualFolders").Share | null;
   items: TrashItem[];
   staged: string[];
   deleted: string[];
@@ -100,11 +101,13 @@ export function TrashMenu({
   );
 }
 export function TrashDialog({
+  share,
   prompt,
   close,
   direct,
   commit,
 }: {
+  share: import("./virtualFolders").Share | null;
   prompt: TrashPrompt;
   close: () => void;
   direct: (plan: DeletionPlan) => void;
@@ -124,6 +127,11 @@ export function TrashDialog({
   }[kind];
   return (
     <Modal title={title} close={close}>
+      {purge && share?.cloud && (
+        <p className="risk">
+          請先確認兩台電腦已同步，並核對另一台沒有復原這批媒體。
+        </p>
+      )}
       <p>
         <strong>{mediaCounts(n, rows.filter((p) => p.video).length)}</strong>
         　共 {n} 筆
@@ -131,12 +139,16 @@ export function TrashDialog({
       {kind === "choose" ? (
         <>
           <p>
-            移入後只在這台電腦的圖庫隱藏，Flickr
-            原檔及原相簿歸屬保留。請在這台電腦的「待刪除相簿」復原，其他電腦不會同步標記。
+            {share
+              ? "移入後，共用此資料夾的電腦會在同步後隱藏選片。可在任一台復原。"
+              : "移入後只在這台電腦隱藏。可到本機「待刪除相簿」復原。"}
+            Flickr 原檔及原相簿歸屬保留。
           </p>
           <p className="risk">
-            各台電腦每天首次啟動並取得刪除權限後，會永久刪除該機最早移入的 50
-            筆。不足 50 筆會全部刪除，沒有最低保留天數。
+            {share?.cloud
+              ? "雲端硬碟模式停用每日自動永久刪除。"
+              : (share ? "共用資料夾內所有電腦合計" : "這台電腦") +
+                "每天首次啟動並取得刪除權限後，會永久刪除最早移入的最多 50 筆。不足 50 筆會全部刪除，沒有最低保留天數。"}
           </p>
           <small>
             移入會讀取相簿清單，並逐筆核對版本和歸屬，約 {n * 2} 次 API

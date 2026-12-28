@@ -5,6 +5,7 @@ import { validName, type Album } from "./albumAdmin";
 
 export function DraftAlbum({
   draft,
+  shared,
   close,
   save,
   publish,
@@ -12,8 +13,9 @@ export function DraftAlbum({
   canWrite,
 }: {
   draft: Album | "new";
+  shared: boolean;
   close: () => void;
-  save: (album: Album | null) => void;
+  save: (album: Album | null) => Promise<void>;
   publish: () => void;
   count: number;
   canWrite: boolean;
@@ -24,11 +26,15 @@ export function DraftAlbum({
   const [removing, remove] = useState(false);
   const [error, fail] = useState("");
   const ok = validName(name, old);
-  function submit() {
+  const [saving, setSaving] = useState(false);
+  const place = shared ? "共用" : "本機";
+  async function submit() {
+    if (saving) return;
+    setSaving(true);
     try {
-      if (removing) save(null);
+      if (removing) await save(null);
       else if (ok)
-        save({
+        await save({
           id: creating
             ? "@local-" + crypto.getRandomValues(new Uint32Array(4)).join("-")
             : draft.id,
@@ -38,17 +44,26 @@ export function DraftAlbum({
         });
     } catch (e) {
       fail(String(e));
+    } finally {
+      setSaving(false);
     }
   }
   return (
     <Modal
       title={
-        creating ? "新增空相簿" : removing ? "移除本機空相簿" : "本機空相簿"
+        creating
+          ? "新增空相簿"
+          : removing
+            ? "移除" + place + "空相簿"
+            : place + "空相簿"
       }
+      locked={saving}
       close={close}
     >
       {removing ? (
-        <p>移除本機空相簿「{old}」？Flickr 圖庫與作業區的照片會保留。</p>
+        <p>
+          移除{place}空相簿「{old}」？Flickr 圖庫與作業區的照片會保留。
+        </p>
       ) : (
         <>
           <label>
@@ -63,13 +78,16 @@ export function DraftAlbum({
             />
           </label>
           <p>
-            Flickr
-            需要至少一張照片。空相簿只儲存在這台電腦的目前帳號下。加入作業區照片並確認封面後才會建立雲端相簿。
+            Flickr 需要至少一張照片。
+            {shared
+              ? "空相簿會透過共用資料夾同步。請避免兩台同時發佈。"
+              : "空相簿只儲存在這台電腦的目前帳號下。"}
+            加入作業區照片並確認封面後才會建立雲端相簿。
           </p>
           {!creating && (
             <button
               title="選擇封面並在 Flickr 建立相簿"
-              disabled={name !== old || !count || !canWrite}
+              disabled={saving || name !== old || !count || !canWrite}
               onClick={publish}
             >
               {!count
@@ -89,23 +107,30 @@ export function DraftAlbum({
       <div className="buttons">
         {!creating && !removing && (
           <button
-            title="只移除本機空相簿"
+            title={"只移除" + place + "空相簿"}
+            disabled={saving}
             className="danger"
             onClick={() => remove(true)}
           >
             移除空相簿
           </button>
         )}
-        <button title="取消此步驟並返回" onClick={close}>
+        <button disabled={saving} title="取消此步驟並返回" onClick={close}>
           取消
         </button>
         <button
-          title={removing ? "移除本機相簿名稱" : "儲存本機相簿名稱"}
+          title={
+            removing ? "移除" + place + "相簿名稱" : "儲存" + place + "相簿名稱"
+          }
           className={removing ? "danger" : "cta"}
-          disabled={!removing && !ok}
+          disabled={saving || (!removing && !ok)}
           onClick={submit}
         >
-          {removing ? "確認移除" : creating ? "建立本機空相簿" : "相簿更名"}
+          {removing
+            ? "確認移除"
+            : creating
+              ? "建立" + place + "空相簿"
+              : "相簿更名"}
         </button>
       </div>
     </Modal>

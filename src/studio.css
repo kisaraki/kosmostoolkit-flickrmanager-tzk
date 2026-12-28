@@ -1307,3 +1307,20 @@ kbd {
   flex: none;
   color: var(--accent);
 }
+
+.sectiontitle.library-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 4px;
+}
+.library-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.library-heading .plain {
+  color: #95cbff;
+}

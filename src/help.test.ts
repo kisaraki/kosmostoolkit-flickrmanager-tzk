@@ -69,6 +69,10 @@ test("HELP covers local trash, automatic deletion and recovery", () => {
     "清空待刪除相簿 永久刪除",
     "移入待刪除相簿 手機",
     "跨機同步 本機空相簿 原機復原",
+    "虛擬相簿同步 立即同步",
+    "網路共用 NAS 50 筆",
+    "雲端同步 停用每日自動清理",
+    "停止共用 空白清單",
     "待處理照片 重新整理 其他日期",
   ])
     assert.ok(searchHelp(sections, term).length, term);
