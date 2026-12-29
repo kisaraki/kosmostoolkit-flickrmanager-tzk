@@ -118,6 +118,12 @@ function freshSets(id: string) {
   const row = membership(id);
   return row && !needsRefresh(row) ? row.ids : undefined;
 }
+type Login = {
+  albums: Album[];
+  gap: { reported: number; received: number } | null;
+};
+const browseHint = "相簿清單待確認，目前可瀏覽及選片。請稍後按「更新清單」。";
+
 function Library() {
   const [cacheOwner, setOwner] = useState("");
   const [weekly, setWeekly] = useState<CacheStatus>();
@@ -141,7 +147,9 @@ function Library() {
   const lastId = useRef("");
   const confirmedDeleted = useRef(new Set<string>());
   const waiting = useRef(new Map<string, VerifiedFields>());
-  const canWrite = session === "write" || session === "delete";
+  const [catalogGap, setCatalogGap] = useState<Login["gap"]>(null);
+  const pendingTrashRead = useRef(false);
+  const canWrite = !catalogGap && (session === "write" || session === "delete");
   const [maintenance, manageIndex] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [frame, setFrame] = useState(emptyFrame);
@@ -216,6 +224,8 @@ function Library() {
     setBasket((prev) => withoutPicks(prev, ids));
   }
   function resetAccount() {
+    pendingTrashRead.current = false;
+    setCatalogGap(null);
     stopCache();
     setCacheAccount("");
     verifier.clear();
@@ -395,6 +405,7 @@ function Library() {
       openEditor({ op: "delete", photo: plan.photos[0], queue: [], total: 1 });
   }
   function batchPhotos(op: PhotoAction, range?: ReadonlySet<string>) {
+    if (catalogGap) return notify(browseHint);
     if (inTrash && op !== "delete") {
       notify("請先復原選片，再修改資料。");
       return;
@@ -600,6 +611,7 @@ function Library() {
           recount();
         },
         catalog: (list) => {
+          setCatalogGap(null);
           counts.catalog(list);
           recount();
           rememberCatalog(list);
@@ -695,6 +707,8 @@ function Library() {
     [index, verifier],
   );
   function load(id: string) {
+    if (catalogGap && (id === TRASH || id === unfiled))
+      return notify(browseHint);
     if (id === TRASH || inTrash) {
       reset();
       pickDay("");
@@ -769,7 +783,9 @@ function Library() {
     }
   }
   async function changeAccess(access: Access, change = false): Promise<void> {
-    const a = await invoke<Album[]>("login", { access, change });
+    if (catalogGap) throw Error(browseHint);
+    const { albums: a, gap } = await invoke<Login>("login", { access, change });
+    if (gap) throw Error(browseHint);
     rememberCatalog(a);
     setAlbums(a);
     sessionSet(access);
@@ -778,11 +794,13 @@ function Library() {
     setBusy("請在瀏覽器完成 Flickr 授權");
     notify("");
     try {
-      let list = await invoke<Album[]>("login", { access, change });
+      const result = await invoke<Login>("login", { access, change });
+      let list = result.albums;
       setAlbums(list);
       sessionSet(access);
       if (change) notify("已驗證並儲存 Flickr 金鑰。");
       if (session) {
+        if (result.gap) return;
         rememberCatalog(list);
         if (access === "delete" && session !== access) await runTrash("open");
         return;
@@ -792,6 +810,12 @@ function Library() {
       waiting.current.clear();
       setOptions(initialOptions);
       resetAccount();
+      setCatalogGap(result.gap);
+      if (result.gap) {
+        pendingTrashRead.current = true;
+        counts.catalog(list);
+        recount();
+      }
       try {
         const key = "tzk.empty." + (await invoke<string>("account_id"));
         await setCacheAccount(key);
@@ -803,7 +827,7 @@ function Library() {
       }
       changeRange(["", ""]);
       pickDay("");
-      const removed = await runTrash("open", "", true);
+      const removed = result.gap ? 0 : await runTrash("open", "", true);
       if (removed)
         try {
           list = await invoke<Album[]>("refresh");
@@ -812,7 +836,7 @@ function Library() {
             "每日清理完成 " + removed + " 筆，相簿清單更新失敗。" + String(e),
           );
         }
-      index.start(list);
+      index.start(list, !!result.gap);
     } catch (e) {
       notify(String(e), true);
     } finally {
@@ -941,6 +965,7 @@ function Library() {
     });
   }
   function begin(m: string, draft?: Album) {
+    if (catalogGap) return notify(browseHint);
     if (inTrash) {
       notify("請先復原選片，再變更相簿。");
       return;
@@ -1150,10 +1175,16 @@ function Library() {
     draftEditor ||
     maintenance
   );
+  useEffect(() => {
+    if (!pendingTrashRead.current || !session || catalogGap || busy) return;
+    pendingTrashRead.current = false;
+    // Recovery must not start a delayed permanent deletion.
+    void runTrash("list");
+  }, [session, catalogGap, busy]);
   const cacheState = useRef({ albums, scanning, cachePaused });
   cacheState.current = { albums, scanning, cachePaused };
   useEffect(() => {
-    if (!cacheOwner) return;
+    if (!cacheOwner || catalogGap) return;
     const stop = startWeekly(cacheOwner, {
       inventory: () => index.inventory(),
       albums: () => cacheState.current.albums,
@@ -1172,7 +1203,7 @@ function Library() {
     });
     stopWeekly.current = stop;
     return stop;
-  }, [cacheOwner, index, verifier]);
+  }, [cacheOwner, index, verifier, catalogGap]);
   const invalid =
     !selected.size ||
     selected.size > 2900 ||
@@ -1186,8 +1217,13 @@ function Library() {
       (sum, [, keys]) => sum + batchCost("remove", keys.length),
       0,
     );
+  const signalActivity =
+    activity ??
+    (catalogGap
+      ? { error: true, syncing: true, catalog: true, text: browseHint }
+      : null);
   const syncButton = syncCommand(
-    activity,
+    signalActivity,
     special || !groups.length ? "list" : day === ALL ? "page" : "day",
     !!verification?.retry,
   );
@@ -1252,12 +1288,15 @@ function Library() {
                   busy={!!busy}
                   marks={marks}
                   begin={begin}
+                  browseOnly={!!catalogGap}
                   albumBlock={
-                    !canWrite
-                      ? "請先在上方切換到「編輯與管理」"
-                      : special && !scan?.photos
-                        ? "請等候待處理照片比對完成"
-                        : ""
+                    catalogGap
+                      ? browseHint
+                      : !canWrite
+                        ? "請先在上方切換到「編輯與管理」"
+                        : special && !scan?.photos
+                          ? "請等候待處理照片比對完成"
+                          : ""
                   }
                   run={batchPhotos}
                   drop={drop}
@@ -1307,7 +1346,7 @@ function Library() {
                   aria-label="Flickr 權限"
                   title="切換權限需重新授權，管理與刪除會執行今日待刪除清理"
                   value={session}
-                  disabled={!!busy}
+                  disabled={!!busy || !!catalogGap}
                   onChange={(e) => connect(e.target.value as Access)}
                 >
                   <option value="read">唯讀</option>
@@ -1351,34 +1390,43 @@ function Library() {
             </button>
             <button
               className={"nav virtual-album " + (special ? "current" : "")}
-              disabled={!session || !!busy}
+              disabled={!session || !!busy || !!catalogGap}
               onClick={() => load(unfiled)}
-              title="完全沒有相簿，或只屬於「自動上傳」。開啟後再按一次，可立即核對其他電腦在 Flickr 的變更。"
+              title={
+                catalogGap
+                  ? browseHint
+                  : "完全沒有相簿，或只屬於「自動上傳」。開啟後再按一次，可立即核對其他電腦在 Flickr 的變更。"
+              }
             >
               <FolderMinus size={16} />
               <span>待處理照片</span>
-              <small>{numberLabel(nav.pending)}</small>
+              <small>{catalogGap ? "待核對" : numberLabel(nav.pending)}</small>
             </button>
             <button
               title={
-                trashProblem
-                  ? "待刪除清單未完整核對，請重讀。"
-                  : legacyTrash.length
-                    ? "有尚未移入的舊版清單。點選檢查。"
-                    : "Flickr 實體相簿，首次移入時建立。右鍵可清空並永久刪除全部項目"
+                catalogGap
+                  ? browseHint
+                  : trashProblem
+                    ? "待刪除清單未完整核對，請重讀。"
+                    : legacyTrash.length
+                      ? "有尚未移入的舊版清單。點選檢查。"
+                      : "Flickr 實體相簿，首次移入時建立。右鍵可清空並永久刪除全部項目"
               }
               className={"nav " + (inTrash ? "current" : "")}
-              disabled={!session || !!busy}
+              disabled={!session || !!busy || !!catalogGap}
               onClick={() => load(TRASH)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                if (session && !busy) trashMenu([e.clientX, e.clientY]);
+                if (session && !busy && !catalogGap)
+                  trashMenu([e.clientX, e.clientY]);
               }}
             >
               <Trash2 size={16} />
               <span>待刪除相簿</span>
               <small>
-                {trashProblem ? "待核對" : numberLabel(trashRows.length)}
+                {catalogGap || trashProblem
+                  ? "待核對"
+                  : numberLabel(trashRows.length)}
                 {legacyTrash.length ? " · 舊版" : ""}
               </small>
             </button>
@@ -1408,7 +1456,8 @@ function Library() {
                 title="連線後會自動尋找名稱為「自動上傳」的相簿"
               >
                 <Folder size={16} />
-                自動上傳<small>{session ? "未找到" : ""}</small>
+                自動上傳
+                <small>{catalogGap ? "待核對" : session ? "未找到" : ""}</small>
               </button>
             )}
             <div
@@ -1477,7 +1526,8 @@ function Library() {
                     aria-haspopup="menu"
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      if (busy || !session || !remote.has(a.id)) return;
+                      if (busy || !session || catalogGap || !remote.has(a.id))
+                        return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       notify("");
                       openAlbumMenu({
@@ -1528,13 +1578,15 @@ function Library() {
             </details>
             <div className="bottom">
               <span className={session ? "dot online" : "dot"} />
-              {session === "delete"
-                ? "可編輯與刪除"
-                : session === "write"
-                  ? "可編輯照片與相簿"
-                  : session
-                    ? "唯讀連線"
-                    : "尚未連線"}
+              {catalogGap
+                ? "暫時唯讀"
+                : session === "delete"
+                  ? "可編輯與刪除"
+                  : session === "write"
+                    ? "可編輯照片與相簿"
+                    : session
+                      ? "唯讀連線"
+                      : "尚未連線"}
               {session && (
                 <button
                   title="中斷本機連線"
@@ -1566,6 +1618,19 @@ function Library() {
         }
         notice={
           <>
+            {catalogGap && (
+              <div className="note feedback" role="status">
+                <span>
+                  已連線，Flickr 回報 {catalogGap.reported} 本相簿，實收{" "}
+                  {catalogGap.received}{" "}
+                  本。可先瀏覽及選片。清單完整前暫停變更及每日清理。 連線後 30
+                  秒安排一次重查，仍有落差可按「更新清單」。
+                  {activity?.catalog && (
+                    <small>技術原因　{activity.text}</small>
+                  )}
+                </span>
+              </div>
+            )}
             {!busy && notice && <Result notice={notice} dismiss={dismiss} />}
             {!busy && verification && (
               <Result notice={verification} dismiss={dismissVerification} />
@@ -1744,7 +1809,7 @@ function Library() {
                   aria-label="索引與同步狀態"
                 >
                   {(["index", "sync"] as const).map((kind) => {
-                    const state = signal(activity, kind, !!frame.gap);
+                    const state = signal(signalActivity, kind, !!frame.gap);
                     const rebuild = kind === "index";
                     const name = rebuild
                       ? state.color === "red"
@@ -1774,6 +1839,11 @@ function Library() {
                         disabled={!!busy || state.color === "blue"}
                         onClick={() => {
                           if (rebuild) manageIndex(true);
+                          else if (
+                            catalogGap &&
+                            (!activity || activity.catalog)
+                          )
+                            index.retryCatalog();
                           else if (syncButton.retry) {
                             refreshFocus();
                             index.sync(scope.current, syncButton.full);
@@ -1850,26 +1920,28 @@ function Library() {
                     · 相容模式
                   </span>
                 )}
-                {activity && !activity.deferred && (
-                  <span role="status" className={activity.error ? "bad" : ""}>
-                    {activity.error ? (
-                      <Problem
-                        reason={activity.text}
-                        summary={
-                          activity.catalog
-                            ? special
-                              ? "相簿清單尚未一致，暫停判斷待處理照片。仍可開啟「我的相簿」瀏覽。"
-                              : "相簿清單暫時沿用上次結果。可繼續瀏覽，稍後再按「更新清單」。"
-                            : activity.pagination
-                              ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
-                              : "同步未完成。請確認連線與可用額度，再重試同步。"
-                        }
-                      />
-                    ) : (
-                      activity.text
-                    )}
-                  </span>
-                )}
+                {activity &&
+                  !activity.deferred &&
+                  !(catalogGap && activity.catalog) && (
+                    <span role="status" className={activity.error ? "bad" : ""}>
+                      {activity.error ? (
+                        <Problem
+                          reason={activity.text}
+                          summary={
+                            activity.catalog
+                              ? special
+                                ? "相簿清單尚未一致，暫停判斷待處理照片。仍可開啟「我的相簿」瀏覽。"
+                                : "相簿清單暫時沿用上次結果。可繼續瀏覽，稍後再按「更新清單」。"
+                              : activity.pagination
+                                ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
+                                : "同步未完成。請確認連線與可用額度，再重試同步。"
+                          }
+                        />
+                      ) : (
+                        activity.text
+                      )}
+                    </span>
+                  )}
                 {activity && !activity.error && (
                   <button
                     title={

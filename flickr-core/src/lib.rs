@@ -155,11 +155,32 @@ fn page_count(v: &Value, page: u64) -> Result<(u64, u64)> {
     }
     Ok((total, pages))
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CatalogGap {
+    pub reported: u64,
+    pub received: u64,
+}
+#[derive(Debug)]
+struct CatalogRead {
+    albums: Vec<Album>,
+    bins: Vec<trash::Bin>,
+    gap: Option<CatalogGap>,
+}
+impl CatalogRead {
+    fn complete(self) -> Result<(Vec<Album>, Vec<trash::Bin>)> {
+        if let Some(CatalogGap { reported, received }) = self.gap {
+            return Err(format!(
+                "相簿總數變動，Flickr 回報 {reported} 本，實收 {received} 本。"
+            ));
+        }
+        Ok((self.albums, self.bins))
+    }
+}
+
 // Retry only a changing getList snapshot. Use a different page boundary
 // so a cached page cannot be combined with pages from the first attempt.
-fn read_catalog(
-    mut fetch: impl FnMut(u64, u64) -> Result<Value>,
-) -> Result<(Vec<Album>, Vec<trash::Bin>)> {
+fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<CatalogRead> {
+    let mut previous = None;
     let mut drift = String::new();
     'attempt: for limit in [500, 499] {
         let mut out = vec![];
@@ -202,10 +223,33 @@ fn read_catalog(
             }
             if page >= pages {
                 if seen.len() as u64 != n {
-                    drift = format!("相簿總數變動，Flickr 回報 {n} 本，實收 {} 本。", seen.len());
+                    let received = seen.len() as u64;
+                    // Positive evidence only. Both independent reads must finish
+                    // with the same raw IDs (including the managed trash album)
+                    // and total. Never merge attempts or infer a missing album.
+                    if received > 0
+                        && previous
+                            .as_ref()
+                            .is_some_and(|(total, ids)| *total == n && *ids == seen)
+                    {
+                        return Ok(CatalogRead {
+                            albums: out,
+                            bins,
+                            gap: Some(CatalogGap {
+                                reported: n,
+                                received,
+                            }),
+                        });
+                    }
+                    previous = Some((n, seen));
+                    drift = format!("相簿總數變動，Flickr 回報 {n} 本，實收 {received} 本。");
                     break;
                 }
-                return Ok((out, bins));
+                return Ok(CatalogRead {
+                    albums: out,
+                    bins,
+                    gap: None,
+                });
             }
             page += 1;
         }
@@ -285,8 +329,8 @@ impl Api {
     fn get(&mut self, m: &str, p: &[(&str, &str)]) -> Result<Value> {
         self.call(m, false, p)
     }
-    pub fn albums(&mut self) -> Result<Vec<Album>> {
-        let (out, bins) = read_catalog(|page, limit| {
+    fn fetch_catalog(&mut self) -> Result<CatalogRead> {
+        read_catalog(|page, limit| {
             self.get(
                 "flickr.photosets.getList",
                 &[
@@ -294,9 +338,23 @@ impl Api {
                     ("per_page", &limit.to_string()),
                 ],
             )
-        })?;
+        })
+    }
+    // Only initial desktop login may expose an incomplete list. All existing
+    // consumers (including trash and album updates) require a full catalogue.
+    pub fn login_catalog(&mut self) -> Result<(Vec<Album>, Option<CatalogGap>)> {
+        let snapshot = self.fetch_catalog()?;
+        self.bins = if snapshot.gap.is_none() {
+            Some(snapshot.bins)
+        } else {
+            None
+        };
+        Ok((snapshot.albums, snapshot.gap))
+    }
+    pub fn albums(&mut self) -> Result<Vec<Album>> {
+        let (albums, bins) = self.fetch_catalog()?.complete()?;
         self.bins = Some(bins);
-        Ok(out)
+        Ok(albums)
     }
     pub fn photos(&mut self, album: &str, page: u64) -> Result<(Vec<Photo>, u64, u64)> {
         let p = self.index_page(album, page)?;
@@ -1883,6 +1941,47 @@ mod tests {
         }
     }
     #[test]
+    fn login_can_browse_742_of_743_but_the_same_snapshot_cannot_authorize_writes() {
+        use serde_json::json;
+        let mut calls = vec![];
+        let catalog = read_catalog(|page, limit| {
+            calls.push((page, limit));
+            let start = (page - 1) * limit + 1;
+            let rows: Vec<_> = (start..=(page * limit).min(742))
+                .map(|id| json!({"id":id.to_string()}))
+                .collect();
+            Ok(json!({"photosets":{"page":page,"pages":"2","total":"743","photoset":rows}}))
+        })
+        .unwrap();
+        assert_eq!(calls, [(1, 500), (2, 500), (1, 499), (2, 499)]);
+        assert_eq!(catalog.albums.len(), 742);
+        assert_eq!(catalog.albums.last().unwrap().id, "742");
+        assert_eq!(
+            catalog.gap,
+            Some(CatalogGap {
+                reported: 743,
+                received: 742
+            })
+        );
+        assert!(catalog.complete().unwrap_err().contains("實收 742 本"));
+    }
+    #[test]
+    fn login_never_combines_conflicting_ids_or_accepts_an_empty_or_duplicate_read() {
+        use serde_json::json;
+        for sample in ["conflict", "empty", "duplicate", "invalid"] {
+            let r = read_catalog(|_, limit| {
+                let rows = match sample {
+                    "conflict" => json!([{"id":limit.to_string()}]),
+                    "empty" => json!([]),
+                    "duplicate" => json!([{"id":"1"},{"id":"1"}]),
+                    _ => json!([{"id":"x"}]),
+                };
+                Ok(json!({"photosets":{"page":1,"pages":1,"total":2,"photoset":rows}}))
+            });
+            assert!(r.is_err(), "{sample}");
+        }
+    }
+    #[test]
     fn catalog_uses_raw_ids_including_the_managed_bin() {
         use serde_json::json;
         let (list,bins)=read_catalog(|page,limit|{
@@ -1891,7 +1990,7 @@ mod tests {
              {"id":"11","title":"旅行"},
              {"id":"22","title":"待刪除相簿","description":{"_content":"tzKflickrmanager-trash-v1 a6ecb874-f354-4615-953a-8f071b863aca 2026-12-20 cb22fc47-425e-4944-962d-f66b9e9562db"}}
            ]}}))
-        }).unwrap();
+        }).and_then(CatalogRead::complete).unwrap();
         assert_eq!((list.len(), bins.len()), (1, 1));
         assert_eq!(list[0].id, "11");
     }
@@ -1908,7 +2007,7 @@ mod tests {
                _=>panic!("unexpected read")
             };
             Ok(json!({"photosets":{"page":page,"pages":pages,"total":total,"photoset":[{"id":id}]}}))
-        }).unwrap();
+        }).and_then(CatalogRead::complete).unwrap();
         assert_eq!(calls, [(1, 500), (2, 500), (1, 499)]);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "33");
@@ -1922,6 +2021,7 @@ mod tests {
                 calls += 1;
                 Ok(json!({"photosets":{"page":1,"pages":1,"total":2,"photoset":rows}}))
             })
+            .and_then(CatalogRead::complete)
             .unwrap_err();
             assert!(err.contains("相簿總數變動") || err.contains("相簿分頁重複"));
             assert_eq!(calls, 2);

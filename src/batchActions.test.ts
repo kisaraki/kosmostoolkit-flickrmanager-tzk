@@ -89,3 +89,15 @@ test("ranges and trash replace incompatible whole-basket actions", () => {
     ["移出 2 筆", "永久刪除選取項目…", "復原", "取消連選"],
   );
 });
+
+test("provisional login allows selection cleanup without any remote changes", () => {
+  const safe = { browseOnly: true };
+  const result = buttons(safe);
+  assert.deepEqual(
+    [...result].filter(([, enabled]) => enabled).map(([label]) => label),
+    ["清空"],
+  );
+  const range = buttons({ ...safe, marked: new Set(["0", "1"]) });
+  assert.equal(range.get("刪除選取項目…"), false);
+  assert.equal(range.get("移出 2 筆"), true);
+});

@@ -126,6 +126,9 @@ export class LibraryIndex {
   private virtualHead?: Head;
   private albums: Album[] = [];
   private needList = false;
+  private partial = false;
+  private probe?: ReturnType<typeof setTimeout>;
+  private probeQueued = false;
   // Only a write creates a cross-view obligation. An interrupted read
   // (including an unfiled scan) belongs to the view that requested it.
   private catalogDirty = false;
@@ -158,6 +161,9 @@ export class LibraryIndex {
   }
   close() {
     this.cancel();
+    clearTimeout(this.probe);
+    this.probe = undefined;
+    this.partial = this.probeQueued = false;
     this.cache.clear();
     this.virtualHead = undefined;
     this.forceLive = false;
@@ -171,11 +177,26 @@ export class LibraryIndex {
     this.synced = this.changedAt = this.lastWrite = 0;
     this.host.status(null);
   }
-  start(albums: Album[]) {
+  start(albums: Album[], partial = false) {
     this.close();
     this.albums = albums;
-    this.host.catalog(albums);
+    this.partial = partial;
+    // Never persist an incomplete login as a replacement for the trusted list.
+    if (!partial) this.host.catalog(albums);
+    else this.probe = setTimeout(() => this.retryCatalog(), 30_000);
     this.open("");
+  }
+  retryCatalog() {
+    if (!this.partial) return;
+    clearTimeout(this.probe);
+    this.probe = undefined;
+    // Do not interrupt paging or restart a pending check on navigation.
+    if (this.timer) {
+      if (!this.needList) this.probeQueued = true;
+      return;
+    }
+    this.needList = true;
+    this.schedule(0);
   }
   private display(frame: Frame, complete = false) {
     this.current = frame;
@@ -256,6 +277,7 @@ export class LibraryIndex {
       if (hit) this.full = false;
     }
     if (this.full || this.needList) this.schedule(80);
+    else if (this.probeQueued) this.retryCatalog();
     else this.host.status(null);
   }
   // Recheck a stale view on return to the window, never on each click.
@@ -520,7 +542,7 @@ export class LibraryIndex {
           this.timer = undefined;
           // A membership edit may have arrived while paging through the
           // account. Finish the original read, then refresh only the catalogue.
-          this.needList ||= this.catalogDirty;
+          this.needList ||= this.catalogDirty || this.probeQueued;
           if (this.needList) this.schedule(750);
           else this.host.status(null);
         } catch (e) {
@@ -620,9 +642,13 @@ export class LibraryIndex {
     };
     let matchedProjection = false;
     let checkedHead: Head | undefined;
+    const recovering = this.partial;
     let list: Album[] | undefined;
     let catalogError: CatalogUnavailable | undefined;
     if (this.needList) {
+      this.probeQueued = false;
+      clearTimeout(this.probe);
+      this.probe = undefined;
       let stamp: number;
       // A membership edit can arrive while this call waits for the
       // foreground lock. Do not replace a newer catalogue with its reply.
@@ -674,6 +700,7 @@ export class LibraryIndex {
       if (changed) this.cache.delete(unfiled);
       this.albums = list;
       this.needList = false;
+      this.partial = false;
       host.catalog(list);
       const album = list.find((a) => a.id === src);
       if (src && !special && !album) {
@@ -739,7 +766,7 @@ export class LibraryIndex {
           }
         }
       }
-      if (!src && !this.full && !this.changedAt) {
+      if (!src && !this.full && !this.changedAt && !recovering) {
         const [count, top] = await read<[number, string[]]>("index_head");
         valid();
         if (
@@ -956,7 +983,7 @@ export class LibraryIndex {
         }
         rows.push(...(await clean(part)).map(keepPreview));
         valid();
-        if (done && src && !short && !this.overlays.size) {
+        if (done && src && !short && !this.partial && !this.overlays.size) {
           const album = this.albums.find((a) => a.id === src);
           const videosInSet = videoCount + rows.filter((p) => p.video).length;
           if (

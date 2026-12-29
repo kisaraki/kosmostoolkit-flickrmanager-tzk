@@ -25,7 +25,15 @@ async function until(done: () => boolean, timeout = 6000) {
   }
 }
 type Params = Record<string, unknown>;
-function setup(respond: (command: string, args: Params) => unknown) {
+function setup(
+  respond: (command: string, args: Params) => unknown,
+  callbacks: Partial<
+    Pick<
+      ConstructorParameters<typeof LibraryIndex>[0],
+      "catalog" | "completeAlbum"
+    >
+  > = {},
+) {
   const h = {
     view: emptyFrame(),
     activity: null as Activity | null,
@@ -48,6 +56,7 @@ function setup(respond: (command: string, args: Params) => unknown) {
     },
     publish: (v) => (h.view = v),
     catalog: () => {},
+    ...callbacks,
     status: (a) => (h.activity = a),
   });
   const idle = async () => {
@@ -1285,5 +1294,97 @@ test("a catalogue error during a full album rebuild does not require repeating t
   await flush();
   assert.deepEqual(h.calls.slice(5), ["refresh"]);
   assert.equal(h.activity, null);
+  index.close();
+});
+
+test("a provisional login displays known albums, never persists a partial list and recovers without reindexing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stale = true;
+  const lists: string[][] = [];
+  const checkpoints: string[] = [];
+  const { h, index } = setup(
+    (cmd, args) => {
+      if (cmd === "refresh") {
+        if (stale) throw "相簿總數變動，Flickr 回報 743 本，實收 742 本。";
+        return [album, walk];
+      }
+      return [[photo(String(args.album || "1"))], 1, 1, []];
+    },
+    {
+      catalog: (rows) => lists.push(rows.map((r) => r.id)),
+      completeAlbum: (a) => checkpoints.push(a.id),
+    },
+  );
+  const tick = async (ms = 100) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  index.start([album], true);
+  await tick();
+  assert.deepEqual(h.view.photos, [photo("1")]);
+  index.open("11");
+  await tick();
+  assert.deepEqual(h.view.photos, [photo("11")]);
+  assert.deepEqual(checkpoints, []);
+  assert.deepEqual(lists, []);
+  await tick(30000);
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
+  assert.deepEqual(h.view.photos, [photo("11")]);
+  await tick(120000);
+  assert.equal(h.calls.length, 3);
+  stale = false;
+  index.retryCatalog();
+  await tick();
+  assert.deepEqual(lists, [["11", "22"]]);
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh", "refresh"]);
+  assert.equal(h.activity, null);
+  index.open("22");
+  await tick();
+  assert.deepEqual(checkpoints, ["22"]);
+  index.close();
+});
+test("provisional catalogue check is cancelled by logout and cannot run on the next account", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { h, index } = setup(() => [[photo("1")], 1, 1, []]);
+  index.start([album], true);
+  t.mock.timers.tick(80);
+  await flush();
+  index.close();
+  index.start([walk]);
+  t.mock.timers.tick(80);
+  await flush();
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "photos"]);
+  index.close();
+});
+
+test("the single login recheck yields to paging and refreshes only the catalogue", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let finish!: (result: unknown) => void;
+  const lists: string[][] = [];
+  const { index, h } = setup(
+    (cmd, args) => {
+      if (cmd === "refresh") return [album, walk];
+      if (args.page === 1) return [[photo("1")], 2, 2, []];
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+    { catalog: (list) => lists.push(list.map((r) => r.id)) },
+  );
+  index.start([album], true);
+  t.mock.timers.tick(80);
+  await flush();
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "photos"]);
+  finish([[photo("2")], 2, 2, []]);
+  await flush();
+  t.mock.timers.tick(750);
+  await flush();
+  assert.deepEqual(lists, [["11", "22"]]);
+  assert.deepEqual(h.view.photos, [photo("1"), photo("2")]);
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
   index.close();
 });

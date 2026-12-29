@@ -16,6 +16,7 @@ const hints: Record<string, string> = {
 
 export type BatchCommands = {
   busy: boolean;
+  browseOnly?: boolean;
   photoCount: number;
   basket: Basket;
   albumBlock: string;
@@ -27,6 +28,7 @@ export type BatchCommands = {
 export function BatchActions({
   basket,
   busy,
+  browseOnly,
   photoCount,
   albumBlock,
   begin,
@@ -54,7 +56,7 @@ export function BatchActions({
         <button
           className="danger"
           title="只核對連選範圍內的照片與影片，範圍外的選片會保留"
-          disabled={busy}
+          disabled={busy || browseOnly}
           onClick={() => run("delete", marked)}
         >
           {restore ? "永久刪除選取項目…" : "刪除選取項目…"}
@@ -77,7 +79,7 @@ export function BatchActions({
       </div>
     );
   const photoLocked = photoCount < basket.size;
-  const unavailable = busy || !basket.size;
+  const unavailable = busy || browseOnly || !basket.size;
   return (
     <>
       {!restore && (
@@ -161,7 +163,7 @@ export function BatchActions({
         </button>
         <button
           title="清空作業區的全部選片，不刪除原檔（Esc）"
-          disabled={unavailable}
+          disabled={busy || !basket.size}
           onClick={() => remove(new Set(basket.keys()))}
         >
           {restore ? "取消選片" : "清空"}

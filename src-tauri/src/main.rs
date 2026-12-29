@@ -6,11 +6,17 @@ use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
     edits::Info,
     metadata::{Draft, Fields, Preview, Saved},
-    Access, Album, AlbumProgress, Api, Photo, Result,
+    Access, Album, AlbumProgress, Api, CatalogGap, Photo, Result,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
+
+#[derive(serde::Serialize)]
+struct Login {
+    albums: Vec<Album>,
+    gap: Option<CatalogGap>,
+}
 
 #[derive(Default)]
 struct Library {
@@ -20,6 +26,7 @@ struct Library {
     basket: HashSet<String>,
     albums: HashSet<String>,
     index: Vec<Album>,
+    gap: Option<CatalogGap>,
     scan: Option<Scan>,
     draft: Option<Draft>,
     removal: Option<flickr_core::album_admin::RemovalPlan>,
@@ -47,10 +54,14 @@ impl Library {
         self.basket = ids.iter().filter(|id| self.knows(id)).cloned().collect();
     }
     fn loaded(&mut self, id: &str) -> Result<&mut Api> {
+        self.require_complete()?;
+        self.read_loaded(id)
+    }
+    fn read_loaded(&mut self, id: &str) -> Result<&mut Api> {
         if !self.knows(id) {
             return Err("請在目前圖庫重新選擇照片。".into());
         }
-        self.api()
+        self.reader()
     }
     fn check_draft(&self, id: &str, token: &str) -> Result<()> {
         if self.knows(id)
@@ -64,16 +75,32 @@ impl Library {
             Err("照片或 EXIF 編輯工作已變更，請重新開啟。".into())
         }
     }
+    // Fail closed for all management commands, even if invoked outside
+    // the UI or after changing the OAuth permission on this session.
+    fn require_complete(&self) -> Result<()> {
+        if self.gap.is_some() {
+            return Err("相簿清單尚未完整，請先按「更新清單」。目前可瀏覽及選片。".into());
+        }
+        Ok(())
+    }
     fn api(&mut self) -> Result<&mut Api> {
+        self.require_complete()?;
+        self.reader()
+    }
+    fn reader(&mut self) -> Result<&mut Api> {
         self.api.as_mut().ok_or_else(|| "請先連線".into())
+    }
+    fn accept_catalog(&mut self, albums: Vec<Album>, gap: Option<CatalogGap>) -> Login {
+        self.albums = albums.iter().map(|a| a.id.clone()).collect();
+        self.index = albums.clone();
+        self.gap = gap;
+        self.scan = None;
+        Login { albums, gap }
     }
     fn list(&mut self) -> Result<Vec<Album>> {
         self.removal = None;
-        let a = self.api()?.albums()?;
-        self.albums = a.iter().map(|a| a.id.clone()).collect();
-        self.index = a.clone();
-        self.scan = None;
-        Ok(a)
+        let albums = self.reader()?.albums()?;
+        Ok(self.accept_catalog(albums, None).albums)
     }
 }
 #[tauri::command]
@@ -137,7 +164,7 @@ fn record_album(
     })
 }
 #[tauri::command]
-async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> Result<Vec<Album>> {
+async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> Result<Login> {
     work(state, move |lib| {
         let api = flickr_core::auth::desktop_login(access, change, lib.api.as_ref(), |url| {
             open::that(url).map_err(|_| "無法開啟預設瀏覽器".into())
@@ -148,21 +175,25 @@ async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> 
             }
             lib.removal = None;
             lib.api = Some(api);
-            return Ok(lib.index.clone());
+            return Ok(Login {
+                albums: lib.index.clone(),
+                gap: lib.gap,
+            });
         }
         let mut next = Library {
             api: Some(api),
             ..Default::default()
         };
-        let albums = next.list()?;
+        let (albums, gap) = next.reader()?.login_catalog()?;
+        let result = next.accept_catalog(albums, gap);
         *lib = next;
-        Ok(albums)
+        Ok(result)
     })
     .await
 }
 #[tauri::command]
 async fn account_id(state: tauri::State<'_, Store>) -> Result<String> {
-    work(state, |lib| Ok(lib.api()?.account_id().to_owned())).await
+    work(state, |lib| Ok(lib.reader()?.account_id().to_owned())).await
 }
 #[tauri::command]
 async fn logout(state: tauri::State<'_, Store>) -> Result<()> {
@@ -181,7 +212,7 @@ async fn refresh(state: tauri::State<'_, Store>) -> Result<Vec<Album>> {
 #[tauri::command]
 async fn index_head(state: tauri::State<'_, Store>) -> Result<(u64, Vec<String>)> {
     work(state, |lib| {
-        let head = lib.api()?.index_page("", 1)?;
+        let head = lib.reader()?.index_page("", 1)?;
         Ok((head.total, head.photos.into_iter().map(|p| p.id).collect()))
     })
     .await
@@ -196,7 +227,7 @@ async fn cache_page(
         return Err("快取頁碼無效".into());
     }
     work(state, move |lib| {
-        let result = lib.api()?.index_page("", page)?;
+        let result = lib.reader()?.index_page("", page)?;
         Ok((result.photos, result.total, result.pages, result.videos))
     })
     .await
@@ -215,7 +246,7 @@ async fn photos(
         {
             return Err("請重新載入相簿".into());
         }
-        let result = lib.api()?.index_page(&album, page)?;
+        let result = lib.reader()?.index_page(&album, page)?;
         if page == 1 {
             lib.remember(&kept);
             lib.scan = None;
@@ -242,7 +273,7 @@ async fn reload_day(
         if scope.is_empty() || !scope.iter().all(|id| lib.knows(id)) {
             return Err("日期索引已變動，請重新載入相簿。".into());
         }
-        let mut p = lib.api()?.taken_page(&day, page)?;
+        let mut p = lib.reader()?.taken_page(&day, page)?;
         let count = (p.photos.len() + p.videos.len()) as u64;
         p.photos.retain(|x| scope.contains(&x.id));
         Ok((p.photos, p.total, p.pages, count))
@@ -257,6 +288,7 @@ async fn unfiled_step(
     kept: Vec<String>,
 ) -> Result<Report> {
     work(state, move |lib| {
+        lib.require_complete()?;
         if restart {
             lib.remember(&kept);
             lib.ids.clear();
@@ -556,7 +588,7 @@ async fn member_page(
         return Err("相簿或頁碼無效。".into());
     }
     work(state, move |lib| {
-        let row = lib.api()?.page(&album, page, true)?;
+        let row = lib.reader()?.page(&album, page, true)?;
         Ok(MemberPage {
             ids: row.photos.into_iter().map(|p| p.id).collect(),
             videos: row.videos,
@@ -569,7 +601,7 @@ async fn member_page(
 #[tauri::command]
 async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<String>> {
     work(state, move |lib| {
-        lib.loaded(&id)?
+        lib.read_loaded(&id)?
             .sets(&id)
             .map_err(|e| format!("flickr.photos.getAllContexts · 項目 {id} · {e}"))
     })
@@ -578,7 +610,7 @@ async fn photo_albums(state: tauri::State<'_, Store>, id: String) -> Result<Vec<
 #[tauri::command]
 async fn check_sync(state: tauri::State<'_, Store>, id: String) -> Result<SyncStatus> {
     work(state, move |lib| {
-        let api = lib.api()?;
+        let api = lib.reader()?;
         let info = api.lookup_media(&id)?;
         let (albums, warning) = if info.is_some() {
             match api.sets(&id) {
@@ -599,7 +631,7 @@ async fn check_sync(state: tauri::State<'_, Store>, id: String) -> Result<SyncSt
 }
 #[tauri::command]
 async fn photo_info(state: tauri::State<'_, Store>, id: String) -> Result<Info> {
-    work(state, move |lib| lib.loaded(&id)?.info(&id)).await
+    work(state, move |lib| lib.read_loaded(&id)?.info(&id)).await
 }
 #[tauri::command]
 async fn rename_photo(
@@ -765,6 +797,40 @@ fn main() {
 #[cfg(test)]
 mod basket_tests {
     use super::*;
+    #[test]
+    fn provisional_login_has_only_loaded_album_ids_and_no_management_until_full_refresh() {
+        let mut lib = Library::default();
+        let row = Album {
+            id: "11".into(),
+            title: "旅行".into(),
+            count: 1,
+            videos: None,
+            updated: None,
+        };
+        let result = lib.accept_catalog(
+            vec![row.clone()],
+            Some(CatalogGap {
+                reported: 2,
+                received: 1,
+            }),
+        );
+        assert!(lib.albums.contains("11") && !lib.albums.contains("22"));
+        assert!(lib.require_complete().is_err());
+        assert!(lib.api().err().unwrap().contains("更新清單"));
+        let wire = serde_json::to_value(result).unwrap();
+        assert_eq!(wire["gap"]["reported"], 2);
+        assert_eq!(wire["albums"][0]["id"], "11");
+        let ready = lib.accept_catalog(
+            vec![Album {
+                id: "22".into(),
+                ..row
+            }],
+            None,
+        );
+        assert!(lib.require_complete().is_ok());
+        assert!(ready.gap.is_none());
+        assert!(!lib.albums.contains("11") && lib.albums.contains("22"));
+    }
     #[test]
     fn receipt_distinguishes_preflight_and_write_failures_without_progress_delivery() {
         let before = record_album(|_| {}, |_| Err("preflight".into()));
