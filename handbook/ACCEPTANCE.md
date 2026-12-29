@@ -79,6 +79,7 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
 | 跨相簿拖曳至首尾、再加入及 Shift 連選 | 編號從 0 開始，重整後順序與來源保留。取消拖曳不更動順序 | [basket](../src/basket.test.ts) |
 | 幻燈片設定與播放 | 0 或 1 筆停用，2 筆以上可開始。核對 1024 × 768、全螢幕、橫直比、0.1 秒、兩種縮放、鍵盤控制與影片 5 秒自動略過 | [slides](../src/slides.test.ts)及雙平台實機 |
+| 幻燈片循環播放次數 | 1 播完一輪後結束，3 播完三輪後結束，0 持續循環直到 Esc。空白、負數及小數不能開始。測試暫停、換張與末張影片略過時的輪次。 | [播放測試](../src/slides.test.ts)、[視窗參數](../src-tauri/src/slideshow.rs) |
 | 原檔快取 | 影片不下載原檔。相同帳號和縮圖命中快取，換帳號、版本變動、過期、下載失敗或清除時不沿用。無法取得原檔改用縮圖 | [顯示快取測試](../flickr-core/src/slides.rs) |
 | 膠片批次作業區的完成詢問 | 成功後僅詢問一次。保留、關閉或 Esc 不清空。清空不送 Flickr 請求，等待期間新增或重選的項目保留。失敗、部分完成、被新操作取代都不問 | [basket.test.ts](../src/basket.test.ts)、[albumVerifier.test.ts](../src/albumVerifier.test.ts) |
 | 499、500、501 筆照片與影片 | 前兩者可手動切換分群，501 筆自動分群。換日、取消分群回到第一頁並保留選片，無須重讀清單 | [reload.test.ts](../src/reload.test.ts) |

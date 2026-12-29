@@ -10,7 +10,7 @@ export const defaults = {
   fullscreen: false,
   original: false,
   fit: true,
-  loop: false,
+  rounds: "1",
 };
 export type Settings = typeof defaults;
 export type Show = {
@@ -20,7 +20,7 @@ export type Show = {
   fullscreen: boolean;
   original: boolean;
   fit: boolean;
-  loop: boolean;
+  rounds: number;
   interval: number;
 };
 export function resize(s: Settings, key: "width" | "height", value: string) {
@@ -42,6 +42,13 @@ export function milliseconds(value: string) {
     ? Math.round(n * 1000)
     : 0;
 }
+// Match the unsigned value accepted by the native window. Never turn an
+// empty or malformed field into the unlimited playback sentinel.
+export const maxRounds = 0xffff_ffff;
+export function parseRounds(value: string): number | undefined {
+  const n = Number(value);
+  return /^\d+$/.test(value) && n <= maxRounds ? n : undefined;
+}
 const keys = new Map<string, Action>([
   ["ArrowLeft", "prev"],
   ["PageUp", "prev"],
@@ -54,32 +61,31 @@ const keys = new Map<string, Action>([
 ]);
 export type Action = "prev" | "next" | "pause" | "first" | "last" | "close";
 export const shortcuts = (key: string): Action | undefined => keys.get(key);
-export type Cursor = { index: number; paused: boolean };
+export type Cursor = { index: number; paused: boolean; round: number };
 export function step(
   cursor: Cursor,
   action: Action,
   count: number,
-  loop: boolean,
+  rounds: number,
 ): Cursor | null {
-  const { index, paused } = cursor;
+  const { index, paused, round } = cursor;
   switch (action) {
     case "close":
       return null;
     case "pause":
-      return { index, paused: !paused };
+      return { ...cursor, paused: !paused };
     case "first":
-      return { index: 0, paused };
+      return { ...cursor, index: 0 };
     case "last":
-      return { index: count - 1, paused };
+      return { ...cursor, index: count - 1 };
     case "prev":
-      return {
-        index: index === 0 ? (loop ? count - 1 : 0) : index - 1,
-        paused,
-      };
+      if (index > 0) return { ...cursor, index: index - 1 };
+      if (round === 1 && rounds !== 0) return cursor;
+      return { index: count - 1, paused, round: Math.max(1, round - 1) };
     case "next":
-      return index + 1 === count && !loop
-        ? null
-        : { index: (index + 1) % count, paused };
+      if (index + 1 < count) return { ...cursor, index: index + 1 };
+      if (rounds !== 0 && round >= rounds) return null;
+      return { index: 0, paused, round: round + 1 };
   }
 }
 

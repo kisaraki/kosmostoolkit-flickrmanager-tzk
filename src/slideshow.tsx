@@ -19,6 +19,8 @@ import {
   resize,
   orient,
   milliseconds,
+  maxRounds,
+  parseRounds,
   preload,
   shortcuts,
   step,
@@ -74,7 +76,8 @@ export function SlideSettings({
   const opening = useRef(false);
   const width = Number(s.width),
     height = Number(s.height),
-    interval = milliseconds(s.seconds);
+    interval = milliseconds(s.seconds),
+    rounds = parseRounds(s.rounds);
   const valid =
     s.fullscreen ||
     [width, height].every((v) => Number.isInteger(v) && v > 0 && v <= 32768);
@@ -84,7 +87,14 @@ export function SlideSettings({
     valid && !s.fullscreen ? width / height : screen.width / screen.height;
   const set = (patch: Partial<Settings>) => change({ ...s, ...patch });
   async function start() {
-    if (opening.current || !valid || !interval || items.length < 2) return;
+    if (
+      opening.current ||
+      !valid ||
+      !interval ||
+      rounds === undefined ||
+      items.length < 2
+    )
+      return;
     opening.current = true;
     fail("");
     setPlaying(true);
@@ -101,7 +111,7 @@ export function SlideSettings({
       original: s.original,
       fullscreen: s.fullscreen,
       fit: s.fit,
-      loop: s.loop,
+      rounds,
     };
     try {
       await invoke("open_slideshow", { show });
@@ -180,6 +190,21 @@ export function SlideSettings({
               />
             </label>
             <label>
+              循環播放次數
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max={maxRounds}
+                step="1"
+                required
+                value={s.rounds}
+                aria-describedby="slide-rounds-help"
+                aria-invalid={rounds === undefined}
+                onChange={(e) => set({ rounds: e.target.value })}
+              />
+            </label>
+            <label>
               照片縮放
               <select
                 value={s.fit ? "fit" : "actual"}
@@ -228,14 +253,7 @@ export function SlideSettings({
               />
               固定比例
             </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={s.loop}
-                onChange={(e) => set({ loop: e.target.checked })}
-              />
-              循環播放
-            </label>
+            <small id="slide-rounds-help">0 無限循環，1 播放一輪</small>
           </div>
           <fieldset className="show-fields sizes" disabled={s.fullscreen}>
             {(["width", "height"] as const).map((k) => (
@@ -286,6 +304,11 @@ export function SlideSettings({
               </select>
             </label>
           </fieldset>
+          {rounds === undefined && (
+            <small role="alert">
+              循環播放次數請輸入 0 到 4,294,967,295 之間的整數。
+            </small>
+          )}
           {(!interval || !valid) && (
             <small role="alert">
               請使用 0.1 秒的倍數，寬高請填入 1 到 32,768 之間的整數。
@@ -321,7 +344,9 @@ export function SlideSettings({
             <button
               type="submit"
               className="cta"
-              disabled={items.length < 2 || !interval || !valid}
+              disabled={
+                items.length < 2 || !interval || !valid || rounds === undefined
+              }
               title="從第 0 張開始展示"
             >
               <Play size={14} />
@@ -407,7 +432,11 @@ function Player({
   queue: Queue | null;
   exit: () => void;
 }) {
-  const [cursor, move] = useState<Cursor>({ index: 0, paused: false });
+  const [cursor, move] = useState<Cursor>({
+    index: 0,
+    paused: false,
+    round: 1,
+  });
   const [controls, visible] = useState(true);
   const [videoOpened, opened] = useState(false);
   const [error, fail] = useState("");
@@ -424,7 +453,7 @@ function Player({
       resume ? { ...cursor, paused: false } : cursor,
       action,
       show.items.length,
-      show.loop,
+      show.rounds,
     );
     if (!next) {
       exit();
@@ -478,7 +507,7 @@ function Player({
   const cursorRef = useRef(index);
   cursorRef.current = index;
   async function playVideo() {
-    move({ index, paused: true });
+    move({ ...cursor, paused: true });
     opened(true);
     try {
       await invoke("view_photo", { id: item.id });
@@ -545,6 +574,11 @@ function Player({
           }}
         >
           <strong>第 {index} 張</strong>
+          {show.rounds !== 1 && (
+            <span className="show-round">
+              第 {cursor.round} / {show.rounds || "∞"} 輪　
+            </span>
+          )}
           <span>{item.title || "未命名"}</span>
         </div>
         {progress && <small>{progress}</small>}

@@ -37,8 +37,7 @@ pub struct Show {
     fullscreen: bool,
     original: bool,
     fit: bool,
-    #[serde(rename = "loop")]
-    repeat: bool,
+    rounds: u32,
 }
 impl Show {
     fn validate(&self) -> Result<()> {
@@ -147,6 +146,9 @@ async fn play(window: &WebviewWindow, show: &Show) -> Result<()> {
         .and_then(|_| {
             if show.fullscreen {
                 player.set_simple_fullscreen(true)?;
+            } else {
+                // Window creation can round the content area on HiDPI displays.
+                player.set_size(tauri::PhysicalSize::new(show.width, show.height))?;
             }
             player.set_focus()
         })
@@ -260,9 +262,31 @@ pub async fn clear_originals(window: WebviewWindow, shows: State<'_, Shows>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture(rounds: serde_json::Value) -> serde_json::Result<Show> {
+        serde_json::from_value(serde_json::json!({
+          "items":[{"id":"1","title":"a","thumb":""},{"id":"2","title":"b","thumb":"","video":true}],
+          "interval":3100,"width":1024,"height":768,"original":true,"fullscreen":false,"fit":true,"rounds":rounds
+        }))
+    }
+    #[test]
+    fn playback_rounds_round_trip_and_reject_malformed_input() {
+        for n in [0u32, 1, 3, u32::MAX] {
+            let show = fixture(n.into()).unwrap();
+            assert_eq!(serde_json::to_value(show).unwrap()["rounds"], n);
+        }
+        for invalid in [
+            (-1).into(),
+            1.5.into(),
+            true.into(),
+            "".into(),
+            (u32::MAX as u64 + 1).into(),
+        ] {
+            assert!(fixture(invalid).is_err());
+        }
+    }
     #[test]
     fn invalid_sizes_and_inexact_intervals_are_rejected() {
-        let mut show:Show=serde_json::from_value(serde_json::json!({"items":[{"id":"1","title":"a","thumb":""},{"id":"2","title":"b","thumb":"","video":true}],"interval":3100,"width":1024,"height":768,"original":true,"fullscreen":false,"fit":true,"loop":false})).unwrap();
+        let mut show = fixture(1.into()).unwrap();
         assert!(show.validate().is_ok());
         show.interval = 101;
         assert!(show.validate().is_err());

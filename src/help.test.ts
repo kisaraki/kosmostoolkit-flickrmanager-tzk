@@ -167,6 +167,7 @@ test("HELP covers filmstrip order, playback controls, video decisions and origin
     "幻燈片模式 開始展示",
     "固定比例 21:9 全螢幕",
     "切換秒數 0.1",
+    "循環播放次數 0 無限",
     "PgUp PgDn Home End Esc",
     "影片封面 5 秒",
     "原始尺寸 符合視窗",
