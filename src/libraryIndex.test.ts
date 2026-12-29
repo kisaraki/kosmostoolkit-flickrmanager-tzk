@@ -1145,3 +1145,145 @@ test("an account refresh invalidates a warm unfiled list when another device upl
   assert.deepEqual(h.view.photos, remote);
   index.close();
 });
+
+const drift = "相簿總數變動，請重新整理";
+const walk = { ...album, id: "22", title: "walk" };
+test("a broken catalogue never blocks browsing known album IDs or repeats on each click", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let broken = true;
+  const { index, h } = setup((cmd, a) => {
+    if (cmd === "refresh") {
+      if (broken) throw drift;
+      return [album, walk];
+    }
+    return [[photo(String(a.album || "9"))], 1, 1, []];
+  });
+  const tick = async (ms = 100) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  index.start([album, walk]);
+  await tick();
+  index.sync([]);
+  await tick();
+  for (const ms of [2500, 8000, 20000]) await tick(ms);
+  assert.match(h.activity?.text ?? "", /相簿總數變動/);
+  h.calls = [];
+  for (const id of ["11", "22", "11", ""]) {
+    index.open(id);
+    await tick();
+    assert.deepEqual(h.view.photos, [photo(id || "9")]);
+    assert.equal(h.activity, null);
+  }
+  assert.deepEqual(h.calls, ["photos", "photos"]);
+  broken = false;
+  index.sync([]);
+  await tick();
+  assert.equal(h.activity, null);
+  assert.deepEqual(h.calls.slice(2), ["refresh", "photos"]);
+  index.close();
+});
+test("a late failed catalogue from pending photos cannot block the next album", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fail!: (e: string) => void;
+  const { h, index } = setup((cmd, a) =>
+    cmd === "refresh"
+      ? new Promise((_, reject) => {
+          fail = reject;
+        })
+      : [[photo(String(a.album))], 1, 1, []],
+  );
+  index.start([album, walk]);
+  index.open(unfiled);
+  t.mock.timers.tick(80);
+  await flush();
+  index.open("22");
+  fail(drift);
+  t.mock.timers.tick(80);
+  await flush();
+  assert.deepEqual(h.calls, ["refresh", "photos"]);
+  assert.deepEqual(h.view.photos, [photo("22")]);
+  assert.equal(h.activity, null);
+  index.close();
+});
+test("catalogue drift does not turn a live album sync into a photo retry loop", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { h, index } = setup((cmd) => {
+    if (cmd === "refresh") throw Error(drift);
+    return [[photo(String(h.calls.length))], 1, 1, []];
+  });
+  index.start([album]);
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.sync([]);
+  for (const ms of [100, 2500, 8000, 20000]) {
+    t.mock.timers.tick(ms);
+    await flush();
+  }
+  assert.deepEqual(h.calls, ["photos", "refresh", "photos"]);
+  assert.deepEqual(h.view.photos, [photo("3")]);
+  assert.ok(h.activity?.error && !h.activity.rebuilding);
+  index.open(unfiled);
+  t.mock.timers.tick(80);
+  await flush();
+  assert.equal(h.calls.at(-1), "refresh");
+  assert.ok(h.activity?.error);
+  assert.equal(h.view.loaded, 0);
+  index.close();
+});
+test("navigation prioritises the new album but still settles a pending membership edit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { h, index } = setup((cmd, a) =>
+    cmd === "refresh"
+      ? [album, walk]
+      : [[photo(String(a.album || "1"))], 1, 1, []],
+  );
+  index.start([album, walk]);
+  t.mock.timers.tick(80);
+  await flush();
+  index.verifiedAlbum(detach, detach.ids);
+  index.open("22");
+  t.mock.timers.tick(80);
+  await flush();
+  assert.deepEqual(h.view.photos, [photo("22")]);
+  t.mock.timers.tick(750);
+  await flush();
+  assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
+  assert.equal(h.activity, null);
+  index.close();
+});
+
+test("a catalogue error during a full album rebuild does not require repeating the rebuild", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stale = true;
+  const { h, index } = setup((cmd, a) => {
+    if (cmd === "refresh") {
+      if (stale) throw "相簿分頁重複，第 2 頁含重複的相簿。";
+      return [{ ...album, count: 2 }];
+    }
+    return [[photo(String(a.page))], 2, 2, []];
+  });
+  index.start([{ ...album, count: 2 }]);
+  index.open("11");
+  t.mock.timers.tick(80);
+  await flush();
+  index.sync([], true);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls, [
+    "photos",
+    "photos",
+    "refresh",
+    "photos",
+    "photos",
+  ]);
+  assert.ok(h.activity?.catalog);
+  stale = false;
+  index.sync([]);
+  t.mock.timers.tick(100);
+  await flush();
+  assert.deepEqual(h.calls.slice(5), ["refresh"]);
+  assert.equal(h.activity, null);
+  index.close();
+});

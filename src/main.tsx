@@ -1856,9 +1856,13 @@ function Library() {
                       <Problem
                         reason={activity.text}
                         summary={
-                          activity.pagination
-                            ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
-                            : "同步未完成。請確認連線與可用額度，再重試同步。"
+                          activity.catalog
+                            ? special
+                              ? "相簿清單尚未一致，暫停判斷待處理照片。仍可開啟「我的相簿」瀏覽。"
+                              : "相簿清單暫時沿用上次結果。可繼續瀏覽，稍後再按「更新清單」。"
+                            : activity.pagination
+                              ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"
+                              : "同步未完成。請確認連線與可用額度，再重試同步。"
                         }
                       />
                     ) : (

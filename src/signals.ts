@@ -4,6 +4,8 @@ export function signal(
   kind: "index" | "sync",
   provisional = false,
 ) {
+  if (activity?.catalog && kind === "sync")
+    return { color: "amber", text: "相簿清單待更新，仍可瀏覽已知相簿" };
   if (activity?.deferred)
     return { color: "amber", text: "相簿歸屬尚未確認，請勿重送變更" };
   if (!activity && provisional)
@@ -37,7 +39,7 @@ export function syncCommand(
 ) {
   if (activity?.error && !(activity.deferred && membershipRetry))
     return {
-      label: activity.deferred ? "更新清單" : "重試同步",
+      label: activity.deferred || activity.catalog ? "更新清單" : "重試同步",
       retry: true,
       full: !!activity.rebuilding,
     };

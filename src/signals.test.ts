@@ -59,3 +59,14 @@ test("the sync light names the current scope and preserves retry semantics", () 
   assert.equal(syncCommand(deferred, "list", false).label, "更新清單");
   assert.equal(syncCommand(deferred, "day", true).retry, false);
 });
+
+test("an incomplete catalogue calls for a list check, not a full index rebuild", () => {
+  const a = { text: "相簿總數變動", catalog: true, error: true, syncing: true };
+  assert.equal(signal(a, "index").color, "green");
+  assert.equal(signal(a, "sync").color, "amber");
+  assert.deepEqual(syncCommand(a, "page", false), {
+    label: "更新清單",
+    retry: true,
+    full: false,
+  });
+});

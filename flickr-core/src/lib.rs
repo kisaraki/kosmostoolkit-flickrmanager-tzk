@@ -155,6 +155,64 @@ fn page_count(v: &Value, page: u64) -> Result<(u64, u64)> {
     }
     Ok((total, pages))
 }
+// Retry only a changing getList snapshot. Use a different page boundary
+// so a cached page cannot be combined with pages from the first attempt.
+fn read_catalog(
+    mut fetch: impl FnMut(u64, u64) -> Result<Value>,
+) -> Result<(Vec<Album>, Vec<trash::Bin>)> {
+    let mut drift = String::new();
+    'attempt: for limit in [500, 499] {
+        let mut out = vec![];
+        let mut bins = vec![];
+        let mut seen = HashSet::new();
+        let mut page = 1;
+        let mut expected = None;
+        loop {
+            let response = fetch(page, limit)?;
+            let root = &response["photosets"];
+            let (n, pages) = page_count(root, page)?;
+            if expected.is_some_and(|v| v != (n, pages)) {
+                drift = format!("相簿總數變動，第 {page} 頁的總數或頁數與首頁不同。");
+                break;
+            }
+            expected = Some((n, pages));
+            let rows = root["photoset"].as_array().ok_or("相簿清單格式錯誤")?;
+            for a in rows {
+                let id = txt(&a["id"]);
+                check_id(&id)?;
+                if !seen.insert(id.clone()) {
+                    drift = format!("相簿分頁重複，第 {page} 頁含重複的相簿。");
+                    continue 'attempt;
+                }
+                if let Some(bin) =
+                    trash::Bin::parse(&id, &txt(&a["title"]), &txt(&a["description"]))
+                {
+                    bins.push(bin);
+                    continue;
+                }
+                out.push(Album {
+                    id,
+                    title: txt(&a["title"]),
+                    updated: num(&a["date_update"]).filter(|&v| v > 0),
+                    videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
+                    count: num(&a["count_photos"])
+                        .or_else(|| num(&a["photos"]))
+                        .unwrap_or(0),
+                });
+            }
+            if page >= pages {
+                if seen.len() as u64 != n {
+                    drift = format!("相簿總數變動，Flickr 回報 {n} 本，實收 {} 本。", seen.len());
+                    break;
+                }
+                return Ok((out, bins));
+            }
+            page += 1;
+        }
+    }
+    Err(drift)
+}
+
 impl Api {
     pub fn account_id(&self) -> &str {
         &self.user
@@ -228,47 +286,15 @@ impl Api {
         self.call(m, false, p)
     }
     pub fn albums(&mut self) -> Result<Vec<Album>> {
-        let mut out = vec![];
-        let mut bins = vec![];
-        let mut seen = HashSet::new();
-        let mut page = 1;
-        loop {
-            let response = self.get(
+        let (out, bins) = read_catalog(|page, limit| {
+            self.get(
                 "flickr.photosets.getList",
-                &[("page", &page.to_string()), ("per_page", "500")],
-            )?;
-            let root = &response["photosets"];
-            let (n, pages) = page_count(root, page)?;
-            for a in root["photoset"].as_array().into_iter().flatten() {
-                let id = txt(&a["id"]);
-                check_id(&id)?;
-                if !seen.insert(id.clone()) {
-                    return Err("相簿分頁重複，請重新整理".into());
-                }
-                if let Some(bin) =
-                    trash::Bin::parse(&id, &txt(&a["title"]), &txt(&a["description"]))
-                {
-                    bins.push(bin);
-                    continue;
-                }
-                out.push(Album {
-                    id,
-                    title: txt(&a["title"]),
-                    updated: num(&a["date_update"]).filter(|&v| v > 0),
-                    videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
-                    count: num(&a["count_photos"])
-                        .or_else(|| num(&a["photos"]))
-                        .unwrap_or(0),
-                });
-            }
-            if page >= pages {
-                if seen.len() as u64 != n {
-                    return Err("相簿總數變動，請重新整理".into());
-                }
-                break;
-            }
-            page += 1;
-        }
+                &[
+                    ("page", &page.to_string()),
+                    ("per_page", &limit.to_string()),
+                ],
+            )
+        })?;
         self.bins = Some(bins);
         Ok(out)
     }
@@ -1855,6 +1881,59 @@ mod tests {
         ] {
             assert!(Api::parse_reply("flickr.photos.getInfo", reply).is_err());
         }
+    }
+    #[test]
+    fn catalog_uses_raw_ids_including_the_managed_bin() {
+        use serde_json::json;
+        let (list,bins)=read_catalog(|page,limit|{
+           assert_eq!((page,limit),(1,500));
+           Ok(json!({"photosets":{"page":1,"pages":1,"total":2,"photoset":[
+             {"id":"11","title":"旅行"},
+             {"id":"22","title":"待刪除相簿","description":{"_content":"tzKflickrmanager-trash-v1 a6ecb874-f354-4615-953a-8f071b863aca 2026-12-20 cb22fc47-425e-4944-962d-f66b9e9562db"}}
+           ]}}))
+        }).unwrap();
+        assert_eq!((list.len(), bins.len()), (1, 1));
+        assert_eq!(list[0].id, "11");
+    }
+    #[test]
+    fn catalog_drift_restarts_at_page_one_without_mixing_results() {
+        use serde_json::json;
+        let mut calls = vec![];
+        let (list,_)=read_catalog(|page,limit|{
+            calls.push((page, limit));
+            let (id,total,pages)=match (limit,page) {
+               (500,1)=>("11",3,2),
+               (500,2)=>("22",2,2),
+               (499,1)=>("33",1,1),
+               _=>panic!("unexpected read")
+            };
+            Ok(json!({"photosets":{"page":page,"pages":pages,"total":total,"photoset":[{"id":id}]}}))
+        }).unwrap();
+        assert_eq!(calls, [(1, 500), (2, 500), (1, 499)]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "33");
+    }
+    #[test]
+    fn catalog_aborts_on_persistent_drift_duplicates_or_service_errors() {
+        use serde_json::json;
+        for rows in [json!([{"id":"11"}]), json!([{"id":"11"},{"id":"11"}])] {
+            let mut calls = 0;
+            let err = read_catalog(|_, _| {
+                calls += 1;
+                Ok(json!({"photosets":{"page":1,"pages":1,"total":2,"photoset":rows}}))
+            })
+            .unwrap_err();
+            assert!(err.contains("相簿總數變動") || err.contains("相簿分頁重複"));
+            assert_eq!(calls, 2);
+        }
+        let mut calls = 0;
+        let err = read_catalog(|_, _| {
+            calls += 1;
+            Err("HTTP 429".into())
+        })
+        .unwrap_err();
+        assert_eq!(err, "HTTP 429");
+        assert_eq!(calls, 1);
     }
     #[test]
     fn page_numbers() {

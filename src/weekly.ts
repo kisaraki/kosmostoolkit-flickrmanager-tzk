@@ -213,8 +213,12 @@ export async function rebuild(week: string, h: Host) {
           if (
             ids.length - count !== album.count ||
             (album.videos != null && count !== album.videos)
-          )
-            throw Error("相簿張數已變動，請同步相簿清單");
+          ) {
+            // The album and the catalogue can propagate at different times.
+            // Keep other checkpoints, but never publish negative memberships.
+            deferred++;
+            continue;
+          }
           await h.put(key, {
             ids,
             count: album.count,

@@ -265,3 +265,28 @@ test("weekly inventory yields to a complete foreground snapshot, never splices p
   await rebuild("week", h);
   assert.equal(requests, 1);
 });
+
+test("one inconsistent album count leaves only that checkpoint pending and publishes no partial memberships", async () => {
+  const { h, records, calls } = setup();
+  const read = h.members;
+  h.members = async (id, n) =>
+    id === "A" ? { ids: ["0"], videos: [], total: 1, pages: 1 } : read(id, n);
+  let deferred = false;
+  h.status = (state) => {
+    deferred = !!state.deferred;
+  };
+  const publish = h.publish;
+  h.publish = async (_, sets) => {
+    assert.equal(sets, null);
+  };
+  await rebuild("week", h);
+  assert.ok(deferred);
+  assert.deepEqual(calls, ["B"]);
+  assert.ok(!records.has(albumKey("week", "A")) && !records.has("complete"));
+  assert.ok(records.has(albumKey("week", "B")));
+  h.publish = publish;
+  h.members = read;
+  await rebuild("week", h);
+  assert.deepEqual(calls, ["B", "A"]);
+  assert.equal(records.get("complete"), "week");
+});

@@ -73,6 +73,7 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 
 | 情境 | 應觀察到的結果 | 可參照的測試 |
 | --- | --- | --- |
+| 相簿總數不符，從待處理照片連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
 | HELP 在 LF 和 CRLF 兩種換行格式 | 能解析 12 節，每列有三欄，搜尋「同步」「待刪除」能找到內容 | [help.test.ts](../src/help.test.ts) |
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
 | 53 筆符合解除來源、202 筆不符合 | 顯示兩個數字，只送出 53 筆，其餘留在作業區 | [removal](../src/removal.test.ts)、[命令測試](../src-tauri/src/main.rs) |

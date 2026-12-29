@@ -90,7 +90,8 @@ export function startWeekly(
         if (/分頁|相簿張數已變動/.test(message)) {
           status({
             error: true,
-            text: "每週快取 · 清單尚未一致，已保存進度，下次連線接續。",
+            text:
+              "每週快取 · 已保存進度，下次連線接續。仍可瀏覽相簿。" + message,
           });
           return;
         }

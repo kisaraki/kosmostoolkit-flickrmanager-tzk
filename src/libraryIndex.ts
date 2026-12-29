@@ -58,6 +58,7 @@ export type Activity = {
   text: string;
   error?: boolean;
   pagination?: boolean;
+  catalog?: boolean;
   deferred?: boolean;
   paused?: boolean;
 };
@@ -81,6 +82,7 @@ type PhotoPage = [Photo[], number, number, string[]];
 const obsolete = Symbol("obsolete");
 class PaginationDrift extends Error {}
 class CatalogDrift extends PaginationDrift {}
+class CatalogUnavailable extends Error {}
 class IncompleteAlbum extends PaginationDrift {}
 const dayBudget = Symbol("daily search would exceed album cost");
 const retryDelays = [2500, 8000, 20000];
@@ -124,6 +126,9 @@ export class LibraryIndex {
   private virtualHead?: Head;
   private albums: Album[] = [];
   private needList = false;
+  // Only a write creates a cross-view obligation. An interrupted read
+  // (including an unfiled scan) belongs to the view that requested it.
+  private catalogDirty = false;
   private catalogRevision = 0;
   private full = false;
   private forceLive = false;
@@ -161,7 +166,8 @@ export class LibraryIndex {
     this.days.clear();
     this.pendingCatalog.clear();
     this.overlays.clear();
-    this.needList = this.full = this.stopped = this.deferred = false;
+    this.catalogDirty = this.needList = false;
+    this.full = this.stopped = this.deferred = false;
     this.synced = this.changedAt = this.lastWrite = 0;
     this.host.status(null);
   }
@@ -226,6 +232,9 @@ export class LibraryIndex {
     }
     this.display(hit?.view ?? emptyFrame(src));
     this.full = !hit || Date.now() - hit.time >= age;
+    // A cold album can read its own pages immediately. Settle any outstanding
+    // write afterwards, even if the user keeps switching between albums.
+    this.needList = this.catalogDirty && (!this.full || src === unfiled);
     // An older large account can use the same live catalogue and head check
     // as foreground sync. A changed count or ordering still forces a rebuild.
     if (
@@ -421,7 +430,7 @@ export class LibraryIndex {
       this.host.catalog(this.albums);
     }
     if (!metadata) {
-      this.needList = true;
+      this.catalogDirty = this.needList = true;
       this.catalogRevision++;
     }
     if (
@@ -511,10 +520,22 @@ export class LibraryIndex {
           this.timer = undefined;
           // A membership edit may have arrived while paging through the
           // account. Finish the original read, then refresh only the catalogue.
+          this.needList ||= this.catalogDirty;
           if (this.needList) this.schedule(750);
           else this.host.status(null);
         } catch (e) {
           if (ticket !== this.epoch || e === obsolete) return;
+          if (e instanceof CatalogUnavailable) {
+            this.timer = undefined;
+            this.stopped = true;
+            this.host.status({
+              error: true,
+              syncing: true,
+              catalog: true,
+              text: e.message,
+            });
+            return;
+          }
           const pagination =
             e instanceof PaginationDrift ||
             /分頁|日期不符|總數變動|日期搜尋結果不完整/.test(String(e));
@@ -599,15 +620,34 @@ export class LibraryIndex {
     };
     let matchedProjection = false;
     let checkedHead: Head | undefined;
+    let list: Album[] | undefined;
+    let catalogError: CatalogUnavailable | undefined;
     if (this.needList) {
-      let stamp: number, list: Album[];
+      let stamp: number;
       // A membership edit can arrive while this call waits for the
       // foreground lock. Do not replace a newer catalogue with its reply.
       do {
         stamp = this.catalogRevision;
-        list = await read<Album[]>("refresh");
+        try {
+          list = await read<Album[]>("refresh");
+        } catch (e) {
+          valid();
+          if (!/相簿總數變動|相簿分頁重複/.test(String(e))) throw e;
+          // The backend has already tried a fresh, independently paged list.
+          // Never use partial results for membership or clear verified edits.
+          catalogError = new CatalogUnavailable(String(e));
+          list = undefined;
+          if (stamp === this.catalogRevision)
+            this.catalogDirty = this.needList = false;
+          if (special || (!this.full && !this.days.size) || this.overlays.size)
+            throw catalogError;
+          break;
+        }
         valid();
       } while (stamp !== this.catalogRevision);
+    }
+    if (list) {
+      this.catalogDirty = false;
       for (const edit of this.pendingCatalog.values())
         list = applyCatalog(list, edit);
       this.pendingCatalog.clear();
@@ -998,6 +1038,13 @@ export class LibraryIndex {
           this.report({ text: "背景索引 " + page + " / " + pages + " 頁" });
       }
     } else if (!this.full && !this.days.size) this.display(this.current, true);
+    if (catalogError) {
+      // The independent media read finished. A later catalogue check
+      // should not replay a whole rebuild or an old date range.
+      this.full = this.forceLive = false;
+      this.days.clear();
+      throw catalogError;
+    }
     if (!this.needList) this.changedAt = 0;
     this.overlays.clear();
   }
