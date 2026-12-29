@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "album-index"
-version = "0.8.10"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "flickr-core",
@@ -29,7 +29,6 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
- "tauri-plugin-dialog",
  "tauri-plugin-updater",
 ]
 

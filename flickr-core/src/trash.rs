@@ -1,7 +1,6 @@
-//! Account-scoped recycle bin. Never enqueue from a cache entry or tag on Flickr.
-//! The journal is separate from all disposable caches. No cloud write before
-//! the deletion/restore intent and the frozen daily selection are on disk.
-pub mod sharing;
+//! The Flickr photoset is authoritative. Local records bind restoration and
+//! permanent deletion to the signed-in owner, enrollment and media version.
+mod physical;
 use crate::{
     check_id,
     edits::{delete_text, Info},
@@ -10,6 +9,8 @@ use crate::{
     Access, Album, Api, Result,
 };
 use chrono::Local;
+pub(crate) use physical::Bin;
+use physical::Physical;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -36,14 +37,18 @@ pub struct Item {
     token: String,
     revision: String,
     held: bool,
+    #[serde(default)]
+    first_seen: Option<String>,
 }
 #[derive(Serialize, Deserialize, Default)]
 struct Ledger {
     owner: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    link: Option<sharing::Link>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    shared: Option<sharing::Shared>,
+    #[serde(default)]
+    bin: Option<Bin>,
+    #[serde(default)]
+    ticket: String,
+    #[serde(default)]
+    legacy: Vec<Item>,
     items: Vec<Item>,
     day: String,
     batch: Vec<String>,
@@ -62,6 +67,7 @@ pub enum Action {
     Open,
     List,
     Stage,
+    Import,
     Restore,
     Purge,
     Empty,
@@ -69,8 +75,9 @@ pub enum Action {
 
 #[derive(Serialize, Default)]
 pub struct Outcome {
-    pub sharing: Option<sharing::View>,
     pub items: Vec<Item>,
+    legacy: Vec<Item>,
+    album: Option<String>,
     pub deleted: Vec<String>,
     pub affected: HashSet<String>,
     pub restored: HashMap<String, Vec<String>>,
@@ -97,47 +104,42 @@ struct Journal {
     data: Ledger,
     path: PathBuf,
     _lock: File,
-    local_lock: Option<File>,
-    folder: Option<PathBuf>,
-    cloud: bool,
 }
 fn io(e: impl std::fmt::Display) -> String {
     format!("待刪除相簿紀錄無法存取，已停止。{e}")
 }
 impl Journal {
     fn open(owner: &str) -> Result<Self> {
-        sharing::open(&quota::directory()?.join("trash"), owner)
+        let base = quota::directory()?.join("trash");
+        let mut j = Self::in_dir(&base.join("flickr-v1"), owner)?;
+        if !j.path.try_exists().map_err(io)? {
+            // A local mark predates Flickr writes. Never upload or delete it
+            // implicitly. Leave the old file intact for recovery.
+            j.data.legacy = Self::in_dir(&base, owner)?.data.items;
+            j.save()?;
+        }
+        Ok(j)
     }
     fn in_dir(dir: &Path, owner: &str) -> Result<Self> {
-        Self::load(dir, owner, true)
-    }
-    fn load(dir: &Path, owner: &str, create: bool) -> Result<Self> {
         if owner.is_empty() {
             return Err("尚未確認 Flickr 帳號".into());
         }
-        if create {
-            fs::create_dir_all(dir).map_err(io)?;
-        }
+        fs::create_dir_all(dir).map_err(io)?;
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let name = URL_SAFE_NO_PAD.encode(Sha256::digest(owner.as_bytes()));
         let path = dir.join(format!("{name}.json"));
         let lock = File::options()
             .write(true)
             .read(true)
-            .create(create)
+            .create(true)
             .truncate(false)
             .open(dir.join(format!("{name}.lock")))
             .map_err(io)?;
         lock.try_lock()
             .map_err(|_| "另一個視窗正在處理待刪除相簿，請稍後再試。")?;
-        if fs::symlink_metadata(&path).is_ok_and(|m| {
-            m.file_type().is_symlink() || !m.is_file() || m.len() > 128 * 1024 * 1024
-        }) {
-            return Err("待刪除紀錄的大小或檔案類型異常。".into());
-        }
         let data: Ledger = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io)?,
-            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => Ledger {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ledger {
                 owner: owner.to_string(),
                 ..Default::default()
             },
@@ -162,9 +164,6 @@ impl Journal {
             data,
             path,
             _lock: lock,
-            local_lock: None,
-            folder: None,
-            cloud: false,
         })
     }
     fn save(&self) -> Result<()> {
@@ -180,10 +179,15 @@ impl Ledger {
         // A day is reserved even if empty or connected in read-only mode.
         // Never refill the batch with later entries on reconnect or retry.
         if self.day < boot.day {
+            self.ticket.clear();
             let mut items: Vec<_> = self
                 .items
                 .iter()
-                .filter(|i| !i.held && i.added < boot.at)
+                .filter(|i| {
+                    !i.held
+                        && i.added < boot.at
+                        && i.first_seen.as_ref().is_none_or(|day| day < &boot.day)
+                })
                 .collect();
             items.sort_by_key(|i| i.added);
             self.batch = items.iter().take(50).map(|i| i.token.clone()).collect();
@@ -274,6 +278,7 @@ fn snapshot(info: Info, ids: Vec<String>, albums: &[Album]) -> Result<Item> {
         token: uuid::Uuid::new_v4().to_string(),
         revision: info.revision,
         held: false,
+        first_seen: None,
     })
 }
 
@@ -349,6 +354,11 @@ fn restore(
         return Err("媒體類型已變更，請核對原檔。".into());
     }
     let mut current = api.sets(&row.id)?;
+    let bin = journal.data.bin.as_ref().ok_or("待刪除相簿已變更。")?;
+    if !current.contains(&bin.id) {
+        return Err("選片已不在待刪除相簿，未變更。".into());
+    }
+    current.retain(|id| id != &bin.id);
     // A local restore normally has no Flickr writes. Only fetch the catalogue
     // on the first missing original in the whole batch.
     let original_ids: HashSet<_> = row.originals.iter().map(|o| &o.id).collect();
@@ -431,12 +441,16 @@ fn restore(
     Ok(current)
 }
 impl Api {
-    pub fn trash_contains_any(&self, ids: &HashSet<String>) -> Result<bool> {
-        Ok(Journal::open(self.account_id())?
-            .data
-            .items
-            .iter()
-            .any(|i| ids.contains(&i.id)))
+    pub fn trash_contains_any(&mut self, ids: &HashSet<String>) -> Result<bool> {
+        let j = Journal::open(self.account_id())?;
+        // Check live membership, including additions made on another device.
+        let Some(bin) = self.locate(true, j.data.bin.as_ref())? else {
+            return Ok(false);
+        };
+        if ids.len() == 1 {
+            return Ok(Reader::sets(self, ids.iter().next().unwrap())?.contains(&bin.id));
+        }
+        Ok(self.members(&bin)?.iter().any(|p| ids.contains(&p.id)))
     }
     fn album_exists(&mut self, id: &str) -> Result<bool> {
         check_id(id)?;
@@ -469,8 +483,125 @@ impl Api {
         process(self, journal, action, targets, confirmation, boot, progress)
     }
 }
+// Read all pages before replacing the last complete result. A foreign album
+// member is visible, but a listing alone is never authority to delete it.
+fn reconcile(
+    api: &mut (impl Cloud + Physical),
+    j: &mut Journal,
+    bin: Option<Bin>,
+    progress: &crate::album_admin::Progress,
+) -> Result<()> {
+    let all = if let Some(ref b) = bin {
+        api.members(b)?
+    } else {
+        vec![]
+    };
+    let same = j
+        .data
+        .bin
+        .as_ref()
+        .zip(bin.as_ref())
+        .is_some_and(|(old, new)| old.same(new));
+    let mut known = HashMap::new();
+    if same {
+        for item in &j.data.items {
+            known.insert(item.id.clone(), item.clone());
+        }
+    }
+    let mut next = Vec::with_capacity(all.len());
+    let mut catalogue = None;
+    let mut imported = Vec::new();
+    let total = all.len();
+    for p in all {
+        if let Some(row) = known.remove(&p.id) {
+            if row.video != p.video {
+                return Err("待刪除相簿媒體類型已變更。".into());
+            }
+            next.push(row);
+            continue;
+        }
+        let b = bin.as_ref().ok_or("相簿已變更。")?;
+        if catalogue.is_none() {
+            catalogue = Some(api.albums()?);
+        }
+        if (progress.stopped)() {
+            return Err("已暫停核對待刪除相簿。".into());
+        }
+        if api.quota()? + 3 > 3000 {
+            return Err("Flickr API 可用次數不足。已暫停待刪除相簿核對，請稍後重讀清單。".into());
+        }
+        (progress.send)(format!(
+            "記錄首次讀取的版本與歸屬 · {} / {total}",
+            next.len() + 1
+        ));
+        let info = api
+            .lookup_media(&p.id)?
+            .ok_or("無法讀取待刪除相簿的照片或影片。")?;
+        let mut sets = api.sets(&p.id)?;
+        if !sets.contains(&b.id) || info.video != p.video {
+            return Err("待刪除相簿歸屬仍在更新，請重讀清單。".into());
+        }
+        sets.retain(|a| a != &b.id);
+        let mut item = snapshot(info, sets, catalogue.as_deref().unwrap_or_default())?;
+        item.first_seen = Some(Local::now().date_naive().to_string());
+        imported.push(item.clone());
+        next.push(item);
+        // A large first read can exceed one quota window. Persist verified
+        // snapshots periodically, but never run daily() on a partial read.
+        if imported.len() == 20 {
+            if !j.data.bin.as_ref().is_some_and(|old| old.same(b)) {
+                j.data.items.clear();
+                j.data.bin = bin.clone();
+                j.data.replacements.clear();
+                j.data.ticket.clear();
+                j.data.batch.clear();
+            }
+            j.data.items.append(&mut imported);
+            j.save()?;
+        }
+    }
+    let live: HashSet<_> = next.iter().map(|p| &p.id).collect();
+    j.data.legacy.retain(|p| !live.contains(&p.id));
+    if !same {
+        j.data.batch.clear();
+        j.data.ticket.clear();
+        j.data.replacements.clear();
+    }
+    j.data.items = next;
+    j.data.bin = bin;
+    j.save()
+}
+fn daily_batch(
+    api: &mut (impl Cloud + Physical),
+    j: &mut Journal,
+    boot: &Startup,
+    out: &mut Outcome,
+) -> Result<Vec<String>> {
+    let due = j.data.daily(boot);
+    j.save()?;
+    if due.is_empty() {
+        return Ok(vec![]);
+    }
+    let b = j.data.bin.as_ref().ok_or("未找到待刪除相簿。")?;
+    if b.day > boot.day || (b.day == boot.day && b.ticket != j.data.ticket) {
+        return Ok(vec![]);
+    }
+    if api.access() != Access::Delete {
+        out.deferred = due.len();
+        return Ok(vec![]);
+    }
+    if b.day < boot.day {
+        let next = b.reserve(&boot.day);
+        j.data.ticket.clone_from(&next.ticket);
+        j.save()?;
+        api.reserve(b, &next)?;
+        j.data.bin = Some(next);
+        j.save()?;
+    }
+    Ok(due)
+}
 fn process(
-    api: &mut impl Cloud,
+    api: &mut (impl Cloud + Physical),
     mut journal: Journal,
     action: Action,
     targets: Vec<Target>,
@@ -479,18 +610,31 @@ fn process(
     progress: &crate::album_admin::Progress,
 ) -> Result<Outcome> {
     let mut result = Outcome::default();
+    let stage = matches!(action, Action::Stage | Action::Import);
+    if (stage || matches!(action, Action::Restore)) && !api.access().can_write() {
+        return Err("需要編輯相簿權限。".into());
+    }
+    let mut albums = if stage { Some(api.albums()?) } else { None };
+    let bin = api.locate(
+        !stage && !matches!(action, Action::Open),
+        journal.data.bin.as_ref(),
+    )?;
+    reconcile(api, &mut journal, bin, progress)?;
     let ids = match action {
-        Action::Open if journal.cloud => vec![],
         Action::List => vec![],
-        Action::Open => {
-            let due = journal.data.daily(boot);
-            journal.save()?;
-            if api.access() != Access::Delete {
-                result.deferred = due.len();
-                vec![]
-            } else {
-                due
+        Action::Open => daily_batch(api, &mut journal, boot, &mut result)?,
+        Action::Import => {
+            if targets.len() != journal.data.legacy.len()
+                || !targets.iter().zip(&journal.data.legacy).all(|(t, row)| {
+                    t.id == row.id && t.video == row.video && t.token.as_ref() == Some(&row.token)
+                })
+                || confirmation != format!("移入 {} 筆", targets.len())
+            {
+                return Err("舊清單已變更，請重新確認。".into());
             }
+            journal
+                .data
+                .selected(&Action::Stage, &targets, confirmation)?
         }
         _ => journal.data.selected(&action, &targets, confirmation)?,
     };
@@ -508,13 +652,8 @@ fn process(
         }
         journal.save()?;
     }
-    let mut albums = if !ids.is_empty() && matches!(action, Action::Stage) {
-        Some(api.albums()?)
-    } else {
-        None
-    };
     let verb = match action {
-        Action::Stage => "記錄原相簿",
+        Action::Stage | Action::Import => "移入 Flickr 待刪除相簿",
         Action::Restore => "復原",
         Action::Open => "每日清理",
         _ => "永久刪除",
@@ -526,27 +665,59 @@ fn process(
         }
         (progress.send)(format!("{verb} · 第 {} / {} 筆", pos + 1, ids.len()));
         let step = (|| -> Result<()> {
-            if api.quota()?
-                + if matches!(action, Action::Stage | Action::Restore) {
-                    2
-                } else {
-                    3
-                }
-                > 3000
-            {
+            if api.quota()? + 5 > 3000 {
                 return Err("本機 API 額度不足，保留未完成項目。".into());
             }
-            if matches!(action, Action::Stage) {
+            if stage {
                 let info = api.lookup_media(id)?.ok_or("無法確認 Flickr 項目。")?;
                 if info.video != targets[pos].video {
                     return Err("媒體類型已變更。".into());
                 }
-                let item = snapshot(info, api.sets(id)?, albums.as_deref().unwrap_or_default())?;
-                journal.data.items.push(item);
-                if let Err(e) = journal.save() {
-                    journal.data.items.pop();
-                    return Err(e);
+                let sets = api.sets(id)?;
+                if journal
+                    .data
+                    .bin
+                    .as_ref()
+                    .is_some_and(|b| sets.contains(&b.id))
+                {
+                    return Err("選片已在待刪除相簿，請重讀清單。".into());
                 }
+                let mut item = snapshot(info, sets, albums.as_deref().unwrap_or_default())?;
+                if matches!(action, Action::Import) {
+                    let old = journal
+                        .data
+                        .legacy
+                        .iter()
+                        .find(|p| p.id == *id)
+                        .ok_or("舊清單已變更。")?;
+                    if old.revision != item.revision {
+                        return Err("舊清單中的原檔版本已變更，未移入。".into());
+                    }
+                    item.originals = old.originals.clone();
+                    item.held = old.held;
+                }
+                let b = api.enqueue(journal.data.bin.as_ref(), id)?;
+                if journal.data.bin.is_none() {
+                    journal.data.bin = Some(b.clone());
+                    journal.save()?;
+                }
+                // Confirm by photo ID, never by the possibly stale album total.
+                let mut confirmed = false;
+                for attempt in 0..3 {
+                    if attempt > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(attempt * 450));
+                    }
+                    if api.sets(id)?.contains(&b.id) {
+                        confirmed = true;
+                        break;
+                    }
+                }
+                if !confirmed {
+                    return Err("Flickr 尚未確認移入，請重讀清單，勿重送。".into());
+                }
+                journal.data.items.push(item);
+                journal.data.legacy.retain(|p| p.id != *id);
+                journal.save()?;
                 result.staged.push(id.clone());
                 return Ok(());
             }
@@ -562,13 +733,19 @@ fn process(
                 journal.data.items[i].held = true;
                 journal.save()?;
             }
+            let bin = journal.data.bin.clone().ok_or("未核對待刪除相簿。")?;
             if matches!(action, Action::Restore) {
                 let current = restore(api, &mut journal, &row, &mut albums, &mut result.affected)?;
+                api.detach(&bin, id)?;
                 result.restored.insert(id.clone(), current);
             } else {
                 // The saved revision is the authorization boundary. delete_media
                 // already reads the current owner, media type and revision once,
                 // immediately before the write, then verifies disappearance.
+                if !api.sets(id)?.contains(&bin.id) {
+                    return Err("選片已從待刪除相簿移出，未刪除。".into());
+                }
+                api.check(&bin)?;
                 api.delete(&row, &row.revision).map_err(|e| {
                     if e.contains("版本已變更") {
                         format!("{e} 如仍要刪除，請先復原，核對原檔後重新移入待刪除相簿。")
@@ -578,8 +755,7 @@ fn process(
                 })?;
                 result.deleted.push(id.clone());
             }
-            let removed = journal.data.items.remove(i);
-            journal.retire(removed.token);
+            journal.data.items.remove(i);
             journal.save()
         })();
         if let Err(e) = step {
@@ -589,7 +765,8 @@ fn process(
             break;
         }
     }
-    result.sharing = journal.view();
+    result.album = journal.data.bin.map(|b| b.id);
+    result.legacy = journal.data.legacy;
     result.items = journal.data.items;
     result.items.sort_by_key(|i| i.added);
     Ok(result)
@@ -598,6 +775,34 @@ fn process(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn another_machine_lists_and_restores_live_video_without_copying_local_state() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut remote = Fake::default();
+        run(
+            a.path(),
+            &mut remote,
+            Action::Stage,
+            vec![target(&row(2))],
+            "",
+            "A",
+        );
+        let other = run(b.path(), &mut remote, Action::List, vec![], "", "A");
+        assert_eq!(other.items.len(), 1);
+        assert!(other.items[0].video);
+        let restored = run(
+            b.path(),
+            &mut remote,
+            Action::Restore,
+            vec![target(&other.items[0])],
+            "",
+            "A",
+        );
+        assert_eq!(restored.restored["2"], ["10", "20", "30"]);
+        let next = run(a.path(), &mut remote, Action::Open, vec![], "", "B");
+        assert!(next.items.is_empty() && remote.deleted.is_empty());
+    }
     use crate::{album_admin::Progress, AlbumProgress};
     fn album(id: &str) -> Album {
         Album {
@@ -640,6 +845,9 @@ mod tests {
     }
     #[derive(Default)]
     struct Fake {
+        bin: Option<Bin>,
+        queued: Vec<String>,
+        detach_error: bool,
         read_only: bool,
         restoring: bool,
         list_calls: usize,
@@ -648,6 +856,53 @@ mod tests {
         deleted: Vec<String>,
         creates: Vec<String>,
         adds: Vec<(String, String)>,
+    }
+    impl Physical for Fake {
+        fn locate(&mut self, _: bool, _: Option<&Bin>) -> Result<Option<Bin>> {
+            Ok(self.bin.clone())
+        }
+        fn members(&mut self, _: &Bin) -> Result<Vec<crate::Photo>> {
+            Ok(self
+                .queued
+                .iter()
+                .map(|id| crate::Photo {
+                    id: id.clone(),
+                    title: "測試".into(),
+                    video: id == "2",
+                    album: None,
+                    thumb: String::new(),
+                    date: String::new(),
+                    uploaded: String::new(),
+                    link: String::new(),
+                })
+                .collect())
+        }
+        fn enqueue(&mut self, _: Option<&Bin>, id: &str) -> Result<Bin> {
+            self.queued.push(id.to_string());
+            Ok(self
+                .bin
+                .get_or_insert_with(|| Bin::new("999".to_string()))
+                .clone())
+        }
+        fn detach(&mut self, b: &Bin, id: &str) -> Result<()> {
+            self.check(b)?;
+            if self.detach_error {
+                return Err("timeout".into());
+            }
+            self.queued.retain(|p| p != id);
+            Ok(())
+        }
+        fn reserve(&mut self, b: &Bin, next: &Bin) -> Result<()> {
+            self.check(b)?;
+            self.bin = Some(next.clone());
+            Ok(())
+        }
+        fn check(&mut self, b: &Bin) -> Result<()> {
+            if self.bin.as_ref() != Some(b) {
+                return Err("lost reservation".into());
+            }
+            Ok(())
+        }
     }
     impl Cloud for Fake {
         fn access(&self) -> Access {
@@ -679,12 +934,16 @@ mod tests {
             self.info_calls += 1;
             Ok(Some(info(id)))
         }
-        fn sets(&mut self, _: &str) -> Result<Vec<String>> {
-            Ok(if self.restoring {
+        fn sets(&mut self, id: &str) -> Result<Vec<String>> {
+            let mut result = if self.restoring {
                 vec!["10".into(), "40".into()]
             } else {
                 vec!["10".into(), "20".into(), "30".into()]
-            })
+            };
+            if self.queued.iter().any(|p| p == id) {
+                result.push("999".into());
+            }
+            Ok(result)
         }
         fn exists(&mut self, id: &str) -> Result<bool> {
             Ok(id == "88")
@@ -712,211 +971,15 @@ mod tests {
         fn delete(&mut self, row: &Item, revision: &str) -> Result<()> {
             assert_eq!(revision, format!("rev{}", row.id));
             self.deleted.push(row.id.clone());
+            if !self.fail {
+                self.queued.retain(|id| id != &row.id);
+            }
             if self.fail {
                 Err("timeout".into())
             } else {
                 Ok(())
             }
         }
-    }
-    fn shared_action(
-        dir: &Path,
-        api: &mut Fake,
-        action: Action,
-        targets: Vec<Target>,
-        confirm: &str,
-    ) -> Result<Outcome> {
-        process(
-            api,
-            sharing::open(dir, "user")?,
-            action,
-            targets,
-            confirm,
-            &boot("2099-01-01"),
-            &Progress {
-                send: &|_| {},
-                stopped: &|| false,
-            },
-        )
-    }
-    fn draft(key: &str, title: &str) -> sharing::Draft {
-        sharing::Draft {
-            id: format!("@local-{key}"),
-            title: title.into(),
-            clock: 0,
-        }
-    }
-    fn attach(dir: &Path, remote: &Path, cloud: bool, empty: Vec<sharing::Draft>) {
-        sharing::configure(dir, "user", Some(remote.to_owned()), cloud, empty).unwrap();
-    }
-    #[test]
-    fn network_two_clients_share_the_daily_limit_and_lock() {
-        let root = tempfile::tempdir().unwrap();
-        let a = root.path().join("A");
-        let b = root.path().join("B");
-        let mut api = Fake::default();
-        let mut j = Journal::in_dir(&a, "user").unwrap();
-        j.data.items = (1..=67).map(row).collect();
-        j.save().unwrap();
-        drop(j);
-        attach(&a, root.path(), false, vec![draft("a", "旅行")]);
-        attach(&b, root.path(), false, vec![draft("b", "登山")]);
-        let j = sharing::open(&a, "user").unwrap();
-        assert_eq!(j.data.shared.as_ref().unwrap().drafts.len(), 2);
-        assert!(sharing::open(&b, "user").is_err());
-        drop(j);
-        let snapshot = shared_action(&b, &mut api, Action::Open, vec![], "").unwrap();
-        assert_eq!(snapshot.items.len(), 17);
-        shared_action(&a, &mut api, Action::Open, vec![], "").unwrap();
-        assert_eq!(api.deleted.len(), 50);
-        assert_eq!(api.deleted.first().unwrap(), "1");
-        assert!(!fs::read_to_string(sharing::open(&a, "user").unwrap().path)
-            .unwrap()
-            .contains(&a.to_string_lossy().to_string()));
-    }
-    #[test]
-    fn network_rejects_stale_photo_and_draft_and_recovers_from_disconnect() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = dir.path();
-        let a = r.join("A");
-        let b = r.join("B");
-        let nas = r.join("nas");
-        fs::create_dir(&nas).unwrap();
-        let old = draft("one", "原名");
-        attach(&a, &nas, false, vec![old.clone()]);
-        attach(&b, &nas, false, vec![]);
-        sharing::edit(
-            sharing::open(&a, "user").unwrap(),
-            Some(old.clone()),
-            Some(draft("one", "後來")),
-        )
-        .unwrap();
-        assert!(sharing::edit(sharing::open(&b, "user").unwrap(), Some(old), None).is_err());
-        let mut api = Fake::default();
-        let first = shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "")
-            .unwrap()
-            .items
-            .remove(0);
-        shared_action(&b, &mut api, Action::Restore, vec![target(&first)], "").unwrap();
-        assert!(sharing::open(&a, "user").unwrap().data.items.is_empty());
-        assert!(shared_action(
-            &a,
-            &mut api,
-            Action::Purge,
-            vec![target(&first)],
-            "永久刪除 1 筆"
-        )
-        .is_err());
-        fs::rename(&nas, r.join("gone")).unwrap();
-        assert!(shared_action(&b, &mut api, Action::Open, vec![], "").is_err());
-        assert!(!nas.exists());
-        assert!(api.deleted.is_empty());
-        sharing::configure(&b, "user", None, false, vec![]).unwrap();
-        assert!(sharing::open(&b, "user").unwrap().data.items.is_empty());
-        fs::rename(r.join("gone"), &nas).unwrap();
-        let j = sharing::open(&a, "user").unwrap();
-        assert_eq!(j.data.shared.unwrap().drafts[0].title, "後來");
-    }
-    fn copy_replica(from: &Path, to: &Path) {
-        let files = from.join("tzKflickrmanager");
-        for acc in fs::read_dir(files).unwrap() {
-            let acc = acc.unwrap().path().join("replicas");
-            for p in fs::read_dir(acc).unwrap() {
-                let p = p.unwrap().path();
-                fs::copy(&p, to.join(p.strip_prefix(from).unwrap())).unwrap();
-            }
-        }
-    }
-    #[test]
-    fn cloud_merges_separate_offline_edits_restores_tombstones_and_requeue() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let a = root.join("a");
-        let b = root.join("b");
-        let f = root.join("A cloud");
-        let g = root.join("B cloud");
-        fs::create_dir(&f).unwrap();
-        fs::create_dir(&g).unwrap();
-        let initial = draft("one", "海邊");
-        attach(&a, &f, true, vec![initial.clone()]);
-        attach(&b, &g, true, vec![draft("two", "山上")]);
-        let mut api = Fake::default();
-        let p = shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "")
-            .unwrap()
-            .items
-            .remove(0);
-        shared_action(&b, &mut api, Action::Stage, vec![target(&row(3))], "").unwrap();
-        copy_replica(&f, &g);
-        copy_replica(&g, &f);
-        let old = shared_action(&b, &mut api, Action::Open, vec![], "").unwrap();
-        assert_eq!(old.items.len(), 2);
-        assert!(api.deleted.is_empty());
-        sharing::edit(
-            sharing::open(&b, "user").unwrap(),
-            Some(initial.clone()),
-            None,
-        )
-        .unwrap();
-        sharing::edit(
-            sharing::open(&a, "user").unwrap(),
-            Some(initial),
-            Some(draft("one", "改名")),
-        )
-        .unwrap();
-        shared_action(&b, &mut api, Action::Restore, vec![target(&p)], "").unwrap();
-        copy_replica(&g, &f);
-        let j = sharing::open(&a, "user").unwrap();
-        assert_eq!(j.data.items.len(), 1);
-        assert_eq!(j.data.items[0].id, "3");
-        assert_eq!(j.data.shared.unwrap().drafts, vec![draft("two", "山上")]);
-        drop(j._lock);
-        drop(j.local_lock);
-        let current =
-            shared_action(&a, &mut api, Action::Stage, vec![target(&row(2))], "").unwrap();
-        assert_eq!(current.items.len(), 2);
-        copy_replica(&f, &g);
-        assert!(shared_action(
-            &b,
-            &mut api,
-            Action::Purge,
-            vec![target(&p)],
-            "永久刪除 1 筆"
-        )
-        .is_err());
-        assert!(api.deleted.is_empty());
-        shared_action(
-            &b,
-            &mut api,
-            Action::Purge,
-            current.items.iter().map(target).collect(),
-            "永久刪除 2 筆",
-        )
-        .unwrap();
-        copy_replica(&g, &f);
-        assert!(sharing::open(&a, "user").unwrap().data.items.is_empty());
-    }
-    #[test]
-    fn shared_folder_isolates_accounts_refuses_corruption_and_mixed_storage() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = dir.path();
-        let a = r.join("a");
-        attach(&a, r, true, vec![draft("first", "test")]);
-        assert!(
-            sharing::configure(&r.join("b"), "user", Some(r.to_owned()), false, vec![]).is_err()
-        );
-        sharing::configure(&a, "other", Some(r.to_owned()), true, vec![]).unwrap();
-        assert!(sharing::open(&a, "other")
-            .unwrap()
-            .data
-            .shared
-            .unwrap()
-            .drafts
-            .is_empty());
-        let j = sharing::open(&a, "user").unwrap();
-        fs::write(&j.path, b"{").unwrap();
-        drop(j);
-        assert!(sharing::open(&a, "user").is_err());
-        assert!(sharing::open(&a, "other").is_ok());
     }
     fn run(
         dir: &Path,
@@ -978,6 +1041,93 @@ mod tests {
         assert_eq!(api.deleted, ["2"]);
     }
     #[test]
+    fn external_first_seen_waits_for_tomorrow_and_both_computers_share_one_batch() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut remote = Fake {
+            bin: Some(Bin::new("999".into())),
+            queued: (1..=67).map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        let now = Local::now().date_naive();
+        let today = now.to_string();
+        let tomorrow = now.succ_opt().unwrap().to_string();
+        for dir in [a.path(), b.path()] {
+            let read = run(dir, &mut remote, Action::List, vec![], "", &today);
+            assert_eq!(read.items.len(), 67);
+            assert_eq!(read.items[0].first_seen.as_deref(), Some(today.as_str()));
+            assert!(run(dir, &mut remote, Action::Open, vec![], "", &today)
+                .deleted
+                .is_empty());
+        }
+        let first = run(a.path(), &mut remote, Action::Open, vec![], "", &tomorrow);
+        assert_eq!(first.deleted.len(), 50);
+        let second = run(b.path(), &mut remote, Action::Open, vec![], "", &tomorrow);
+        assert_eq!(second.items.len(), 17);
+        assert!(second.deleted.is_empty());
+        assert_eq!(remote.deleted.len(), 50);
+    }
+    #[test]
+    fn a_timed_out_restore_protects_the_item_and_a_stale_empty_prompt_is_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut remote = Fake {
+            detach_error: true,
+            ..Default::default()
+        };
+        let p = run(
+            dir,
+            &mut remote,
+            Action::Stage,
+            vec![target(&row(1))],
+            "",
+            "A",
+        )
+        .items
+        .remove(0);
+        let failed = run(dir, &mut remote, Action::Restore, vec![target(&p)], "", "A");
+        assert!(failed.error.is_some() && failed.items[0].held && failed.restored.is_empty());
+        assert_eq!(remote.queued, ["1"]);
+        remote.queued.push("2".into());
+        assert!(process(
+            &mut remote,
+            Journal::in_dir(dir, "user").unwrap(),
+            Action::Empty,
+            vec![target(&p)],
+            "清空 1 筆",
+            &boot("A"),
+            &Progress {
+                send: &|_| {},
+                stopped: &|| false
+            }
+        )
+        .is_err());
+        assert!(remote.deleted.is_empty());
+    }
+    #[test]
+    fn legacy_marks_only_move_after_explicit_confirmation() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let mut api = Fake::default();
+        let mut j = Journal::in_dir(dir, "user").unwrap();
+        j.data.legacy = vec![row(1)];
+        j.save().unwrap();
+        drop(j);
+        let old = run(dir, &mut api, Action::Open, vec![], "", "A");
+        assert!(old.items.is_empty() && api.queued.is_empty() && api.deleted.is_empty());
+        let migrated = run(
+            dir,
+            &mut api,
+            Action::Import,
+            vec![target(&old.legacy[0])],
+            "移入 1 筆",
+            "A",
+        );
+        assert_eq!(migrated.staged, ["1"]);
+        assert!(migrated.legacy.is_empty());
+        assert_eq!(api.queued, ["1"]);
+    }
+    #[test]
     fn daily_limit_survives_restarts_and_permission_changes() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path();
@@ -986,6 +1136,9 @@ mod tests {
             ..Default::default()
         };
         let mut j = Journal::in_dir(dir, "user").unwrap();
+        cloud.bin = Some(Bin::new("999".into()));
+        j.data.bin = cloud.bin.clone();
+        cloud.queued = (1..=53).map(|n| n.to_string()).collect();
         j.data.items = (1..=53).rev().map(row).collect();
         j.save().unwrap();
         drop(j);

@@ -62,17 +62,16 @@ test("HELP explains the quota pie and lists only current album actions", () => {
     assert.deepEqual(searchHelp(sections, removed), []);
 });
 
-test("HELP covers local trash, automatic deletion and recovery", () => {
+test("HELP covers the Flickr trash album, automatic deletion and recovery", () => {
   for (const term of [
     "待刪除相簿 復原 原相簿",
     "每日清理 50 不足",
     "清空待刪除相簿 永久刪除",
     "移入待刪除相簿 手機",
-    "跨機同步 本機空相簿 原機復原",
-    "虛擬相簿同步 立即同步",
-    "網路共用 NAS 50 筆",
-    "雲端同步 停用每日自動清理",
-    "停止共用 空白清單",
+    "跨機同步 本機空相簿 重讀待刪除清單",
+    "待刪除相簿 Flickr 實體相簿",
+    "首次讀取 最快隔天",
+    "移入舊版清單",
     "待處理照片 重新整理 其他日期",
   ])
     assert.ok(searchHelp(sections, term).length, term);

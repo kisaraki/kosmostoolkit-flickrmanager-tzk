@@ -2,8 +2,7 @@ import { SidebarCounts } from "./sidebarCounts";
 import { needsRefresh } from "./membershipIndex";
 import { Background } from "./background";
 import type { CheckTrace } from "./albumVerifier";
-import { Trash2, FolderSync } from "lucide-react";
-import { VirtualFolders, type Snapshot, type Share } from "./virtualFolders";
+import { Trash2 } from "lucide-react";
 import {
   TRASH,
   TrashDetails,
@@ -148,6 +147,9 @@ function Library() {
   const [frame, setFrame] = useState(emptyFrame);
   const { loaded, pages, total } = frame;
   const [inTrash, viewTrash] = useState(false);
+  const [legacyTrash, setLegacyTrash] = useState<TrashItem[]>([]);
+  const [trashAlbum, setTrashAlbum] = useState<string | null>(null);
+  const [trashProblem, setTrashProblem] = useState("");
   const [trashRows, setTrashRows] = useState<TrashItem[]>([]);
   const [counts] = useState(() => new SidebarCounts());
   const [countVersion, recount] = useReducer((n: number) => n + 1, 0);
@@ -195,30 +197,6 @@ function Library() {
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
-  const [sharing, setSharing] = useState<Share | null>(null);
-  const [sharingOpen, openSharing] = useState(false);
-  const [shareError, setShareError] = useState("");
-  const [blocked, setBlocked] = useState("");
-  const shareSeq = useRef(0);
-  function shareState(view: Share | null) {
-    setSharing(view);
-    if (view)
-      setDrafts(view.drafts.map((d) => ({ ...d, count: 0, videos: 0 })));
-    setShareError("");
-    setBlocked("");
-  }
-  function applySnapshot(result: Snapshot) {
-    shareSeq.current++;
-    const hidden = new Set(result.items.map((row) => row.id));
-    const visibleAgain = trashRows.filter((old) => !hidden.has(old.id));
-    if (visibleAgain.length) {
-      markUncertain(new Set(visibleAgain.map((p) => p.id)));
-      index.sync(scope.current);
-    }
-    shareState(result.sharing);
-    if (!result.sharing) setDrafts([]);
-    showTrash(result.items);
-  }
   const catalogue = useMemo(
     () => albumList(nav.albums, drafts),
     [nav.albums, drafts],
@@ -249,14 +227,14 @@ function Library() {
     setNormalBasket(new Map());
     setTrashBasket(new Map());
     setTrashRows([]);
+    setLegacyTrash([]);
+    setTrashAlbum(null);
+    setTrashProblem("");
     viewTrash(false);
     askTrash(null);
     trashMenu(null);
     setDrafts([]);
     draftKey.current = "";
-    shareSeq.current++;
-    shareState(null);
-    openSharing(false);
     library.load();
   }
   function saveDrafts(rows: Album[]) {
@@ -314,7 +292,8 @@ function Library() {
     try {
       if ((op === "purge" || op === "empty") && session !== "delete")
         await changeAccess("delete");
-      if (op === "restore" && !canWrite) await changeAccess("write");
+      if ((op === "restore" || op === "stage" || op === "import") && !canWrite)
+        await changeAccess("write");
       if (op !== "list" && op !== "open")
         setTrashProgress("準備處理 " + rows.length + " 筆…");
       const result = await trashRequest(
@@ -323,13 +302,17 @@ function Library() {
         rows,
         confirmation,
       );
-      if (result.sharing && op === "list")
-        applySnapshot({ sharing: result.sharing, items: result.items });
-      else {
-        shareSeq.current++;
-        if (result.sharing) shareState(result.sharing);
-        showTrash(result.items);
+      const visibleAgain = new Set(trashRows.map((p) => p.id));
+      for (const p of result.items) visibleAgain.delete(p.id);
+      if (!startup && op === "list" && visibleAgain.size) {
+        markUncertain(visibleAgain);
+        index.sync(scope.current);
       }
+      showTrash(result.items);
+      setLegacyTrash(result.legacy ?? []);
+      setTrashAlbum(result.album ?? null);
+      setTrashProblem(result.error || "");
+      if (result.staged.length) markUncertain(new Set(result.staged));
       if (result.staged.length) verifier.supersede(result.staged);
       const restored = Object.entries(result.restored);
       if (restored.length || (op === "restore" && result.error)) {
@@ -341,6 +324,7 @@ function Library() {
         );
         counts.restored(restored);
         recount();
+        if (restored.length) affected.add(unfiled);
         index.restored(ids, affected, !!result.error);
       }
       const deleted = new Set(result.deleted);
@@ -370,7 +354,7 @@ function Library() {
       }
       const message = [
         result.staged.length
-          ? "已移入待刪除相簿 " +
+          ? "已移入 Flickr 待刪除相簿 " +
             result.staged.length +
             " 筆，Flickr 原檔仍保留。"
           : "",
@@ -396,13 +380,7 @@ function Library() {
       return deleted.size;
     } catch (e) {
       notify("待刪除相簿作業中止，請核對清單。" + String(e));
-      if (startup) {
-        const view = await invoke<Share | null>("share_hint").catch(() => null);
-        if (!view) throw e;
-        shareState(view);
-        setBlocked(String(e));
-        openSharing(true);
-      }
+      setTrashProblem(String(e));
       return 0;
     } finally {
       setTrashProgress("");
@@ -694,6 +672,7 @@ function Library() {
   useEffect(() => {
     if (!session || inTrash) return;
     const focus = () => {
+      // Only live Flickr data can affect the pending list.
       if (!lock.current && !verifier.active) index.onFocus(scope.current);
     };
     window.addEventListener("focus", focus);
@@ -824,16 +803,7 @@ function Library() {
       }
       changeRange(["", ""]);
       pickDay("");
-      let removed = 0;
-      try {
-        removed = await runTrash("open", "", true);
-      } catch (e) {
-        resetAccount();
-        setAlbums([]);
-        sessionSet("");
-        await invoke("logout");
-        throw e;
-      }
+      const removed = await runTrash("open", "", true);
       if (removed)
         try {
           list = await invoke<Album[]>("refresh");
@@ -1053,7 +1023,6 @@ function Library() {
           error: string | null;
         };
         const receipt = await invoke<Receipt>("apply_batch", {
-          sharedDraft: sharing && draftTarget ? draftTarget : null,
           mode: mode === "create" ? "add" : mode,
           origins: batchOrigins,
           target: creating
@@ -1107,14 +1076,7 @@ function Library() {
         if (error && writing) markUncertain(ids, plan);
         // Ignore late channel events once verification or reload has taken over.
         onProgress.onmessage = () => {};
-        if (draftTarget && plan.to && sharing) {
-          try {
-            applySnapshot(await invoke<Snapshot>("read_shared"));
-          } catch (e) {
-            setDrafts((prev) => prev.filter((a) => a.id !== draftTarget.id));
-            setShareError(String(e));
-          }
-        } else if (draftTarget && plan.to) {
+        if (draftTarget && plan.to) {
           const remaining = drafts.filter((a) => a.id !== draftTarget.id);
           try {
             saveDrafts(remaining);
@@ -1176,7 +1138,6 @@ function Library() {
   }
   lock.current = !!(
     busy ||
-    sharingOpen ||
     !session ||
     editor ||
     multi ||
@@ -1189,46 +1150,6 @@ function Library() {
     draftEditor ||
     maintenance
   );
-  useEffect(() => {
-    if (!sharing || !session || blocked) return;
-    let disposed = false,
-      running = false;
-    const refreshShared = async () => {
-      if (
-        running ||
-        lock.current ||
-        verifier.active ||
-        document.visibilityState !== "visible"
-      )
-        return;
-      const seq = shareSeq.current;
-      running = true;
-      try {
-        const next = await invoke<Snapshot>("read_shared");
-        if (disposed || lock.current || shareSeq.current !== seq) return;
-        if (!next.sharing) throw Error("共用設定已改變，請重新連線。");
-        setShareError("");
-        if (
-          JSON.stringify(next.sharing) !== JSON.stringify(sharing) ||
-          JSON.stringify(next.items) !== JSON.stringify(trashRows)
-        )
-          applySnapshot(next);
-      } catch (e) {
-        if (!disposed && shareSeq.current === seq) setShareError(String(e));
-      } finally {
-        running = false;
-      }
-    };
-    const tick = window.setInterval(refreshShared, 30000);
-    window.addEventListener("focus", refreshShared);
-    document.addEventListener("visibilitychange", refreshShared);
-    return () => {
-      disposed = true;
-      clearInterval(tick);
-      window.removeEventListener("focus", refreshShared);
-      document.removeEventListener("visibilitychange", refreshShared);
-    };
-  }, [sharing, session, blocked, trashRows, verifier]);
   const cacheState = useRef({ albums, scanning, cachePaused });
   cacheState.current = { albums, scanning, cachePaused };
   useEffect(() => {
@@ -1399,25 +1320,7 @@ function Library() {
         }
         left={
           <>
-            <div className="sectiontitle library-heading">
-              圖庫
-              <button
-                aria-label="虛擬相簿同步"
-                title={shareError || "設定共用資料夾，同步待刪除相簿與空相簿"}
-                className={shareError ? "bad" : "plain"}
-                onClick={() => openSharing(true)}
-                disabled={!session || !!busy || !draftKey.current}
-              >
-                <FolderSync size={14} />
-                {shareError
-                  ? "同步中斷"
-                  : sharing
-                    ? sharing.cloud
-                      ? "雲端同步"
-                      : "網路共用"
-                    : "虛擬相簿同步"}
-              </button>
-            </div>
+            <div className="sectiontitle">圖庫</div>
             <select
               className="media-filter"
               aria-label="媒體類型"
@@ -1458,11 +1361,13 @@ function Library() {
             </button>
             <button
               title={
-                sharing
-                  ? "共用待刪除標記。右鍵可清空並永久刪除全部項目"
-                  : "只在本機隱藏。右鍵可清空並永久刪除全部項目"
+                trashProblem
+                  ? "待刪除清單未完整核對，請重讀。"
+                  : legacyTrash.length
+                    ? "有尚未移入的舊版清單。點選檢查。"
+                    : "Flickr 實體相簿，首次移入時建立。右鍵可清空並永久刪除全部項目"
               }
-              className={"nav virtual-album " + (inTrash ? "current" : "")}
+              className={"nav " + (inTrash ? "current" : "")}
               disabled={!session || !!busy}
               onClick={() => load(TRASH)}
               onContextMenu={(e) => {
@@ -1472,7 +1377,10 @@ function Library() {
             >
               <Trash2 size={16} />
               <span>待刪除相簿</span>
-              <small>{numberLabel(trashRows.length)}</small>
+              <small>
+                {trashProblem ? "待核對" : numberLabel(trashRows.length)}
+                {legacyTrash.length ? " · 舊版" : ""}
+              </small>
             </button>
             {autoAlbums.length ? (
               autoAlbums.map((a) => (
@@ -1511,7 +1419,7 @@ function Library() {
               }}
             >
               我的相簿{" "}
-              <small title="符合搜尋的相簿數量及全部相簿數量，含空相簿">
+              <small title="符合搜尋的相簿數量及全部相簿數量，含本機空相簿">
                 {search.trim()
                   ? visibleAlbums.length.toLocaleString() + " / "
                   : ""}
@@ -1547,15 +1455,11 @@ function Library() {
                       e.preventDefault();
                       editDraft(a);
                     }}
-                    title={
-                      sharing
-                        ? "共用空相簿 · 點選管理或加入照片"
-                        : "本機空相簿 · 可在圖庫啟用虛擬相簿同步"
-                    }
+                    title="本機空相簿 · 加入第一筆媒體並建立 Flickr 相簿後，其他電腦才看得到"
                   >
                     <Folder size={15} />
                     <span>{a.title}</span>
-                    <small>{sharing ? "共用" : "本機"} · 0 張</small>
+                    <small>本機 · 0 張</small>
                   </button>
                 ) : (
                   <button
@@ -1780,7 +1684,7 @@ function Library() {
                   編輯照片與相簿
                 </button>
                 <button
-                  title="授權管理並執行今日清理。雲端硬碟模式不執行自動清理"
+                  title="授權管理並執行今日待刪除相簿清理"
                   className="danger"
                   disabled={!!busy}
                   onClick={() => connect("delete")}
@@ -1793,7 +1697,7 @@ function Library() {
                 金鑰存入系統憑證庫，離開程式時清除連線權杖
               </small>
               <small>
-                除雲端硬碟模式外，含刪除權限每天會永久刪除最多 50
+                含刪除權限會自動清理待刪除相簿，每天永久刪除最多 50
                 筆。要先復原請選編輯權限。
               </small>
             </div>
@@ -1802,11 +1706,34 @@ function Library() {
         summary={
           inTrash ? (
             <div className="summary">
-              {sharing ? "共用" : "本機"}待刪除 · 共 {trashRows.length} 筆　
-              {sharing?.cloud
-                ? "雲端硬碟模式不會自動永久刪除"
-                : "每天首次啟動永久刪除最早移入的最多 50 筆"}
-              {trashRows.some((p) => p.held) ? "　·　部分項目待核對" : ""}
+              <span
+                title={
+                  trashAlbum
+                    ? "Flickr 相簿 ID " + trashAlbum
+                    : "第一次移入時建立 Flickr 相簿"
+                }
+              >
+                Flickr 待刪除 · 共 {trashRows.length} 筆
+              </span>
+              {legacyTrash.length > 0 && (
+                <button
+                  disabled={!!busy}
+                  title="核對舊版留在本機的項目，確認後才加入 Flickr"
+                  onClick={() =>
+                    askTrash({ kind: "import", items: legacyTrash })
+                  }
+                >
+                  移入舊版清單 · {legacyTrash.length} 筆
+                </button>
+              )}
+              {trashProblem ? (
+                <span className="risk" title={trashProblem}>
+                  清單待核對，請重讀
+                </span>
+              ) : (
+                <span>每日永久刪除最舊的最多 50 筆</span>
+              )}
+              {trashRows.some((p) => p.held) ? " · 部分項目已暫停自動清理" : ""}
             </div>
           ) : (
             session && (
@@ -2071,7 +1998,7 @@ function Library() {
         <TrashMenu
           point={trashPoint}
           close={() => trashMenu(null)}
-          disabled={!trashRows.length}
+          disabled={!!busy || !trashRows.length}
           empty={() => {
             trashMenu(null);
             askTrash({ kind: "empty", items: trashRows });
@@ -2080,7 +2007,6 @@ function Library() {
       )}
       {trashPrompt && (
         <TrashDialog
-          share={sharing}
           prompt={trashPrompt}
           close={() => askTrash(null)}
           direct={directDelete}
@@ -2164,64 +2090,24 @@ function Library() {
           )}
         </Modal>
       )}
-      {session && sharingOpen && (
-        <VirtualFolders
-          share={sharing}
-          offline={blocked}
-          count={trashRows.length}
-          account={draftKey.current.slice("tzk.empty.".length)}
-          drafts={drafts}
-          close={() => openSharing(false)}
-          logout={async () => {
-            await invoke("logout");
-            resetAccount();
-            setAlbums([]);
-            sessionSet("");
-            notify("");
-          }}
-          apply={(result) => {
-            if (!sharing && result.sharing) {
-              try {
-                localStorage.removeItem(draftKey.current);
-              } catch {
-                notify("已啟用共用，本機空相簿備份無法清除。");
-              }
-            }
-            applySnapshot(result);
-            notify(
-              result.sharing
-                ? "共用清單已更新。"
-                : "本機已停止共用，原共用資料夾的內容已保留。",
-            );
-          }}
-        />
-      )}
       {session && draftEditor && (
         <DraftAlbum
           draft={draftEditor}
-          shared={!!sharing}
           close={() => editDraft(null)}
           canWrite={canWrite}
           count={inTrash ? 0 : basket.size}
-          save={async (row) => {
+          save={(row) => {
             const kept =
               draftEditor === "new"
                 ? drafts
                 : drafts.filter((a) => a.id !== draftEditor.id);
-            if (sharing)
-              applySnapshot(
-                await invoke<Snapshot>("edit_shared", {
-                  previous: draftEditor === "new" ? null : draftEditor,
-                  next: row,
-                }),
-              );
-            else saveDrafts(row ? [row, ...kept] : kept);
+            saveDrafts(row ? [row, ...kept] : kept);
             editDraft(null);
             setSearch("");
             setNotice({
               text: row
-                ? "已儲存空相簿「" + row.title + "」。"
-                : "已移除空相簿。",
+                ? "已儲存本機空相簿「" + row.title + "」。"
+                : "已移除本機空相簿。",
               success: true,
             });
           }}
@@ -2474,9 +2360,7 @@ function Library() {
                         >
                           {a.title} ·{" "}
                           {isDraft(a)
-                            ? sharing
-                              ? "共用空相簿"
-                              : "本機空相簿"
+                            ? "本機空相簿"
                             : a.count + (a.videos ?? 0) + " 筆"}
                         </option>
                       ))}

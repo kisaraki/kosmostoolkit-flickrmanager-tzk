@@ -263,7 +263,7 @@ fn authenticate(
  let result=(||{
  let data=c.exchange(&http,"access_token","oauth_verifier",&args["oauth_verifier"])?;
  let user=data.get("user_nsid").ok_or("缺少使用者識別")?.clone();
- let mut api=Api{http,c,user,access:Access::Read,calls:0};
+ let mut api=Api{http,c,user,access:Access::Read,calls:0,bins:None};
  let info=api.get("flickr.auth.oauth.checkToken",&[])?;
  let grant=&info["oauth"];let value=&grant["perms"];
  let scope=value.as_str().or_else(||value["_content"].as_str()).unwrap_or("");

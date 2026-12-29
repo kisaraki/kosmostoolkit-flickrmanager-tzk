@@ -48,6 +48,7 @@ pub struct Api {
     user: String,
     access: Access,
     pub calls: u32,
+    bins: Option<Vec<trash::Bin>>,
 }
 #[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -228,6 +229,7 @@ impl Api {
     }
     pub fn albums(&mut self) -> Result<Vec<Album>> {
         let mut out = vec![];
+        let mut bins = vec![];
         let mut seen = HashSet::new();
         let mut page = 1;
         loop {
@@ -243,6 +245,12 @@ impl Api {
                 if !seen.insert(id.clone()) {
                     return Err("相簿分頁重複，請重新整理".into());
                 }
+                if let Some(bin) =
+                    trash::Bin::parse(&id, &txt(&a["title"]), &txt(&a["description"]))
+                {
+                    bins.push(bin);
+                    continue;
+                }
                 out.push(Album {
                     id,
                     title: txt(&a["title"]),
@@ -254,13 +262,14 @@ impl Api {
                 });
             }
             if page >= pages {
-                if out.len() as u64 != n {
+                if seen.len() as u64 != n {
                     return Err("相簿總數變動，請重新整理".into());
                 }
                 break;
             }
             page += 1;
         }
+        self.bins = Some(bins);
         Ok(out)
     }
     pub fn photos(&mut self, album: &str, page: u64) -> Result<(Vec<Photo>, u64, u64)> {

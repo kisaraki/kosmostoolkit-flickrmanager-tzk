@@ -409,7 +409,6 @@ async fn apply_batch(
     mode: String,
     origins: Vec<(String, Vec<String>)>,
     target: Option<Destination>,
-    shared_draft: Option<flickr_core::trash::sharing::Draft>,
     ids: Vec<String>,
     on_progress: tauri::ipc::Channel<AlbumProgress>,
 ) -> Result<AlbumReceipt> {
@@ -425,14 +424,6 @@ async fn apply_batch(
         let mut removal = RemovalProgress::default();
         let mut existing = 0;
         let mut existing_ids = HashSet::new();
-        let publishing = shared_draft
-            .map(|d| {
-                if !matches!(&target,Some(Destination::Create{title,..}) if title==&d.title) {
-                    return Err("空相簿名稱不符。".into());
-                }
-                flickr_core::trash::sharing::publishing(lib.api()?.account_id(), d)
-            })
-            .transpose()?;
         let mut receipt = record_album(
             |event| {
                 let _ = on_progress.send(event);
@@ -526,14 +517,6 @@ async fn apply_batch(
                 removal.pending_read.take().map_or(Ok(()), Err)
             },
         )?;
-        if let (Some(p), Some(_)) = (publishing, &receipt.created) {
-            if let Err(e) = p.complete() {
-                let error = receipt.error.get_or_insert_with(String::new);
-                error.push_str(&format!(
-                    "已建立 Flickr 相簿，請勿重複新增。共用空相簿尚未移除。{e}"
-                ));
-            }
-        }
         receipt.existing = existing;
         receipt.existing_ids = existing_ids;
         receipt.skipped = skipped;
@@ -736,17 +719,12 @@ async fn usage() -> Result<usize> {
 }
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
         .manage(flickr_core::trash::Startup::default())
         .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
             trash::trash_action,
-            trash::share_folder,
-            trash::read_shared,
-            trash::share_hint,
-            trash::edit_shared,
             login,
             account_id,
             cached_thumbnail,
