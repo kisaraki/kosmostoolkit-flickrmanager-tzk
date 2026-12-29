@@ -2,6 +2,7 @@ import appIcon from "../icon.svg";
 import { HelpDialog } from "./helpDialog";
 import { CachedImage } from "./cachedImage";
 import {
+  Fragment,
   useState,
   useRef,
   useEffect,
@@ -328,6 +329,7 @@ type StudioProps<T extends Asset> = {
   empty: ReactNode;
   footer: ReactNode;
   actions?: ReactNode;
+  slideshow?: ReactNode;
   batchStrip?: (marks: ReactNode) => ReactNode;
   summary?: ReactNode;
   details?: (item: T, index: number) => ReactNode;
@@ -754,28 +756,30 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         </div>
         <div className="modes">
           {modes.map(([m, name, icon]) => (
-            <Tool
-              key={m}
-              label={name}
-              disabled={
-                !p.ready ||
-                (m === "view" && !item) ||
-                (m === "compare" && (busy || items.length < 2))
-              }
-              active={mode === m}
-              click={() => (m === "compare" ? enterCompare() : change(m))}
-            >
-              {icon}
-              <span>
-                {m === "grid"
-                  ? "縮圖"
-                  : m === "list"
-                    ? "清單"
-                    : m === "compare"
-                      ? "比較"
-                      : "單張"}
-              </span>
-            </Tool>
+            <Fragment key={m}>
+              <Tool
+                label={name}
+                disabled={
+                  !p.ready ||
+                  (m === "view" && !item) ||
+                  (m === "compare" && (busy || items.length < 2))
+                }
+                active={mode === m}
+                click={() => (m === "compare" ? enterCompare() : change(m))}
+              >
+                {icon}
+                <span>
+                  {m === "grid"
+                    ? "縮圖"
+                    : m === "list"
+                      ? "清單"
+                      : m === "compare"
+                        ? "比較"
+                        : "單張"}
+                </span>
+              </Tool>
+              {m === "view" && p.slideshow}
+            </Fragment>
           ))}
         </div>
         <div className="toolbar">

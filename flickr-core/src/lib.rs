@@ -2,6 +2,7 @@ pub mod album_admin;
 pub mod auth;
 pub mod edits;
 pub mod metadata;
+pub mod slides;
 pub mod trash;
 pub mod unfiled;
 use auth::Credentials;

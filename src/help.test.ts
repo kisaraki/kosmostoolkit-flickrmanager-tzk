@@ -160,3 +160,17 @@ test("HELP explains sidebar counts, duplicate additions and unavailable totals",
   for (const term of ["側欄即時筆數", "待統計", "目標原有項目", "符合本數"])
     assert.ok(searchHelp(sections, term).some((s) => s.title.startsWith("02")));
 });
+
+test("HELP covers filmstrip order, playback controls, video decisions and original caching", () => {
+  for (const term of [
+    "拖曳排序 第 0 張",
+    "幻燈片模式 開始展示",
+    "固定比例 21:9 全螢幕",
+    "切換秒數 0.1",
+    "PgUp PgDn Home End Esc",
+    "影片封面 5 秒",
+    "原始尺寸 符合視窗",
+    "幻燈片原檔快取 90 天",
+  ])
+    assert.ok(searchHelp(sections, term).length, term);
+});

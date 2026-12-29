@@ -77,6 +77,9 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 相簿總數不符，從待處理照片連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
 | HELP 在 LF 和 CRLF 兩種換行格式 | 能解析 12 節，每列有三欄，搜尋「同步」「待刪除」能找到內容 | [help.test.ts](../src/help.test.ts) |
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
+| 跨相簿拖曳至首尾、再加入及 Shift 連選 | 編號從 0 開始，重整後順序與來源保留。取消拖曳不更動順序 | [basket](../src/basket.test.ts) |
+| 幻燈片設定與播放 | 0 或 1 筆停用，2 筆以上可開始。核對 1024 × 768、全螢幕、橫直比、0.1 秒、兩種縮放、鍵盤控制與影片 5 秒自動略過 | [slides](../src/slides.test.ts)及雙平台實機 |
+| 原檔快取 | 影片不下載原檔。相同帳號和縮圖命中快取，換帳號、版本變動、過期、下載失敗或清除時不沿用。無法取得原檔改用縮圖 | [顯示快取測試](../flickr-core/src/slides.rs) |
 | 膠片批次作業區的完成詢問 | 成功後僅詢問一次。保留、關閉或 Esc 不清空。清空不送 Flickr 請求，等待期間新增或重選的項目保留。失敗、部分完成、被新操作取代都不問 | [basket.test.ts](../src/basket.test.ts)、[albumVerifier.test.ts](../src/albumVerifier.test.ts) |
 | 499、500、501 筆照片與影片 | 前兩者可手動切換分群，501 筆自動分群。換日、取消分群回到第一頁並保留選片，無須重讀清單 | [reload.test.ts](../src/reload.test.ts) |
 | 53 筆符合解除來源、202 筆不符合 | 顯示兩個數字，只送出 53 筆。選「僅移出已完成」後其餘 202 筆留在作業區 | [removal](../src/removal.test.ts)、[命令測試](../src-tauri/src/main.rs) |

@@ -46,6 +46,13 @@ flowchart TD
 | 說明與更新 | [HELP](../src/helpDialog.tsx)、[更新介面](../src/updates.tsx) | `README.md`、`src/help.ts`、[更新驗證](../src-tauri/src/updates.rs)、[Tauri 設定](../src-tauri/tauri.conf.json) |
 | 本機評審與付費複評 | [Frame Jury](../jury/src/main.tsx) → [命令](../jury/src-tauri/src/main.rs) | [掃描、評審、匯出](../jury/src-tauri/src/lib.rs)、[模型](../jury/src-tauri/src/cloud.rs)、[進度](../jury/src-tauri/src/progress.rs) |
 
+## 膠片排序與幻燈片
+
+- [膠片區](../src/batchStrip.tsx)用指標座標和捲動位置求出零起算的落點。[選片](../src/basket.ts)調整 Map 順序，保留選片身分和來源。一般與待刪除的作業區各自排序。
+- [設定與播放](../src/slideshow.tsx)共用[尺寸、換頁與下載佇列](../src/slides.ts)。開始時固定當前作業區的順序，主視窗保留對話框，獨立視窗處理快捷鍵。視窗結束後解除主畫面鎖定。
+- [播放命令](../src-tauri/src/slideshow.rs)以目前帳號和已載入的 ID 授權展示，待刪除項目只授予展示讀取。預載最多兩筆，略過影片。原檔來源限定 Flickr 回傳的照片，查詢計入共用用量。網路傳輸在圖庫鎖外的背景執行緒進行，只有目前照片讀回前端。
+- [展示快取](../flickr-core/src/slides.rs)以帳號、照片 ID 和縮圖網址的摘要作檔名。完整下載後才提交，90 天後失效，下次展示原檔時清理。登出不移除。EXIF、AI 原檔核對及刪除驗證均不讀取展示快取。
+
 ## 一次整理如何完成
 
 1. **連線**　WebView 發出 `login`。Rust 透過臨時回環網址與瀏覽器完成授權。首次設定的 API 金鑰對由原生憑證庫保存，OAuth 授權只屬於當次連線。取得帳號識別後才讀對應的快取。唯讀、編輯、可刪除三種權限對應不同操作。`login` 回傳 `{albums, gap}`。兩次分頁取得相同、非空、無重複的原始 ID 集合且總數穩定但不符時，`gap` 記錄 `reported` 與 `received`。僅開放瀏覽，禁止用這份清單取代完整目錄或推論相簿不存在。Rust 的 `Library::api` 阻擋管理命令，只有指定讀取流程可用 `reader`。30 秒後安排一次清單核對。`refresh` 仍嚴格檢查完整性，成功後才恢復管理、週快取和待處理判斷。復原連線只呼叫待刪除的 `list`，避免延遲執行每日清理。

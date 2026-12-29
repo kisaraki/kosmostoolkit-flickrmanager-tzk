@@ -36,6 +36,13 @@ pub async fn trash_action(
                 stopped: &|| flag.load(Ordering::Relaxed),
             },
         )?;
+        // The recycle bin grants display access only, never management access.
+        lib.trash_slides = result
+            .items
+            .iter()
+            .filter(|p| !p.video)
+            .map(|p| p.id.clone())
+            .collect();
         for id in &result.deleted {
             lib.ids.remove(id);
             lib.basket.remove(id);

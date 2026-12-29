@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod album_admin;
+mod slideshow;
 mod trash;
 mod updates;
 use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
@@ -24,6 +25,7 @@ struct Library {
     source: String,
     ids: HashSet<String>,
     basket: HashSet<String>,
+    trash_slides: HashSet<String>,
     albums: HashSet<String>,
     index: Vec<Album>,
     gap: Option<CatalogGap>,
@@ -753,6 +755,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
+        .manage(slideshow::Shows::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(player) = window.get_webview_window("slideshow") {
+                    let _ = player.destroy();
+                }
+            }
+        })
         .manage(flickr_core::trash::Startup::default())
         .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
@@ -760,6 +770,12 @@ fn main() {
             login,
             account_id,
             cached_thumbnail,
+            slideshow::open_slideshow,
+            slideshow::slideshow_data,
+            slideshow::slide_original,
+            slideshow::move_slideshow,
+            slideshow::close_slideshow,
+            slideshow::clear_originals,
             updates::check_update,
             updates::install_update,
             updates::open_download_page,

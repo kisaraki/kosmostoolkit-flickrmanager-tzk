@@ -136,6 +136,11 @@ export function observeFocus(id: string) {
 export function refreshFocus() {
   if (focused) markUncertain(new Set([focused]));
 }
+// A separate player webview shares thumb keys, but does not need the
+// account's entire membership index.
+export function setPlayerAccount(id: string) {
+  account = "tzk.empty." + id;
+}
 export async function setCacheAccount(id: string) {
   account = id;
   const current = (index = new MembershipIndex());

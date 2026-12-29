@@ -2,6 +2,17 @@ import type { Photo } from "./reload";
 import type { Album } from "./albumAdmin";
 export type Picked = { photo: Photo; source: string; pick?: symbol };
 export type Basket = Map<string, Picked>;
+export function movePick(before: Basket, id: string, index: number): Basket {
+  const entry = before.get(id);
+  if (!entry || !Number.isInteger(index) || index < 0 || index >= before.size)
+    return before;
+  const rows = [...before];
+  const from = rows.findIndex(([key]) => key === id);
+  if (from === index) return before;
+  rows.splice(from, 1);
+  rows.splice(index, 0, [id, entry]);
+  return new Map(rows);
+}
 export function selection(
   before: Basket,
   ids: Set<string>,
@@ -11,11 +22,11 @@ export function selection(
   const after: Basket = new Map();
   const adding =
     visible instanceof Map ? visible : new Map(visible.map((p) => [p.id, p]));
+  for (const [id, row] of before) if (ids.has(id)) after.set(id, row);
   for (const id of ids) {
-    const saved = before.get(id);
+    if (after.has(id)) continue;
     const photo = adding.get(id);
-    if (saved) after.set(id, saved);
-    else if (photo) after.set(id, { photo, source: src, pick: Symbol() });
+    if (photo) after.set(id, { photo, source: src, pick: Symbol() });
   }
   return after;
 }

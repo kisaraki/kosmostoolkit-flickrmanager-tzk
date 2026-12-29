@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  movePick,
   deletionPlan,
   cleanupScope,
   updateSources,
@@ -18,6 +19,29 @@ const b = { ...a, id: "2", title: "B" };
 const ids = new Set(["1", "2"]);
 const first = selection(new Map(), new Set(["1"]), [a], "11");
 const both = selection(first, ids, [a, b], "22");
+test("reorder keeps cross-album origins, identity and order through reload and new picks", () => {
+  const c = { ...a, id: "3", video: true };
+  const three = selection(both, new Set([...ids, "3"]), [c], "33");
+  const moved = movePick(three, "3", 0);
+  assert.deepEqual([...moved.keys()], ["3", "1", "2"]);
+  assert.equal(moved.get("3"), three.get("3"));
+  assert.equal(moved.get("2")?.source, "22");
+  assert.deepEqual(movePick(moved, "3", 2), three);
+  assert.equal(movePick(moved, "4", 0), moved);
+  assert.equal(movePick(moved, "1", -1), moved);
+  assert.equal(movePick(moved, "1", 3), moved);
+  assert.deepEqual(
+    [
+      ...selection(
+        reconcileBasket(moved, [a], new Set()),
+        new Set(["1", "2", "3", "4"]),
+        [{ ...a, id: "4" }],
+        "44",
+      ).keys(),
+    ],
+    ["3", "1", "2", "4"],
+  );
+});
 test("a shared photo keeps its first source across albums and hidden picks survive filtering", () => {
   assert.deepEqual(
     [...sources(both)],

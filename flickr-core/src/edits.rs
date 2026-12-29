@@ -253,10 +253,27 @@ impl Api {
         Ok(info)
     }
     pub(crate) fn download(&mut self, id: &str, file: &mut std::fs::File) -> Result<()> {
-        let url = self.original_source(id)?;
+        self.original_download(id)?.save(file)
+    }
+    pub fn original_download(&mut self, id: &str) -> Result<OriginalDownload> {
+        Ok(OriginalDownload {
+            url: self.original_source(id)?,
+            http: self.http.clone(),
+        })
+    }
+}
+
+// Only a signed getSizes response can create a download. The transfer can
+// then run outside the library lock without copying any OAuth credentials.
+pub struct OriginalDownload {
+    url: url::Url,
+    http: reqwest::blocking::Client,
+}
+impl OriginalDownload {
+    pub fn save(self, file: &mut std::fs::File) -> Result<()> {
         let response = self
             .http
-            .get(url)
+            .get(self.url)
             .timeout(Duration::from_secs(150))
             .send()
             .map_err(|_| "原檔下載失敗或逾時。")?;
@@ -277,6 +294,9 @@ impl Api {
         }
         Ok(())
     }
+}
+
+impl Api {
     pub(crate) fn replace(
         &mut self,
         id: &str,

@@ -105,8 +105,12 @@ async function preview(url: string) {
   }
 }
 
-type Props = ComponentProps<"img">;
-function RemoteImage({ src, ...props }: Props & { src: string }) {
+type Props = ComponentProps<"img"> & { onUnavailable?: () => void };
+function RemoteImage({
+  src,
+  onUnavailable,
+  ...props
+}: Props & { src: string }) {
   const [data, setData] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -130,6 +134,7 @@ function RemoteImage({ src, ...props }: Props & { src: string }) {
   }, [src, attempt]);
   useEffect(() => {
     if (data !== "") return;
+    onUnavailable?.();
     const retry = () => {
       setData(undefined);
       setAttempt((n) => n + 1);
@@ -155,8 +160,15 @@ function RemoteImage({ src, ...props }: Props & { src: string }) {
   );
 }
 
-export function CachedImage({ src, ...props }: Props) {
+export function CachedImage({ src, onUnavailable, ...props }: Props) {
   if (typeof src === "string" && src.startsWith("https://"))
-    return <RemoteImage key={src} src={src} {...props} />;
+    return (
+      <RemoteImage
+        key={src}
+        src={src}
+        onUnavailable={onUnavailable}
+        {...props}
+      />
+    );
   return <img {...props} src={src} />;
 }

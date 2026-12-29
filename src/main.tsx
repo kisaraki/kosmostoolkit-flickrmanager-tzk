@@ -85,12 +85,15 @@ import {
   type CatalogChange,
   type AlbumPreview,
 } from "./albumAdmin";
+import { SlideButton, SlideSettings, PlayerWindow } from "./slideshow";
+import { defaults } from "./slides";
 import { BatchStrip } from "./batchStrip";
 import { albumActions } from "./batchActions";
 import {
   selection,
   readDrafts,
   reconcileBasket,
+  movePick,
   cleanupScope,
   updateSources,
   type AlbumCleanup,
@@ -129,6 +132,8 @@ type Login = {
 const browseHint = "相簿清單待確認，目前可瀏覽及選片。請稍後按「更新清單」。";
 
 function Library() {
+  const [slideSetup, configureSlides] = useState(false);
+  const [settings, setSettings] = useState(defaults);
   const [cacheOwner, setOwner] = useState("");
   const [weekly, setWeekly] = useState<CacheStatus>();
   const [cachePaused, pauseCache] = useState(false);
@@ -261,6 +266,8 @@ function Library() {
     recount();
     setFrame(emptyFrame());
     setMedia("all");
+    configureSlides(false);
+    setSettings(defaults);
     setCleanups([]);
     setNormalBasket(new Map());
     setTrashBasket(new Map());
@@ -1215,6 +1222,7 @@ function Library() {
   }
   const blocked = !!(
     busy ||
+    slideSetup ||
     !session ||
     editor ||
     multi ||
@@ -1290,6 +1298,13 @@ function Library() {
   return (
     <>
       <Studio<Photo>
+        slideshow={
+          <SlideButton
+            count={basket.size}
+            busy={!!busy}
+            open={() => configureSlides(true)}
+          />
+        }
         memberships={(it) =>
           inTrash ? (
             <TrashDetails item={trashMap.get(it.id)} />
@@ -1333,6 +1348,9 @@ function Library() {
                             deletionPlan(basket, range),
                           )
                       : undefined
+                  }
+                  move={(id, index) =>
+                    setBasket((before) => movePick(before, id, index))
                   }
                   play={link}
                   photoCount={photoCount}
@@ -2022,6 +2040,7 @@ function Library() {
               <div className="inside">
                 <p>
                   縮圖與照片清單保存 90 天，照片資訊保存 24 小時，相簿歸屬保存 7
+                  天。幻燈片原檔快取有效期 90
                   天。變更後只更新相關項目，核實時直接讀取 Flickr。
                 </p>
                 {weekly && (inTrash || weekly.done) && (
@@ -2032,11 +2051,11 @@ function Library() {
                   API 額度，可暫停。
                 </p>
                 <button
-                  title="清除本機縮圖與資訊，保留雲端照片及用量紀錄"
+                  title="清除本機縮圖、資訊與幻燈片原檔快取，保留雲端照片及用量紀錄"
                   disabled={!!busy}
                   onClick={() => {
                     stopCache();
-                    void clearCache()
+                    void Promise.all([clearCache(), invoke("clear_originals")])
                       .then(() =>
                         setNotice({
                           success: true,
@@ -2127,6 +2146,15 @@ function Library() {
           </>
         }
       />
+      {slideSetup && (
+        <SlideSettings
+          remaining={usageError ? undefined : Math.max(0, quotaLimit - used)}
+          items={chosen}
+          settings={settings}
+          change={setSettings}
+          close={() => configureSlides(false)}
+        />
+      )}
       {!blocked &&
         !inTrash &&
         cleanup &&
@@ -2641,4 +2669,6 @@ function Library() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Library />);
+createRoot(document.getElementById("root")!).render(
+  location.hash === "#slideshow" ? <PlayerWindow /> : <Library />,
+);

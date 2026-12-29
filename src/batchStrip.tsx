@@ -16,9 +16,17 @@ type Props = BatchCommands & {
   marks: ReactNode;
   play: (item: Photo) => void;
   label: (key: string) => string;
+  move: (id: string, index: number) => void;
   drop: (ids: Set<string>) => void;
 };
-export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
+export function BatchStrip({
+  label,
+  drop,
+  move,
+  play,
+  marks,
+  ...commands
+}: Props) {
   const { basket, busy, restore, photoCount } = commands;
   const [preview, view] = useState("");
   const photoLocked = photoCount < basket.size;
@@ -97,6 +105,122 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
       document.removeEventListener("keydown", handleRange, true);
     };
   }, [range, marked, busy, rows, drop]);
+  // Listen on the window because the origin can leave the virtualised rail.
+  const [drag, setDrag] = useState<{
+    id: string;
+    from: number;
+    to: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const cancelDrag = useRef<(() => void) | null>(null);
+  const suppress = useRef(false);
+  useLayoutEffect(() => () => cancelDrag.current?.(), [basket, busy]);
+  function beginDrag(
+    e: React.PointerEvent<HTMLButtonElement>,
+    id: string,
+    from: number,
+  ) {
+    const el = rail.current;
+    if (!el || busy || e.button !== 0 || !e.isPrimary || rows.length < 2)
+      return;
+    cancelDrag.current?.();
+    suppress.current = false;
+    const pointer = e.pointerId,
+      startX = e.clientX,
+      startY = e.clientY;
+    let x = startX,
+      y = startY,
+      frame = 0,
+      active = false,
+      to = from;
+    const locate = () => {
+      const rect = el.getBoundingClientRect();
+      to = Math.max(
+        0,
+        Math.min(
+          rows.length - 1,
+          Math.floor((el.scrollLeft + x - rect.left) / stride),
+        ),
+      );
+      setDrag({ id, from, to, x, y });
+    };
+    function tick() {
+      const rect = el!.getBoundingClientRect();
+      const delta =
+        x < rect.left + 32
+          ? x - rect.left - 32
+          : x > rect.right - 32
+            ? x - rect.right + 32
+            : 0;
+      if (delta) {
+        el!.scrollLeft +=
+          Math.sign(delta) * Math.min(18, Math.ceil(Math.abs(delta) / 3));
+        locate();
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    const motion = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      x = event.clientX;
+      y = event.clientY;
+      if (!active) {
+        if (Math.hypot(x - startX, y - startY) < 5) return;
+        active = true;
+        suppress.current = true;
+        frame = requestAnimationFrame(tick);
+      }
+      event.preventDefault();
+      locate();
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      if (active) {
+        x = event.clientX;
+        y = event.clientY;
+        locate();
+      }
+      const bounds = el.getBoundingClientRect();
+      cancel();
+      if (
+        active &&
+        to !== from &&
+        y >= bounds.top - 20 &&
+        y <= bounds.bottom + 20
+      ) {
+        move(id, to);
+        mark(null);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && active) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }
+    };
+    function cancel() {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", motion);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", escape, true);
+      cancelDrag.current = null;
+      if (active) {
+        setDrag(null);
+        setTimeout(() => {
+          suppress.current = false;
+        }, 0);
+      }
+    }
+    cancelDrag.current = cancel;
+    window.addEventListener("pointermove", motion);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("keydown", escape, true);
+  }
   const previous = useRef(0);
   const [windowRange, show] = useState({ start: 0, end: 32 });
   const stride = 100;
@@ -158,7 +282,7 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
         {marked.size ? <small>連選 {marked.size} 筆</small> : marks}
       </div>
       <button
-        title="向左瀏覽較早加入的項目"
+        title="向左瀏覽作業區"
         className="plain"
         aria-label="向左捲動作業區"
         disabled={!rows.length}
@@ -179,7 +303,9 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
             {rows.slice(start, end).map(({ photo: p, source }, i) => (
               <div
                 key={p.id}
-                className="batch-frame"
+                className={
+                  drag?.id === p.id ? "batch-frame moving" : "batch-frame"
+                }
                 data-media={p.video ? "video" : "photo"}
                 style={{ left: (start + i) * stride, width: stride - 6 }}
               >
@@ -191,12 +317,16 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
                     (p.title || p.id) +
                     " · " +
                     label(source) +
-                    " · Shift 連選，雙擊預覽"
+                    " · 拖曳排序，Shift 連選，雙擊預覽"
                   }
                   disabled={busy}
-                  onClick={(e) => select(p.id, e.shiftKey)}
+                  onDragStart={(e) => e.preventDefault()}
+                  onPointerDown={(e) => beginDrag(e, p.id, start + i)}
+                  onClick={(e) => {
+                    if (!suppress.current) select(p.id, e.shiftKey);
+                  }}
                   onDoubleClick={(e) => {
-                    if (!e.shiftKey) view(p.id);
+                    if (!e.shiftKey && !suppress.current) view(p.id);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -213,7 +343,7 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
                   )}
                   <small>
                     {p.video ? "▶ " : ""}
-                    {start + i + 1}
+                    {start + i}
                   </small>
                 </button>
                 <button
@@ -237,11 +367,32 @@ export function BatchStrip({ label, drop, play, marks, ...commands }: Props) {
                 </button>
               </div>
             ))}
+            {drag && (
+              <>
+                <div
+                  className="strip-marker"
+                  style={{
+                    left: (drag.to + Number(drag.to > drag.from)) * stride - 2,
+                  }}
+                />
+                <div
+                  className="strip-ghost"
+                  style={{ left: drag.x, top: drag.y }}
+                >
+                  {rows[drag.from]?.photo.thumb && (
+                    <CachedImage alt="" src={rows[drag.from].photo.thumb} />
+                  )}
+                  <span>
+                    {drag.from} → {drag.to}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
       <button
-        title="向右瀏覽後加入的項目"
+        title="向右瀏覽作業區"
         className="plain"
         aria-label="向右捲動作業區"
         disabled={!rows.length}
