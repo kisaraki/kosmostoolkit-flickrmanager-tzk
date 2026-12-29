@@ -8,6 +8,7 @@ import {
   groupDays,
   mergeDays,
   needsGroups,
+  groupView,
   project,
   readDays,
   selectDay,
@@ -141,4 +142,18 @@ test("a second action cannot roll back an earlier rename while search is stale",
   await reconcile(second, waiting, lookup);
   assert.equal(waiting.size, 0);
   assert.equal(calls, 1);
+});
+
+test("small and exactly 500 item albums opt into grouping, larger albums still group automatically", () => {
+  for (const count of [1, 499, 500]) {
+    const auto = needsGroups(count, count);
+    assert.equal(groupView(auto, undefined), false);
+    assert.equal(groupView(auto, ""), true);
+    assert.equal(groupView(auto, a), true);
+    assert.equal(groupView(auto, ALL), false);
+  }
+  assert.equal(groupView(needsGroups(501, 4), undefined), true);
+  assert.equal(groupView(true, ALL), true);
+  assert.equal(selectDay(groupDays(items), ""), a);
+  assert.equal(selectDay(groupDays(items), ALL), ALL);
 });

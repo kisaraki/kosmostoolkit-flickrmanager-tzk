@@ -77,7 +77,9 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 相簿總數不符，從待處理照片連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
 | HELP 在 LF 和 CRLF 兩種換行格式 | 能解析 12 節，每列有三欄，搜尋「同步」「待刪除」能找到內容 | [help.test.ts](../src/help.test.ts) |
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
-| 53 筆符合解除來源、202 筆不符合 | 顯示兩個數字，只送出 53 筆，其餘留在作業區 | [removal](../src/removal.test.ts)、[命令測試](../src-tauri/src/main.rs) |
+| 膠片批次作業區的完成詢問 | 成功後僅詢問一次。保留、關閉或 Esc 不清空。清空不送 Flickr 請求，等待期間新增或重選的項目保留。失敗、部分完成、被新操作取代都不問 | [basket.test.ts](../src/basket.test.ts)、[albumVerifier.test.ts](../src/albumVerifier.test.ts) |
+| 499、500、501 筆照片與影片 | 前兩者可手動切換分群，501 筆自動分群。換日、取消分群回到第一頁並保留選片，無須重讀清單 | [reload.test.ts](../src/reload.test.ts) |
+| 53 筆符合解除來源、202 筆不符合 | 顯示兩個數字，只送出 53 筆。選「僅移出已完成」後其餘 202 筆留在作業區 | [removal](../src/removal.test.ts)、[命令測試](../src-tauri/src/main.rs) |
 | 100 筆有 80 筆即時確認已在目標，或轉移目標未核實 | 前者只寫入 20 筆且核對完整選片，後者不解除來源 | [核心批次測試](../flickr-core/src/lib.rs) |
 | 轉移 34 筆，實收 534 筆、回報 568 筆，或僅缺一筆 | 已明確出現的 ID 可作為歸屬證明，缺少的 ID 未核實前不可解除來源，短頁不能證明已解除 | [核心批次測試](../flickr-core/src/lib.rs) |
 | 跨來源轉移，第一組解除已接受但仍待核實 | 其餘已授權來源各送一次，只補查待確認組。寫入逾時或限流停止派送 | [收據](../src-tauri/src/main.rs)和[背景核實](../src/albumVerifier.test.ts) |

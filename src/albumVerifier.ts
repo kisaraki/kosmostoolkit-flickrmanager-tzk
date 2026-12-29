@@ -504,6 +504,8 @@ export class AlbumVerifier {
       ),
     );
     host.finish(plan, ok, missing, unsent, drift && missing.size > 0);
+    const onComplete =
+      live.size === plan.ids.size && !unsent.size ? plan.onComplete : undefined;
     // Keep only unresolved IDs. A newer edit, logout or double click
     // invalidates the prompt, and this queue has no write command.
     let retry: (() => void) | undefined;
@@ -522,6 +524,7 @@ export class AlbumVerifier {
           {
             ...plan,
             ids: missing,
+            onComplete,
             remaining: [...missing],
             confirmed: undefined,
           },
@@ -572,6 +575,7 @@ export class AlbumVerifier {
           (unavailable ? " " + job.cause : ""),
       });
     } else {
+      onComplete?.();
       this.publish(job, {
         success: true,
         text:

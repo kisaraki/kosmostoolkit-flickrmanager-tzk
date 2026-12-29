@@ -144,7 +144,7 @@ export function RemoveDialog({
                   </p>
                 ))}
               <p>
-                只解除符合來源的選片。核實成功後移出作業區，其餘選片保留。原檔與其他相簿歸屬不變。
+                只解除符合來源的選片。核實完成後再選擇是否清空作業區，也可以只移出已解除的選片。原檔與其他相簿歸屬不變。
               </p>
               {[true, false].map((hit) => (
                 <details key={String(hit)} className="manifest">

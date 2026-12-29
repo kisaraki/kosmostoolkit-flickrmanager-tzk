@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   deletionPlan,
+  cleanupScope,
+  updateSources,
   selection,
   reconcileBasket,
   sources,
@@ -37,7 +39,7 @@ test("scoped reload preserves other picks and reconciles only confirmed changes"
   );
   assert.equal(after.get("1")?.photo.title, "new");
   assert.equal(after.get("1")?.source, "33");
-  assert.deepEqual(after.get("2"), { photo: b, source: "" });
+  assert.deepEqual(after.get("2"), { ...both.get("2"), source: "" });
   assert.deepEqual(reconcileBasket(both, [], new Set(["2"])), first);
 });
 test("a move out of the active album only removes its own picks, including shared items by source", async () => {
@@ -191,5 +193,48 @@ test("only verified deletions leave the basket after an interrupted cross-album 
   assert.deepEqual(
     deletionPlan(left).photos.map((p) => p.id),
     ["2", "3", "4"],
+  );
+});
+
+test("completed removals keep picks until a decision, forget only detached sources, and can clear just this batch", () => {
+  const done = new Set(["1"]);
+  const kept = updateSources(both, done, "remove", "", new Map([["1", "11"]]));
+  assert.deepEqual([...kept.keys()], ["1", "2"]);
+  assert.equal(kept.get("1")?.source, "");
+  assert.equal(kept.get("2")?.source, "22");
+  const scope = cleanupScope(kept, { label: "解除相簿", before: both, done });
+  assert.deepEqual([...scope.done], ["1"]);
+  assert.deepEqual([...scope.all], ["1", "2"]);
+  assert.deepEqual([...withoutPicks(kept, scope.done).keys()], ["2"]);
+  assert.equal(withoutPicks(kept, scope.all).size, 0);
+  assert.equal(
+    updateSources(both, done, "remove", "", new Map([["1", "22"]])).get("1")
+      ?.source,
+    "11",
+  );
+});
+test("completion cannot clear later picks or reselected IDs after a reload", () => {
+  const third = { ...a, id: "3" };
+  const moved = updateSources(both, ids, "move", "77");
+  assert.equal(moved.get("2")?.source, "77");
+  const refreshed = reconcileBasket(moved, [{ ...a, title: "new" }], new Set());
+  const replaced = selection(
+    withoutPicks(refreshed, new Set(["2"])),
+    new Set(["1", "2", "3"]),
+    [a, b, third],
+    "22",
+  );
+  const scope = cleanupScope(replaced, {
+    label: "轉移相簿",
+    before: both,
+    done: ids,
+  });
+  assert.deepEqual([...scope.all], ["1"]);
+  assert.deepEqual([...scope.done], ["1"]);
+  assert.deepEqual([...withoutPicks(replaced, scope.all).keys()], ["2", "3"]);
+  assert.equal(
+    cleanupScope(new Map(), { label: "加入相簿", before: both, done: ids }).all
+      .size,
+    0,
   );
 });

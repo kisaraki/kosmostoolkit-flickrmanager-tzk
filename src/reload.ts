@@ -49,6 +49,11 @@ export function cameraDay(value: string) {
 export function needsGroups(count: number, loaded: number) {
   return Math.max(count, loaded) > 500;
 }
+// Undefined follows the album size. An empty choice opens the newest day.
+// Large views keep their date selector even when viewing every date.
+export function groupView(automatic: boolean, preferred?: string) {
+  return automatic || (preferred !== undefined && preferred !== ALL);
+}
 export function groupDays(items: Photo[]) {
   const counts = new Map<string, number>();
   for (const p of items) {

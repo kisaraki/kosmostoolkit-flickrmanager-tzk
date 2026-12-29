@@ -533,13 +533,24 @@ test("a small page mismatch retries only unresolved IDs, manual recheck excludes
       throw Error("no pages");
     },
   );
-  await v.add(indexed(3, "remove"), "相簿分頁筆數不符。");
+  let prompts = 0;
+  await v.add(
+    {
+      ...indexed(3, "remove"),
+      onComplete: () => {
+        prompts++;
+      },
+    },
+    "相簿分頁筆數不符。",
+  );
+  assert.equal(prompts, 0);
   assert.deepEqual(results, [{ ok: ["1", "3"], missing: ["2"] }]);
   stale = false;
   history.at(-1)!.retry!();
   while (v.active) await new Promise((r) => setImmediate(r));
   assert.deepEqual(reads, ["1", "2", "3", "2", "2", "2"]);
   assert.deepEqual(results[1], { ok: ["2"], missing: [] });
+  assert.equal(prompts, 1);
 });
 test("dismissing an ongoing check does not reopen the alert on persistent drift", async () => {
   const { v, results, history } = create(
@@ -902,4 +913,28 @@ test("multi-source transfer rechecks just the pending source and keeps later con
   assert.equal(results[0].ok.length, 4);
   assert.equal(results[0].missing.length, 0);
   assert.ok(history.at(-1)?.success);
+});
+
+test("only a fully verified, current album job offers selection cleanup once", async () => {
+  const offered: string[] = [];
+  const job = (p: AlbumIntent, label: string) => ({
+    ...p,
+    onComplete: () => {
+      offered.push(label);
+    },
+  });
+  const { v } = create(async () => photo("22"));
+  const old = v.add(job(plan(3), "old"), "");
+  const next = v.add(job(plan(1), "new"), "");
+  await Promise.all([old, next]);
+  await v.add(
+    job(
+      resumeRemoval(plan(2, "move"), { confirmed: ["1"], attempted: [] }),
+      "partial",
+    ),
+    "partial",
+  );
+  const bad = create(async () => photo("11"));
+  await bad.v.add(job(plan(1, "move"), "failed"), "error");
+  assert.deepEqual(offered, ["new"]);
 });

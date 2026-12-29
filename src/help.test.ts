@@ -113,6 +113,9 @@ test("HELP directs shared commands to the strip and separates item navigation", 
     "膠片批次作業區 加入相簿",
     "作業區 待複核 旗標",
     "分群 同步此群",
+    "依拍攝日分群 不分群 500",
+    "清空膠片批次作業區 保留選片 Esc",
+    "僅移出已完成 53 202",
   ])
     assert.ok(searchHelp(sections, phrase).length, phrase);
   for (const stale of ["右欄相簿管理", "清空／清除選取", "主畫面的右鍵選單"])

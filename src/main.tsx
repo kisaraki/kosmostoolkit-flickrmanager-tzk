@@ -91,6 +91,9 @@ import {
   selection,
   readDrafts,
   reconcileBasket,
+  cleanupScope,
+  updateSources,
+  type AlbumCleanup,
   sources,
   type Basket,
   deletionPlan,
@@ -109,6 +112,7 @@ import {
   project,
   cameraDay,
   needsGroups,
+  groupView,
   virtualCounts,
   type VerifiedFields,
   type Photo,
@@ -197,6 +201,29 @@ function Library() {
   const [media, setMedia] = useState<"all" | "photo" | "video">("all");
   const [normalBasket, setNormalBasket] = useState<Basket>(new Map());
   const [trashBasket, setTrashBasket] = useState<Basket>(new Map());
+  const [cleanups, setCleanups] = useState<AlbumCleanup[]>([]);
+  const cleanup = cleanups[0];
+  const cleanupPicks = useMemo(
+    () => cleanup && cleanupScope(normalBasket, cleanup),
+    [normalBasket, cleanup],
+  );
+  // A completed batch may already have been cleared while verification ran.
+  useEffect(() => {
+    if (cleanup && !cleanupPicks?.done.size)
+      setCleanups((queue) => queue.filter((item) => item !== cleanup));
+  }, [cleanup, cleanupPicks]);
+  function offerCleanup(label: string, done: ReadonlySet<string> = selected) {
+    if (inTrash || !normalBasket.size || !done.size) return;
+    const request = { label, before: normalBasket, done };
+    setCleanups((queue) => [...queue, request]);
+  }
+  function answerCleanup(clear?: "all" | "done") {
+    if (clear && cleanup)
+      setNormalBasket((current) =>
+        withoutPicks(current, cleanupScope(current, cleanup)[clear]),
+      );
+    setCleanups((queue) => queue.filter((item) => item !== cleanup));
+  }
   const basket = inTrash ? trashBasket : normalBasket,
     setBasket = inTrash ? setTrashBasket : setNormalBasket;
   const [multi, setMulti] = useState<
@@ -234,6 +261,7 @@ function Library() {
     recount();
     setFrame(emptyFrame());
     setMedia("all");
+    setCleanups([]);
     setNormalBasket(new Map());
     setTrashBasket(new Map());
     setTrashRows([]);
@@ -522,7 +550,7 @@ function Library() {
   const numberLabel = (n?: number) =>
     !session ? "" : n === undefined ? "待統計" : n.toLocaleString() + " 筆";
   const autoAlbums = nav.albums.filter((a) => a.title.trim() === "自動上傳");
-  const [preferredDay, pickDay] = useState("");
+  const [preferredDay, pickDay] = useState<string>();
   const videoCount = useMemo(
     () => photos.reduce((n, p) => n + Number(!!p.video), 0),
     [photos],
@@ -534,7 +562,7 @@ function Library() {
         : photos.filter((p) => !!p.video === (media === "video")),
     [media, photos],
   );
-  const grouped = needsGroups(
+  const automaticGroups = needsGroups(
     activeAlbum
       ? (media === "video" ? 0 : activeAlbum.count) +
           (media === "photo" ? 0 : (activeAlbum.videos ?? 0))
@@ -543,8 +571,17 @@ function Library() {
         : 0,
     shownMedia.length,
   );
+  const grouped = groupView(automaticGroups, preferredDay);
   const { groups, day, filtered, pending, threads, fallback, monitor } =
-    usePhotoView(src, shownMedia, grouped, preferredDay, kind, range, options);
+    usePhotoView(
+      src,
+      shownMedia,
+      grouped,
+      preferredDay ?? "",
+      kind,
+      range,
+      options,
+    );
   const retained = useMemo(
     () =>
       day && day !== ALL && basket.size
@@ -562,6 +599,21 @@ function Library() {
     pickDay(value);
     reset();
   }
+  const groupToggle = !automaticGroups && shownMedia.length > 0 && (
+    <button
+      type="button"
+      disabled={!!busy || pending}
+      aria-pressed={grouped}
+      title={
+        grouped
+          ? "顯示篩選範圍內的全部日期，保留作業區選片"
+          : "依拍攝日分群，先顯示最新一天，保留作業區選片"
+      }
+      onClick={() => changeDay(grouped ? ALL : "")}
+    >
+      {grouped ? "不分群" : "依拍攝日分群"}
+    </button>
+  );
   const library = useLibrary(filtered, selected, select, go, undefined, true);
   const shownPage = useVisiblePage(
     page,
@@ -625,13 +677,10 @@ function Library() {
       }),
   );
   function commitAlbum(plan: AlbumIntent, ids: Set<string>) {
-    if (plan.mode === "remove") setBasket((prev) => withoutPicks(prev, ids));
-    else if (plan.mode === "move") {
-      const source = plan.to;
-      setBasket((prev) =>
-        reconcileBasket(prev, [], confirmedDeleted.current, { ids, source }),
-      );
-    }
+    // Only the verified origin changes. Clearing is a separate local choice.
+    setNormalBasket((prev) =>
+      updateSources(prev, ids, plan.mode, plan.to, plan.fromById),
+    );
     commitMemberships(plan, ids);
     counts.apply(plan, ids, freshSets);
     recount();
@@ -711,7 +760,7 @@ function Library() {
       return notify(browseHint);
     if (id === TRASH || inTrash) {
       reset();
-      pickDay("");
+      pickDay(undefined);
       setOptions(initialOptions);
       setRange(["", ""]);
       setMedia("all");
@@ -728,7 +777,7 @@ function Library() {
       return;
     }
     reset();
-    pickDay("");
+    pickDay(undefined);
     notify("");
     if (id !== src) setOptions((o) => ({ ...o, text: "", min: 0 }));
     index.open(id);
@@ -826,7 +875,7 @@ function Library() {
         notify("無法讀取本機空相簿。" + String(e));
       }
       changeRange(["", ""]);
-      pickDay("");
+      pickDay(undefined);
       const removed = result.gap ? 0 : await runTrash("open", "", true);
       if (removed)
         try {
@@ -861,7 +910,7 @@ function Library() {
       confirmedDeleted.current.add(key);
       waiting.current.delete(key);
     }
-    setBasket((before) =>
+    setNormalBasket((before) =>
       reconcileBasket(
         before,
         [],
@@ -872,6 +921,8 @@ function Library() {
     );
     if (change.renamed) setSearch("");
     await refresh(change);
+    if (!change.warning && (change.renamed || change.removed))
+      offerCleanup(change.renamed ? "相簿更名" : "刪除相簿");
   }
   async function finished(photo: Photo, result: Update) {
     openEditor(null);
@@ -954,7 +1005,7 @@ function Library() {
                 : "已核實新標題「" + change.title + "」。";
     if (admin?.removed && src === admin.album.id) {
       reset();
-      pickDay("");
+      pickDay(undefined);
     }
     index.changed(change, [], !!admin?.rescan);
     setBusy("");
@@ -1013,7 +1064,9 @@ function Library() {
         keys.map((key) => [key, source] as const),
       ),
     );
+    const label = creating && mode !== "move" ? "新增相簿" : albumActions[mode];
     let plan: AlbumIntent = {
+      onComplete: () => offerCleanup(label, ids),
       photos: chosen.filter((p) => ids.has(p.id)),
       mode,
       counted: { added: new Set(), removed: new Set() },
@@ -1115,15 +1168,14 @@ function Library() {
       if (error === undefined) {
         verifier.supersede(ids);
         commitAlbum(plan, ids);
+        plan.onComplete?.();
         setNotice({
           text: removal
             ? "已核實解除 " +
               ids.size +
-              " 筆，作業區保留 " +
-              (selected.size - ids.size) +
               " 筆。" +
               (fromById.size > ids.size
-                ? "其中 " +
+                ? "另有 " +
                   (fromById.size - ids.size) +
                   " 筆已不在來源，未送出解除。"
                 : "")
@@ -1161,7 +1213,7 @@ function Library() {
       applying.current = false;
     }
   }
-  lock.current = !!(
+  const blocked = !!(
     busy ||
     !session ||
     editor ||
@@ -1175,6 +1227,7 @@ function Library() {
     draftEditor ||
     maintenance
   );
+  lock.current = blocked;
   useEffect(() => {
     if (!pendingTrashRead.current || !session || catalogGap || busy) return;
     pendingTrashRead.current = false;
@@ -1650,7 +1703,9 @@ function Library() {
                         {key}　·　{n.toLocaleString()} 筆
                       </option>
                     ))}
-                    <option value={ALL}>全部日期 · 跨日選取</option>
+                    {automaticGroups && (
+                      <option value={ALL}>全部日期 · 跨日選取</option>
+                    )}
                   </select>
                 </label>
                 <button
@@ -1780,6 +1835,7 @@ function Library() {
               >
                 Flickr 待刪除 · 共 {trashRows.length} 筆
               </span>
+              {groupToggle}
               {legacyTrash.length > 0 && (
                 <button
                   disabled={!!busy}
@@ -1856,6 +1912,7 @@ function Library() {
                     );
                   })}
                 </div>
+                {groupToggle}
                 {special ? (
                   <span>
                     {scan?.photos
@@ -2070,6 +2127,65 @@ function Library() {
           </>
         }
       />
+      {!blocked &&
+        !inTrash &&
+        cleanup &&
+        cleanupPicks &&
+        cleanupPicks.done.size > 0 && (
+          <Modal
+            title={
+              cleanupPicks.all.size === normalBasket.size
+                ? "是否清空膠片批次作業區？"
+                : "是否移出本次作業的選片？"
+            }
+            close={() => answerCleanup()}
+          >
+            <p>
+              <strong>{cleanup.label}已完成。</strong>作業區中有{" "}
+              {cleanupPicks.all.size} 筆本次選片。
+              {cleanupPicks.done.size < cleanupPicks.all.size && (
+                <>
+                  其中 {cleanupPicks.done.size} 筆已解除，另有{" "}
+                  {cleanupPicks.all.size - cleanupPicks.done.size}{" "}
+                  筆未解除。清空會一併移出這些選片。
+                </>
+              )}
+              {cleanupPicks.all.size < normalBasket.size && (
+                <>
+                  另有 {normalBasket.size - cleanupPicks.all.size}{" "}
+                  筆在核實期間選入，會保留在作業區。
+                </>
+              )}
+            </p>
+            <p>清空只會移出選片。Flickr 上的照片、影片和相簿歸屬都會保留。</p>
+            <div className="buttons">
+              <button
+                title="保留目前全部選片（Esc）"
+                onClick={() => answerCleanup()}
+              >
+                保留選片
+              </button>
+              {cleanupPicks.done.size < cleanupPicks.all.size && (
+                <button
+                  title="未解除的選片會保留"
+                  onClick={() => answerCleanup("done")}
+                >
+                  僅移出已完成 {cleanupPicks.done.size} 筆
+                </button>
+              )}
+              <button
+                className="cta"
+                title="只移出本次作業前的選片，不刪除原檔"
+                onClick={() => answerCleanup("all")}
+              >
+                {cleanupPicks.all.size === normalBasket.size
+                  ? "清空作業區"
+                  : "移出本次選片"}{" "}
+                · {cleanupPicks.all.size} 筆
+              </button>
+            </div>
+          </Modal>
+        )}
       {trashPoint && (
         <TrashMenu
           point={trashPoint}
@@ -2178,6 +2294,13 @@ function Library() {
                 ? drafts
                 : drafts.filter((a) => a.id !== draftEditor.id);
             saveDrafts(row ? [row, ...kept] : kept);
+            offerCleanup(
+              !row
+                ? "刪除空相簿"
+                : draftEditor === "new"
+                  ? "新增空相簿"
+                  : "空相簿更名",
+            );
             editDraft(null);
             setSearch("");
             setNotice({

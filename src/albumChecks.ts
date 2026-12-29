@@ -3,6 +3,8 @@ import type { Photo } from "./reload";
 export type AlbumIntent = {
   mode: string;
   photos?: Photo[];
+  // A UI-only completion belongs to the original batch, including read-only retries.
+  onComplete?: () => void;
   from: string;
   fromById?: Map<string, string>;
   to: string;

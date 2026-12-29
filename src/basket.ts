@@ -1,6 +1,6 @@
 import type { Photo } from "./reload";
 import type { Album } from "./albumAdmin";
-export type Picked = { photo: Photo; source: string };
+export type Picked = { photo: Photo; source: string; pick?: symbol };
 export type Basket = Map<string, Picked>;
 export function selection(
   before: Basket,
@@ -15,7 +15,7 @@ export function selection(
     const saved = before.get(id);
     const photo = adding.get(id);
     if (saved) after.set(id, saved);
-    else if (photo) after.set(id, { photo, source: src });
+    else if (photo) after.set(id, { photo, source: src, pick: Symbol() });
   }
   return after;
 }
@@ -30,10 +30,12 @@ export function reconcileBasket(
   const latest = new Map<string, Photo>();
   if (before.size)
     for (const p of fresh) if (before.has(p.id)) latest.set(p.id, p);
-  for (const [id, { photo, source }] of before) {
+  for (const [id, entry] of before) {
     if (deleted.has(id)) continue;
+    const { photo, source } = entry;
     const current = latest.get(id);
     after.set(id, {
+      ...entry,
       photo: current
         ? { ...current, thumb: current.thumb || photo.thumb }
         : photo,
@@ -46,6 +48,42 @@ export function reconcileBasket(
   }
   return after;
 }
+export type AlbumCleanup = {
+  label: string;
+  before: Basket;
+  done: ReadonlySet<string>;
+};
+// Keep the selection identity across photo refreshes, not across removal and
+// reselection of the same media ID while an earlier write is being verified.
+export function cleanupScope(current: Basket, operation: AlbumCleanup) {
+  const all = new Set<string>(),
+    done = new Set<string>();
+  for (const [id, row] of current) {
+    const old = operation.before.get(id);
+    if (!old || (old !== row && (!row.pick || old.pick !== row.pick))) continue;
+    all.add(id);
+    if (operation.done.has(id)) done.add(id);
+  }
+  return { all, done };
+}
+export function updateSources(
+  before: Basket,
+  ids: ReadonlySet<string>,
+  mode: string,
+  to: string,
+  fromById?: ReadonlyMap<string, string>,
+) {
+  if (mode !== "move" && mode !== "remove") return before;
+  const after = new Map(before);
+  for (const id of ids) {
+    const row = before.get(id);
+    if (!row || (mode === "remove" && fromById?.get(id) !== row.source))
+      continue;
+    after.set(id, { ...row, source: mode === "move" ? to : "" });
+  }
+  return after;
+}
+
 export function sources(basket: Basket) {
   const groups = new Map<string, string[]>();
   for (const [id, row] of basket) {
