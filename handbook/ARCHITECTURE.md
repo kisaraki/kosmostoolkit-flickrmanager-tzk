@@ -40,6 +40,7 @@ flowchart TD
 | 縮圖、完整索引與每週工作 | [圖庫索引](../src/libraryIndex.ts)、[本機快取](../src/localCache.ts) | `useLibrary.ts`、`thumbnail.ts`、`retention.ts`、`membershipIndex.ts`、`weeklyJob.ts`、`weekly.ts` |
 | 待處理照片 | [分類器](../flickr-core/src/unfiled.rs) | `unfiled_step` 命令、[分類測試](../flickr-core/src/unfiled/tests.rs) |
 | 選片加入、解除、轉移 | [來源比對](../src/removal.ts)、[背景核實](../src/albumVerifier.ts) | `apply_batch`、`add_selection`、`check_members`、`albumChecks.ts`、`membershipPages.ts` |
+| 相簿排列 | [本機排序偏好](../src/albumOrder.ts)、[預覽與確認](../src/albumOrderDialog.tsx)、[命令](../src-tauri/src/album_admin.rs) | [核對與送出完整順序](../flickr-core/src/album_order.rs) |
 | 相簿本身的更名、刪除 | [介面操作](../src/albumAdmin.ts)、[命令](../src-tauri/src/album_admin.rs) | [相簿預覽與執行](../flickr-core/src/album_admin.rs) |
 | 個別媒體、EXIF 與原檔 | [編輯器](../src/photoEditor.tsx) | [編輯與刪除](../flickr-core/src/edits.rs)、[ExifTool](../flickr-core/src/metadata.rs) |
 | 待刪除與復原 | [介面](../src/trash.tsx) → [命令](../src-tauri/src/trash.rs) | [本機紀錄、復原與每日清理](../flickr-core/src/trash.rs) |
@@ -77,6 +78,7 @@ flowchart TD
 
 ## 不可由快取重建的資料
 
+- 排列相簿使用 [getList](https://www.flickr.com/services/api/flickr.photosets.getList.html) 原始順序及 `date_create`。本機顯示偏好按帳號分開。寫入前檢查權限、帳號、載入的 ID 和標題，再讀取完整目錄。保留專用待刪除相簿的原始位置，只向 [orderSets](https://www.flickr.com/services/api/flickr.photosets.orderSets.html) 送出一次全量清單，最多讀回三次。純排序不重建照片索引。
 - macOS 的 `~/Library/Application Support/tzKflickrmanager/`、Windows 的 `%LOCALAPPDATA%\tzKflickrmanager\` 含 `usage.json` 及 `trash/`。待刪除紀錄用帳號衍生檔名、鎖檔、移入時間、原相簿、版本、個別識別與清理批次。同一電腦的開發版和正式版可能共用這些資源。**清除建置快取時不得刪除這些狀態。**
 - [Flickr 待刪除相簿](../flickr-core/src/trash/physical.rs) 以帳號、相簿 ID、標題及程式識別核對實體相簿。一般目錄排除專用相簿。移入後讀回歸屬，復原先補齊再解除。清單需讀完所有分頁，永久刪除再查歸屬、批次和版本。相簿說明只存程式識別、日期、批次識別。每日最多 50 筆，讀回其他批次就停止。Flickr 不提供此處所需的跨機交易鎖，請錯開清理時間。
 - 本機 trash/flickr-v1 保存版本、移入或首次讀取時間、已核對的原相簿及當日選片。首次讀到的外部項目最快隔天才清理。舊版本機清單需明確確認才匯入。

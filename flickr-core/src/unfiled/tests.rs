@@ -49,6 +49,7 @@ fn album(id: &str, title: &str) -> Album {
         title: title.into(),
         count: 1,
         videos: Some(0),
+        created: None,
         updated: None,
     }
 }

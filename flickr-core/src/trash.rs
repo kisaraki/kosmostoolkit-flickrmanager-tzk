@@ -433,6 +433,7 @@ fn restore(
                 title: original.title.clone(),
                 count: u64::from(!row.video),
                 videos: Some(u64::from(row.video)),
+                created: None,
                 updated: None,
             });
             current.push(new_id);
@@ -810,6 +811,7 @@ mod tests {
             title: format!("相簿{id}"),
             count: 1,
             videos: Some(0),
+            created: None,
             updated: None,
         }
     }

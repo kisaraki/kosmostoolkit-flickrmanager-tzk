@@ -118,7 +118,15 @@ export function readDrafts(raw: string | null): Album[] {
     )
   )
     throw Error("本機相簿資料格式錯誤。");
-  return data.map((a) => ({ id: a.id, title: a.title, count: 0, videos: 0 }));
+  return data.map((a) => ({
+    id: a.id,
+    title: a.title,
+    count: 0,
+    videos: 0,
+    ...(Number.isSafeInteger(a.created) && a.created > 0
+      ? { created: a.created }
+      : {}),
+  }));
 }
 export function numbered(prefix: string, index: number, count: number) {
   return (

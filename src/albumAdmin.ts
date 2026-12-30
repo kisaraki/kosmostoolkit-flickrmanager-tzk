@@ -3,6 +3,7 @@ export type Album = {
   title: string;
   count: number;
   videos: number | null;
+  created?: number | null;
   updated?: number | null;
 };
 export type AlbumPreview = {

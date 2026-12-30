@@ -1388,3 +1388,32 @@ test("the single login recheck yields to paging and refreshes only the catalogue
   assert.deepEqual(h.calls, ["photos", "photos", "refresh"]);
   index.close();
 });
+
+test("verified album order updates the catalogue without downloading or losing the selected group", async () => {
+  const other = { ...album, id: "22" };
+  let ids: string[] = [];
+  const { index, h, idle } = setup(() => [[photo("1")], 1, 1, []], {
+    catalog: (list) => {
+      ids = list.map((a) => a.id);
+    },
+  });
+  index.start([album, other]);
+  await idle();
+  index.open("11");
+  await idle();
+  h.selected.add("1");
+  const calls = h.calls.length;
+  index.acceptOrder([other, album]);
+  await idle();
+  assert.deepEqual(ids, ["22", "11"]);
+  assert.deepEqual(h.view.photos, [photo("1")]);
+  assert.equal(h.view.src, "11");
+  assert.ok(h.selected.has("1"));
+  assert.equal(h.calls.length, calls);
+  index.open("");
+  await idle();
+  index.open("11");
+  await idle();
+  assert.equal(h.calls.length, calls);
+  index.close();
+});

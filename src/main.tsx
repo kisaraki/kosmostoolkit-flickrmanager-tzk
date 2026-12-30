@@ -2,7 +2,16 @@ import { SidebarCounts } from "./sidebarCounts";
 import { needsRefresh } from "./membershipIndex";
 import { Background } from "./background";
 import type { CheckTrace } from "./albumVerifier";
-import { Trash2 } from "lucide-react";
+import { Trash2, ArrowDownUp } from "lucide-react";
+import { AlbumOrderDialog } from "./albumOrderDialog";
+import {
+  arrange,
+  orderKey,
+  orderModes,
+  readOrder,
+  sameCatalog,
+  type AlbumOrder,
+} from "./albumOrder";
 import {
   TRASH,
   TrashDetails,
@@ -135,6 +144,7 @@ function Library() {
   const [slideSetup, configureSlides] = useState(false);
   const [settings, setSettings] = useState(defaults);
   const [cacheOwner, setOwner] = useState("");
+  const [orderAccount, setOrderAccount] = useState("");
   const [weekly, setWeekly] = useState<CacheStatus>();
   const [cachePaused, pauseCache] = useState(false);
   const stopWeekly = useRef<() => void>(() => {});
@@ -237,9 +247,18 @@ function Library() {
   const [drafts, setDrafts] = useState<Album[]>([]);
   const [draftEditor, editDraft] = useState<Album | null | "new">(null);
   const draftKey = useRef("");
+  const [sorting, showOrder] = useState(false);
+  const [ordering, setOrdering] = useState<AlbumOrder>({ mode: "name" });
   const catalogue = useMemo(
     () => albumList(nav.albums, drafts),
     [nav.albums, drafts],
+  );
+  const ordered = useMemo(
+    () =>
+      ordering.mode === "name"
+        ? catalogue
+        : arrange([...nav.albums, ...drafts], ordering),
+    [catalogue, nav.albums, drafts, ordering],
   );
   const remote = useMemo(() => new Map(albums.map((a) => [a.id, a])), [albums]);
   const photoCount = useMemo(
@@ -279,6 +298,9 @@ function Library() {
     askTrash(null);
     trashMenu(null);
     setDrafts([]);
+    showOrder(false);
+    setOrdering({ mode: "name" });
+    setOrderAccount("");
     draftKey.current = "";
     library.load();
   }
@@ -800,8 +822,8 @@ function Library() {
   const creating = mode === "create" || newDestination || !!draftTarget;
   const title = draftTarget?.title ?? albumTitle.trim();
   const visibleAlbums = useMemo(
-    () => filterAlbums(catalogue, search),
-    [catalogue, search],
+    () => filterAlbums(ordered, search),
+    [ordered, search],
   );
   const chosen = useMemo(
     () => [...basket.values()].map((x) => x.photo),
@@ -873,9 +895,12 @@ function Library() {
         recount();
       }
       try {
-        const key = "tzk.empty." + (await invoke<string>("account_id"));
+        const account = await invoke<string>("account_id");
+        setOrderAccount(account);
+        const key = "tzk.empty." + account;
         await setCacheAccount(key);
         setOwner(key);
+        setOrdering(readOrder(localStorage.getItem(orderKey(account))));
         setDrafts(readDrafts(localStorage.getItem(key)));
         draftKey.current = key;
       } catch (e) {
@@ -1233,6 +1258,7 @@ function Library() {
     sync ||
     keys ||
     draftEditor ||
+    sorting ||
     maintenance
   );
   lock.current = blocked;
@@ -1532,7 +1558,7 @@ function Library() {
               </button>
             )}
             <div
-              className="sidehead"
+              className="sidehead with-order"
               onContextMenu={(e) => {
                 e.preventDefault();
                 if (session && !busy) editDraft("new");
@@ -1545,6 +1571,21 @@ function Library() {
                   : ""}
                 {catalogue.length.toLocaleString()}
               </small>
+              <button
+                type="button"
+                className="order-open"
+                aria-label="排列相簿"
+                title={
+                  "排列全部相簿，目前依" + orderModes[ordering.mode] + "顯示"
+                }
+                disabled={
+                  !session || !!busy || !catalogue.length || !!catalogGap
+                }
+                onClick={() => showOrder(true)}
+              >
+                <ArrowDownUp size={13} />
+                排序
+              </button>
               <button
                 className="plain"
                 title="新增空相簿"
@@ -2309,6 +2350,35 @@ function Library() {
             </div>
           )}
         </Modal>
+      )}
+      {session && sorting && (
+        <AlbumOrderDialog
+          albums={albums}
+          drafts={drafts}
+          initial={ordering}
+          canWrite={canWrite}
+          account={orderAccount}
+          stale={!sameCatalog(nav.albums, albums)}
+          close={() => showOrder(false)}
+          accept={(list) => index.acceptOrder(list)}
+          finish={(order, published) => {
+            setOrdering(order);
+            showOrder(false);
+            const message = published
+              ? "已核實 Flickr 網站相簿順序。"
+              : "已套用本機相簿排序。";
+            try {
+              if (!orderAccount) throw Error("無法識別本機帳號。");
+              localStorage.setItem(
+                orderKey(orderAccount),
+                JSON.stringify(order),
+              );
+              setNotice({ text: message, success: true });
+            } catch (e) {
+              notify(message + "無法保存下次顯示偏好。" + String(e), true);
+            }
+          }}
+        />
       )}
       {session && draftEditor && (
         <DraftAlbum

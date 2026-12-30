@@ -175,3 +175,14 @@ test("HELP covers filmstrip order, playback controls, video decisions and origin
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });
+
+test("HELP distinguishes local album sorting from publishing a full Flickr order", () => {
+  for (const text of [
+    "排序 名稱 正向 反向",
+    "建立時間 新到舊 舊到新",
+    "手動排列 拖曳 位置",
+    "僅套用本機 儲存至 Flickr",
+    "重新讀取網站順序 未重送",
+  ])
+    assert.ok(searchHelp(sections, text).length, text);
+});

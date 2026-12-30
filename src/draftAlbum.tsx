@@ -33,6 +33,7 @@ export function DraftAlbum({
             ? "@local-" + crypto.getRandomValues(new Uint32Array(4)).join("-")
             : draft.id,
           title: name.trim(),
+          created: creating ? Math.floor(Date.now() / 1000) : draft.created,
           count: 0,
           videos: 0,
         });

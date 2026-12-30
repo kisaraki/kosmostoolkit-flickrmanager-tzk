@@ -186,6 +186,42 @@ export class LibraryIndex {
     else this.probe = setTimeout(() => this.retryCatalog(), 30_000);
     this.open("");
   }
+  private installCatalog(list: Album[], src: string) {
+    const old = new Map(this.albums.map((a) => [a.id, a]));
+    let changed = false,
+      currentChanged = false;
+    for (const a of list) {
+      const b = old.get(a.id);
+      old.delete(a.id);
+      if (
+        !b ||
+        a.count !== b.count ||
+        a.videos !== b.videos ||
+        a.updated !== b.updated ||
+        (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
+      ) {
+        changed = true;
+        if (a.id === src && b) currentChanged = true;
+        this.cache.delete(a.id);
+      }
+    }
+    for (const id of old.keys()) this.cache.delete(id);
+    changed ||= old.size > 0;
+    if (changed) this.cache.delete(unfiled);
+    this.albums = list;
+    return { changed, currentChanged };
+  }
+
+  // Do not discard the filmstrip, active group or cached photos for a pure reorder.
+  acceptOrder(list: Album[]) {
+    this.catalogRevision++;
+    const src = this.current.src;
+    const { changed, currentChanged } = this.installCatalog(list, src);
+    this.host.catalog(list);
+    if (src && src !== unfiled && !list.some((a) => a.id === src))
+      this.open("");
+    else if (currentChanged || (changed && src === unfiled)) this.sync([]);
+  }
   retryCatalog() {
     if (!this.partial) return;
     clearTimeout(this.probe);
@@ -677,28 +713,7 @@ export class LibraryIndex {
       for (const edit of this.pendingCatalog.values())
         list = applyCatalog(list, edit);
       this.pendingCatalog.clear();
-      const old = new Map(this.albums.map((a) => [a.id, a]));
-      let changed = false,
-        currentChanged = false;
-      for (const a of list) {
-        const b = old.get(a.id);
-        old.delete(a.id);
-        if (
-          !b ||
-          a.count !== b.count ||
-          a.videos !== b.videos ||
-          a.updated !== b.updated ||
-          (a.title.trim() === "自動上傳") !== (b.title.trim() === "自動上傳")
-        ) {
-          changed = true;
-          if (a.id === src && b) currentChanged = true;
-          this.cache.delete(a.id);
-        }
-      }
-      for (const id of old.keys()) this.cache.delete(id);
-      changed ||= old.size > 0;
-      if (changed) this.cache.delete(unfiled);
-      this.albums = list;
+      const { changed, currentChanged } = this.installCatalog(list, src);
       this.needList = false;
       this.partial = false;
       host.catalog(list);

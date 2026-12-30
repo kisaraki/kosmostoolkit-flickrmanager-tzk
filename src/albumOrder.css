@@ -1,0 +1,118 @@
+.sidehead.with-order {
+  gap: 4px;
+  padding-inline: 9px;
+  flex-wrap: wrap;
+}
+.sidehead.with-order small {
+  margin-right: auto;
+}
+.sidehead.with-order button {
+  min-height: 23px;
+  padding: 2px 5px;
+  font-size: 12px;
+}
+.sidehead.with-order .order-open {
+  gap: 3px;
+}
+dialog:has(.album-order) {
+  width: min(630px, 94vw);
+}
+.album-order .order-bar,
+.album-order .order-position {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.album-order .order-bar {
+  margin-bottom: 9px;
+}
+.order-bar select {
+  flex: 1;
+  min-width: 0;
+}
+.album-order .order-list {
+  height: clamp(120px, 42vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  background: var(--base);
+  border-radius: 5px;
+}
+.album-order .order-entry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px 0 0;
+  border: 0;
+  border-bottom: 1px solid var(--section);
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+}
+.album-order .order-entry:hover:enabled {
+  background: var(--section);
+}
+.album-order .order-entry[aria-pressed="true"] {
+  background: #513049;
+  color: #fff;
+}
+.order-entry.insert-before {
+  box-shadow: inset 0 2px var(--accent);
+}
+.order-entry.insert-after {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.order-grip {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  cursor: grab;
+  touch-action: none;
+  color: var(--muted);
+}
+.order-grip:active {
+  cursor: grabbing;
+  color: var(--accent);
+}
+.order-title,
+.order-position span {
+  flex: 1;
+  white-space: nowrap;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.order-no,
+.order-date {
+  color: var(--muted);
+  font-size: 12px;
+}
+.order-no {
+  min-width: 3ch;
+  text-align: right;
+}
+.order-draft {
+  color: #d0a7ff;
+  font-size: 12px;
+}
+.order-position {
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+.order-position input {
+  width: 76px;
+}
+.album-order .buttons {
+  margin-top: 14px;
+}
+.album-order .order-error {
+  color: #ffaf9d;
+}
+.album-order .order-confirm {
+  color: var(--gold);
+}

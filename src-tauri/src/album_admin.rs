@@ -70,6 +70,30 @@ pub enum Action {
 }
 
 #[tauri::command]
+pub async fn order_albums(
+    state: State<'_, Store>,
+    account: String,
+    expected: Vec<(String, String)>,
+    order: Vec<String>,
+) -> Result<Vec<Album>> {
+    work(state, move |lib| {
+        if lib.api()?.account_id() != account
+            || !lib
+                .index
+                .iter()
+                .map(|a| (&a.id, &a.title))
+                .eq(expected.iter().map(|(id, name)| (id, name)))
+        {
+            return Err("帳號或相簿清單已變更，未送出排序。請重新讀取網站順序。".into());
+        }
+        let albums = lib.api()?.order_albums(&expected, &order)?;
+        lib.removal = None;
+        Ok(lib.accept_catalog(albums, None).albums)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn manage_album(
     state: State<'_, Store>,
     stop: State<'_, Stop>,

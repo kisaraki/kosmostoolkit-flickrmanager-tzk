@@ -783,6 +783,7 @@ fn main() {
             forget_key,
             album_admin::preview_album_removal,
             album_admin::manage_album,
+            album_admin::order_albums,
             album_admin::stop_album_work,
             album_admin::discard_album_preview,
             logout,
@@ -821,6 +822,7 @@ mod basket_tests {
             title: "旅行".into(),
             count: 1,
             videos: None,
+            created: None,
             updated: None,
         };
         let result = lib.accept_catalog(

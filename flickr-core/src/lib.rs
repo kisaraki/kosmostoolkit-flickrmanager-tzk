@@ -1,4 +1,5 @@
 pub mod album_admin;
+mod album_order;
 pub mod auth;
 pub mod edits;
 pub mod metadata;
@@ -68,6 +69,7 @@ impl Access {
             "flickr.photosets.addPhoto"
             | "flickr.photosets.removePhotos"
             | "flickr.photosets.create"
+            | "flickr.photosets.orderSets"
             | "flickr.photosets.editMeta"
             | "flickr.photosets.delete"
             | "flickr.photos.setMeta" => self.can_write(),
@@ -81,6 +83,7 @@ pub struct Album {
     pub title: String,
     pub count: u64,
     pub videos: Option<u64>,
+    pub created: Option<u64>,
     pub updated: Option<u64>,
 }
 #[derive(Serialize, Clone)]
@@ -163,6 +166,8 @@ pub struct CatalogGap {
 }
 #[derive(Debug)]
 struct CatalogRead {
+    // Includes managed trash albums at their exact website positions.
+    raw_ids: Vec<String>,
     albums: Vec<Album>,
     bins: Vec<trash::Bin>,
     gap: Option<CatalogGap>,
@@ -186,6 +191,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
     'attempt: for limit in [500, 499] {
         let mut out = vec![];
         let mut bins = vec![];
+        let mut raw_ids = vec![];
         let mut seen = HashSet::new();
         let mut page = 1;
         let mut expected = None;
@@ -206,6 +212,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
                     drift = format!("相簿分頁重複，第 {page} 頁含重複的相簿。");
                     continue 'attempt;
                 }
+                raw_ids.push(id.clone());
                 if let Some(bin) =
                     trash::Bin::parse(&id, &txt(&a["title"]), &txt(&a["description"]))
                 {
@@ -215,6 +222,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
                 out.push(Album {
                     id,
                     title: txt(&a["title"]),
+                    created: num(&a["date_create"]).filter(|&v| v > 0),
                     updated: num(&a["date_update"]).filter(|&v| v > 0),
                     videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
                     count: num(&a["count_photos"])
@@ -234,6 +242,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
                             .is_some_and(|(total, ids)| *total == n && *ids == seen)
                     {
                         return Ok(CatalogRead {
+                            raw_ids,
                             albums: out,
                             bins,
                             gap: Some(CatalogGap {
@@ -247,6 +256,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
                     break;
                 }
                 return Ok(CatalogRead {
+                    raw_ids,
                     albums: out,
                     bins,
                     gap: None,
@@ -1342,6 +1352,7 @@ mod tests {
             title: title.into(),
             count: 5322,
             videos: Some(47),
+            created: None,
             updated: None,
         };
         let auto = album("11", "自動上傳");
@@ -1388,6 +1399,7 @@ mod tests {
             title: "a".into(),
             count: 9074,
             videos: Some(47),
+            created: None,
             updated: None,
         };
         assert!(prefer_contexts(&a, 1));
