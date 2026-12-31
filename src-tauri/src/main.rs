@@ -823,6 +823,7 @@ mod basket_tests {
             count: 1,
             videos: None,
             created: None,
+            cover: String::new(),
             updated: None,
         };
         let result = lib.accept_catalog(

@@ -17,6 +17,7 @@ fn album() -> Album {
         count: 2,
         videos: Some(1),
         created: None,
+        cover: String::new(),
         updated: None,
     }
 }

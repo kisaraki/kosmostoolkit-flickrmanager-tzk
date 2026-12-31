@@ -178,6 +178,7 @@ test("HELP covers filmstrip order, playback controls, video decisions and origin
 
 test("HELP distinguishes local album sorting from publishing a full Flickr order", () => {
   for (const text of [
+    "排序 封面縮圖 資料夾",
     "排序 名稱 正向 反向",
     "建立時間 新到舊 舊到新",
     "手動排列 拖曳 位置",

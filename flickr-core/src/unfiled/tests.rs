@@ -50,6 +50,7 @@ fn album(id: &str, title: &str) -> Album {
         count: 1,
         videos: Some(0),
         created: None,
+        cover: String::new(),
         updated: None,
     }
 }

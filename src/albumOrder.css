@@ -45,7 +45,7 @@ dialog:has(.album-order) {
   justify-content: flex-start;
   gap: 8px;
   width: 100%;
-  height: 38px;
+  height: 46px;
   padding: 0 10px 0 0;
   border: 0;
   border-bottom: 1px solid var(--section);
@@ -78,6 +78,22 @@ dialog:has(.album-order) {
 .order-grip:active {
   cursor: grabbing;
   color: var(--accent);
+}
+.order-cover {
+  flex: 0 0 50px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  background: #121315;
+  pointer-events: none;
+}
+.order-cover img {
+  width: 50px;
+  height: 36px;
+  object-fit: cover;
 }
 .order-title,
 .order-position span {

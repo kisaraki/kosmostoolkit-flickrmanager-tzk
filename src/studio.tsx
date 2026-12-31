@@ -1,3 +1,4 @@
+import { NearViewport } from "./nearViewport";
 import appIcon from "../icon.svg";
 import { HelpDialog } from "./helpDialog";
 import { CachedImage } from "./cachedImage";
@@ -105,50 +106,6 @@ function Thumb({ src, name }: { src?: string; name: string }) {
       onError={() => failed(src)}
       referrerPolicy="no-referrer"
     />
-  );
-}
-
-// Keep the grid cells addressable for range selection and keyboard scrolling.
-// Only mount CachedImage near the viewport: it starts an IPC request before
-// the browser can apply native lazy loading to the resulting data URL.
-const observers = new WeakMap<Element, IntersectionObserver>();
-const pendingThumbs = new WeakMap<Element, () => void>();
-function GridThumb({ src, name }: { src: string; name: string }) {
-  const placeholder = useRef<HTMLSpanElement>(null);
-  const [ready, show] = useState(false);
-  useEffect(() => {
-    const cell = placeholder.current?.parentElement;
-    const root = cell?.closest(".scroller");
-    if (!cell || !root || typeof IntersectionObserver === "undefined") {
-      show(true);
-      return;
-    }
-    let observer = observers.get(root);
-    if (!observer) {
-      observer = new IntersectionObserver(
-        (entries, self) => {
-          for (const { target, isIntersecting } of entries) {
-            if (!isIntersecting) continue;
-            self.unobserve(target);
-            pendingThumbs.get(target)?.();
-            pendingThumbs.delete(target);
-          }
-        },
-        { root, rootMargin: "280px 0px" },
-      );
-      observers.set(root, observer);
-    }
-    pendingThumbs.set(cell, () => show(true));
-    observer.observe(cell);
-    return () => {
-      observer.unobserve(cell);
-      pendingThumbs.delete(cell);
-    };
-  }, []);
-  return ready ? (
-    <Thumb src={src} name={name} />
-  ) : (
-    <span ref={placeholder} aria-hidden="true" />
   );
 }
 
@@ -1167,7 +1124,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         {!local &&
                         mode === "grid" &&
                         src?.startsWith("https://") ? (
-                          <GridThumb src={src} name={name} />
+                          <NearViewport selector=".scroller">
+                            <Thumb src={src} name={name} />
+                          </NearViewport>
                         ) : (
                           <Thumb src={src} name={name} />
                         )}

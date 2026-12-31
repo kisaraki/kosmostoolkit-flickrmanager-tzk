@@ -83,6 +83,8 @@ pub struct Album {
     pub title: String,
     pub count: u64,
     pub videos: Option<u64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cover: String,
     pub created: Option<u64>,
     pub updated: Option<u64>,
 }
@@ -139,6 +141,12 @@ fn preview_url(photo: &Value, id: &str) -> String {
             }
         }
     }
+    static_thumbnail(photo, id)
+}
+
+// getList includes the primary photo's server and secret. Use the same
+// validated URL and cache key as the photo wall, without an extra API call.
+fn static_thumbnail(photo: &Value, id: &str) -> String {
     let server = num(&photo["server"]);
     let secret = txt(&photo["secret"]);
     if let Some(server) = server {
@@ -222,6 +230,7 @@ fn read_catalog(mut fetch: impl FnMut(u64, u64) -> Result<Value>) -> Result<Cata
                 out.push(Album {
                     id,
                     title: txt(&a["title"]),
+                    cover: static_thumbnail(a, &txt(&a["primary"])),
                     created: num(&a["date_create"]).filter(|&v| v > 0),
                     updated: num(&a["date_update"]).filter(|&v| v > 0),
                     videos: num(&a["count_videos"]).or_else(|| num(&a["videos"])),
@@ -1353,6 +1362,7 @@ mod tests {
             count: 5322,
             videos: Some(47),
             created: None,
+            cover: String::new(),
             updated: None,
         };
         let auto = album("11", "自動上傳");
@@ -1400,6 +1410,7 @@ mod tests {
             count: 9074,
             videos: Some(47),
             created: None,
+            cover: String::new(),
             updated: None,
         };
         assert!(prefer_contexts(&a, 1));
@@ -1992,6 +2003,30 @@ mod tests {
                 Ok(json!({"photosets":{"page":1,"pages":1,"total":2,"photoset":rows}}))
             });
             assert!(r.is_err(), "{sample}");
+        }
+    }
+    #[test]
+    fn album_cover_uses_primary_not_album_id_and_requires_valid_metadata() {
+        use serde_json::json;
+        let snapshot = read_catalog(|page, _| {
+            assert_eq!(page, 1);
+            Ok(
+                json!({"photosets":{"page":1,"pages":1,"total":4,"photoset":[
+                    {"id":"11","primary":"555","server":"123","secret":"aa00bc"},
+                    {"id":"12","primary":"../wrong","server":"123","secret":"aa00bc"},
+                    {"id":"13","primary":"123","server":5,"secret":"no/path"},
+                    {"id":"14"}
+                ]}}),
+            )
+        })
+        .unwrap();
+        let rows = serde_json::to_value(snapshot.albums).unwrap();
+        assert_eq!(
+            rows[0]["cover"],
+            "https://live.staticflickr.com/123/555_aa00bc_n.jpg"
+        );
+        for row in &rows.as_array().unwrap()[1..] {
+            assert!(row.get("cover").is_none());
         }
     }
     #[test]

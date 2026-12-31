@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDown, ArrowUp, GripVertical, RefreshCw } from "lucide-react";
+import { CachedImage } from "./cachedImage";
+import { NearViewport } from "./nearViewport";
+import {
+  ArrowDown,
+  ArrowUp,
+  Folder,
+  GripVertical,
+  RefreshCw,
+} from "lucide-react";
 import { Modal } from "./shared";
 import { isDraft, type Album } from "./albumAdmin";
 import {
@@ -272,6 +280,22 @@ export function AlbumOrderDialog({
                 <GripVertical size={16} />
               </span>
               <span className="order-no">{i + 1}</span>
+              <span className="order-cover">
+                {a.cover && !isDraft(a) ? (
+                  <NearViewport selector=".order-list">
+                    <CachedImage
+                      src={a.cover}
+                      alt={a.title + " 的相簿封面"}
+                      draggable={false}
+                    />
+                  </NearViewport>
+                ) : (
+                  <Folder
+                    size={17}
+                    aria-label={isDraft(a) ? "本機空相簿" : "尚無封面"}
+                  />
+                )}
+              </span>
               <span className="order-title">
                 {a.title || "未命名"}
                 {names.has(a.title) && !isDraft(a) ? " · " + a.id : ""}

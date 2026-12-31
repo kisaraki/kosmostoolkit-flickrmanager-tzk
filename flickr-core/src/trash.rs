@@ -434,6 +434,7 @@ fn restore(
                 count: u64::from(!row.video),
                 videos: Some(u64::from(row.video)),
                 created: None,
+                cover: String::new(),
                 updated: None,
             });
             current.push(new_id);
@@ -812,6 +813,7 @@ mod tests {
             count: 1,
             videos: Some(0),
             created: None,
+            cover: String::new(),
             updated: None,
         }
     }
