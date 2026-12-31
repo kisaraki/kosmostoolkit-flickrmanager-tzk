@@ -2419,6 +2419,20 @@ function Library() {
       {session && albumMenu && (
         <AlbumMenu
           target={albumMenu}
+          account={orderAccount}
+          hidden={(id) => trashMap.has(id) || confirmedDeleted.current.has(id)}
+          onCover={(url) => {
+            index.acceptOrder(
+              albums.map((a) =>
+                a.id === albumMenu.album.id ? { ...a, cover: url } : a,
+              ),
+            );
+            openAlbumMenu(null);
+            setNotice({
+              text: "已核實「" + albumMenu.album.title + "」的新封面。",
+              success: true,
+            });
+          }}
           albums={albums}
           access={session}
           changeAccess={changeAccess}

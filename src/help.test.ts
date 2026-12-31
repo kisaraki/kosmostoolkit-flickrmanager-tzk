@@ -187,3 +187,6 @@ test("HELP distinguishes local album sorting from publishing a full Flickr order
   ])
     assert.ok(searchHelp(sections, text).length, text);
 });
+test("album cover help", () => {
+  assert.ok(searchHelp(sections, "變更相簿封面").length > 0);
+});

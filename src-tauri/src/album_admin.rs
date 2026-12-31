@@ -147,3 +147,70 @@ pub async fn manage_album(
     })
     .await
 }
+
+use flickr_core::{cover::Cover, unfiled::Reader, Photo};
+#[derive(serde::Serialize)]
+pub struct CoverPage {
+    photos: Vec<Photo>,
+    pages: u64,
+    current: Option<Cover>,
+}
+
+fn cover_target(lib: &mut Library, id: &str, expected: &str, account: &str) -> Result<Album> {
+    if lib.api()?.account_id() != account {
+        return Err("帳號已變更，請重新開啟相簿。".into());
+    }
+    target(lib, id, expected)
+}
+#[tauri::command]
+pub async fn cover_page(
+    state: State<'_, Store>,
+    id: String,
+    expected: String,
+    account: String,
+    page: u64,
+    read_cover: bool,
+) -> Result<CoverPage> {
+    work(state, move |lib| {
+        if !(1..=3000).contains(&page) {
+            return Err("頁碼無效。".into());
+        }
+        let album = cover_target(lib, &id, &expected, &account)?;
+        let api = lib.api()?;
+        let current = if read_cover {
+            Some(api.current_cover(&album)?)
+        } else {
+            None
+        };
+        let mut row = api.page(&id, page, false)?;
+        row.photos.retain(|p| !p.video);
+        Ok(CoverPage {
+            photos: row.photos,
+            pages: row.pages.max(1),
+            current,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_album_cover(
+    state: State<'_, Store>,
+    id: String,
+    expected: String,
+    account: String,
+    page: u64,
+    previous: String,
+    photo: String,
+) -> Result<Cover> {
+    work(state, move |lib| {
+        let album = cover_target(lib, &id, &expected, &account)?;
+        let result = lib.api()?.set_cover(&album, page, &previous, &photo)?;
+        if let Some(row) = lib.index.iter_mut().find(|a| a.id == id) {
+            row.cover.clone_from(&result.url);
+        }
+        lib.removal = None;
+        Ok(result)
+    })
+    .await
+}

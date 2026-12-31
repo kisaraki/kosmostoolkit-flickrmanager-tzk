@@ -1,6 +1,7 @@
 pub mod album_admin;
 mod album_order;
 pub mod auth;
+pub mod cover;
 pub mod edits;
 pub mod metadata;
 pub mod slides;
@@ -69,6 +70,7 @@ impl Access {
             "flickr.photosets.addPhoto"
             | "flickr.photosets.removePhotos"
             | "flickr.photosets.create"
+            | "flickr.photosets.setPrimaryPhoto"
             | "flickr.photosets.orderSets"
             | "flickr.photosets.editMeta"
             | "flickr.photosets.delete"

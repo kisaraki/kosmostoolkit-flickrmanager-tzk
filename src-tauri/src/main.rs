@@ -784,6 +784,8 @@ fn main() {
             album_admin::preview_album_removal,
             album_admin::manage_album,
             album_admin::order_albums,
+            album_admin::cover_page,
+            album_admin::set_album_cover,
             album_admin::stop_album_work,
             album_admin::discard_album_preview,
             logout,

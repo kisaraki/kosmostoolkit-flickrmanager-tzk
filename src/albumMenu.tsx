@@ -1,7 +1,8 @@
+import { AlbumCover, type CoverProps } from "./albumCover";
 import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
+import { Image, Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
 import { Modal } from "./shared";
 import {
   albumLabels,
@@ -19,7 +20,7 @@ import type { Access } from "./photoActions";
 import "./albumMenu.css";
 
 export type AlbumTarget = { album: Album; x: number; y: number };
-type Props = {
+type Props = CoverProps & {
   target: AlbumTarget;
   albums: Album[];
   access: Access;
@@ -27,7 +28,7 @@ type Props = {
   close: () => void;
   finish: (change: CatalogChange, preview: AlbumPreview | null) => void;
 };
-type Mode = "rename" | "remove" | "purge" | "purgeAll";
+type Mode = "cover" | "rename" | "remove" | "purge" | "purgeAll";
 export function AlbumMenu({
   target,
   albums,
@@ -35,6 +36,7 @@ export function AlbumMenu({
   changeAccess,
   close,
   finish,
+  ...cover
 }: Props) {
   const { album, x, y } = target;
   const menu = useRef<HTMLDialogElement>(null);
@@ -92,6 +94,13 @@ export function AlbumMenu({
           相簿更名
         </button>
         <button
+          title="從相簿中選取一張照片作為 Flickr 封面"
+          onClick={() => choose("cover")}
+        >
+          <Image size={14} />
+          變更相簿封面
+        </button>
+        <button
           title="選擇只移除相簿，或同時永久刪除照片與影片"
           className="danger"
           onClick={() => choose("remove")}
@@ -100,6 +109,16 @@ export function AlbumMenu({
           刪除相簿
         </button>
       </dialog>
+    );
+  if (mode === "cover")
+    return (
+      <AlbumCover
+        {...cover}
+        album={album}
+        access={access}
+        changeAccess={changeAccess}
+        close={close}
+      />
     );
   const purge = mode === "purge" || mode === "purgeAll";
   const editing = mode === "rename";
