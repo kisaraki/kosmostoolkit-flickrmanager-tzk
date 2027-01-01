@@ -1,3 +1,5 @@
+import { Modal } from "./shared";
+import { uploadQueue, type UploadLane } from "./uploadQueue";
 import { useControlClick } from "./controlClick";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -31,6 +33,8 @@ type Props = {
   account: string;
   busy: boolean;
   setBusy: (message: string) => void;
+  lanes: UploadLane[];
+  report: (lanes: UploadLane[]) => void;
   finish: () => void;
   open: () => void;
   syncing: boolean;
@@ -41,6 +45,8 @@ export function UploadPane({
   account,
   busy,
   setBusy,
+  lanes,
+  report,
   finish,
   open,
   syncing,
@@ -48,7 +54,8 @@ export function UploadPane({
 }: Props) {
   const [rows, setRows] = useState<Item[]>([]);
   const [message, note] = useState("");
-  const [sending, setSending] = useState<number>();
+  const [clearPrompt, askClear] = useState<"manual" | "complete">();
+  const sending = new Set(lanes.flatMap((l) => (l.item ? [l.item.id] : [])));
   const [batch, setBatch] = useState(false);
   const running = useRef(false);
   const area = useRef<HTMLDivElement>(null);
@@ -143,6 +150,7 @@ export function UploadPane({
       if (anchor.current !== undefined && ids.has(anchor.current))
         anchor.current = undefined;
       note("");
+      if (items.length === rows.length) setBatch(false);
     } catch (e) {
       note(String(e));
     } finally {
@@ -157,30 +165,39 @@ export function UploadPane({
     setBusy("上傳中，請勿關閉程式");
     note("");
     try {
-      for (const p of eligible) {
-        setSending(p.id);
-        try {
-          const remote = await invoke<string>("upload_media", {
-            account,
-            id: p.id,
-          });
-          setRows((before) =>
-            before.map((row) => (row.id === p.id ? { ...row, remote } : row)),
-          );
-        } catch (e) {
-          setRows((before) =>
-            before.map((row) =>
-              row.id === p.id ? { ...row, error: String(e) } : row,
-            ),
-          );
-          note(
-            "已停止本批上傳。請先核對未確認的項目。再按「開始上傳」會送出全部剩餘的待上傳檔案。",
-          );
-          break;
-        }
-      }
+      setBatch(false);
+      const ok = await uploadQueue(
+        eligible,
+        async (p) => {
+          try {
+            const remote = await invoke<string>("upload_media", {
+              account,
+              id: p.id,
+            });
+            if (!remote) throw new Error("未收到 Flickr 媒體 ID");
+            setRows((before) =>
+              before.map((row) => (row.id === p.id ? { ...row, remote } : row)),
+            );
+            return true;
+          } catch (e) {
+            setRows((before) =>
+              before.map((row) =>
+                row.id === p.id
+                  ? { ...row, error: String(e) || "未收到上傳結果" }
+                  : row,
+              ),
+            );
+            note(
+              "已停止送出新檔案。請先到 Flickr 核對未確認的項目。再按「開始上傳」只會送出剩餘待上傳檔案。",
+            );
+            return false;
+          }
+        },
+        report,
+      );
+      if (ok && !failed) askClear("complete");
     } finally {
-      setSending(undefined);
+      report([]);
       running.current = false;
       setBusy("");
       setBatch(true);
@@ -190,6 +207,35 @@ export function UploadPane({
   if (!active) return null;
   return (
     <div className="upload-area" ref={area}>
+      {clearPrompt && (
+        <Modal
+          title={clearPrompt === "complete" ? "全部上傳完成" : "清空上傳區"}
+          close={() => askClear(undefined)}
+        >
+          <p>
+            {clearPrompt === "complete" ? "已收到全部檔案的 Flickr 回覆。" : ""}
+            是否清空上傳區的 {rows.length} 筆資料？
+          </p>
+          <p>只移出清單，不會刪除本機或 Flickr 上的檔案。</p>
+          {failed > 0 && (
+            <p className="upload-error">
+              尚有 {failed} 筆結果未確認，建議保留清單以便核對。
+            </p>
+          )}
+          <div className="row">
+            <button onClick={() => askClear(undefined)}>保留清單</button>
+            <button
+              disabled={busy}
+              onClick={() => {
+                askClear(undefined);
+                void remove(rows);
+              }}
+            >
+              確認清空
+            </button>
+          </div>
+        </Modal>
+      )}
       <div className="upload-head">
         <h2>上傳至 Flickr</h2>
         <span>無相簿媒體</span>
@@ -204,9 +250,9 @@ export function UploadPane({
         <button
           disabled={busy || !rows.length}
           title="只清除清單，保留本機及 Flickr 原檔"
-          onClick={() => remove(rows)}
+          onClick={() => askClear("manual")}
         >
-          清空清單
+          全部清空
         </button>
       </div>
       <div className={"upload-drop" + (rows.length ? " compact" : "")}>
@@ -242,6 +288,15 @@ export function UploadPane({
             <div
               key={p.id}
               className="upload-item"
+              data-status={
+                p.error
+                  ? "error"
+                  : p.remote
+                    ? "done"
+                    : sending.has(p.id)
+                      ? "sending"
+                      : "waiting"
+              }
               data-media={p.video ? "video" : "photo"}
             >
               <button
@@ -293,7 +348,7 @@ export function UploadPane({
                     ? "已上傳"
                     : p.error
                       ? "未確認"
-                      : sending === p.id
+                      : sending.has(p.id)
                         ? "上傳中…"
                         : "待上傳"}
                 </span>
@@ -349,7 +404,7 @@ export function UploadPane({
           onClick={start}
         >
           <CloudUpload size={18} />
-          {sending ? "上傳中…" : "開始上傳"}
+          {sending.size ? "上傳中…" : "開始上傳"}
         </button>
       </div>
     </div>

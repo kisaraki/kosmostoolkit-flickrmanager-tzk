@@ -1,3 +1,4 @@
+import type { UploadLane } from "./uploadQueue";
 import { UploadPane } from "./upload";
 import { SidebarCounts } from "./sidebarCounts";
 import { needsRefresh } from "./membershipIndex";
@@ -167,6 +168,7 @@ function Library() {
   const waiting = useRef(new Map<string, VerifiedFields>());
   const [catalogGap, setCatalogGap] = useState<Login["gap"]>(null);
   const pendingTrashRead = useRef(false);
+  const [uploadLanes, reportUploads] = useState<UploadLane[]>([]);
   const [uploadOpen, showUpload] = useState(false);
   const canWrite = !catalogGap && (session === "write" || session === "delete");
   const [maintenance, manageIndex] = useState(false);
@@ -1328,6 +1330,8 @@ function Library() {
                 toggle: showUpload,
                 panel: (
                   <UploadPane
+                    lanes={uploadLanes}
+                    report={reportUploads}
                     key={orderAccount}
                     active={uploadOpen}
                     account={orderAccount}
@@ -2201,6 +2205,7 @@ function Library() {
         footer={
           <>
             <Background
+              uploads={uploadLanes}
               flags={library.flags.size}
               monitor={monitor}
               threads={threads}

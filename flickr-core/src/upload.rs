@@ -36,7 +36,12 @@ fn receipt(body: &str) -> Result<String> {
     }
 }
 impl Api {
-    pub fn upload(&mut self, file: File, name: String, size: u64) -> Result<String> {
+    pub fn prepare_upload(
+        &mut self,
+        file: File,
+        name: String,
+        size: u64,
+    ) -> Result<impl FnOnce() -> Result<String> + Send + 'static> {
         if !self.access.can_write() {
             return Err("唯讀連線無法上傳。".into());
         }
@@ -47,17 +52,18 @@ impl Api {
             form = form.text(k, v);
         }
         let media = Part::reader_with_length(file, size).file_name(name);
-        let response = self
+        let request = self
             .http
             .post(UPLOAD)
             .timeout(Duration::from_secs(1800))
-            .multipart(form.part("photo", media))
-            .send()
-            .map_err(|_| UNKNOWN)?;
-        if !response.status().is_success() {
-            return Err(format!("HTTP {}。{UNKNOWN}", response.status().as_u16()));
-        }
-        receipt(&response.text().map_err(|_| UNKNOWN)?)
+            .multipart(form.part("photo", media));
+        Ok(move || {
+            let response = request.send().map_err(|_| UNKNOWN)?;
+            if !response.status().is_success() {
+                return Err(format!("HTTP {}。{UNKNOWN}", response.status().as_u16()));
+            }
+            receipt(&response.text().map_err(|_| UNKNOWN)?)
+        })
     }
 }
 

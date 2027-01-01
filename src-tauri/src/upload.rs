@@ -177,8 +177,10 @@ fn reopen(s: &Source) -> Result<File> {
 }
 #[tauri::command]
 pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> Result<String> {
-    work(state, move |lib| {
-        allowed(lib, &account)?;
+    let data = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = data.lock().map_err(|_| "請重啟程式")?;
+        allowed(&mut lib, &account)?;
         let source = lib
             .uploads
             .remove(&id)
@@ -191,9 +193,13 @@ pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> 
             .ok_or("檔名無效")?
             .to_owned();
         lib.scan = None;
-        lib.api()?.upload(file, name, source.size)
+        let send = lib.api()?.prepare_upload(file, name, source.size)?;
+        // Only admission, quota and signing need the session lock.
+        drop(lib);
+        send()
     })
     .await
+    .map_err(|_| "上傳執行緒中斷，請先到 Flickr 核對。".to_string())?
 }
 #[cfg(test)]
 mod tests {

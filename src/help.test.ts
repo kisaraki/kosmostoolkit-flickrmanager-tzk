@@ -196,7 +196,8 @@ test("upload help covers local staging, permissions, privacy and sync", () => {
   for (const term of [
     "上傳 開啟檔案 唯讀",
     "開始上傳 僅自己可見 無相簿媒體",
-    "清空清單 不會自動重傳",
+    "全部清空 清空清單 不會自動重傳",
+    "上傳 執行緒 外框 未確認",
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });

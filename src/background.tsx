@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Activity as ActivityIcon, ChevronUp } from "lucide-react";
 import { Modal } from "./shared";
+import type { UploadLane } from "./uploadQueue";
 import type { Lane, WorkerProgress } from "./workerProgress";
 import type { Activity } from "./libraryIndex";
 import type { CheckTrace } from "./albumVerifier";
@@ -8,6 +9,7 @@ import type { CacheStatus } from "./weekly";
 import "./background.css";
 
 type Props = {
+  uploads: UploadLane[];
   monitor: WorkerProgress;
   threads: number;
   fallback: boolean;
@@ -211,27 +213,76 @@ export function Background(props: Props) {
   const primary = rows[0]?.name === "核實" ? rows[0] : (running[0] ?? rows[0]);
   const active = local || running.length > 0;
   const warning = !!failure || rows.some((r) => r.problem);
-  const summary = primary
-    ? primary.name + " · " + primary.state
-    : local
-      ? "整理清單中"
-      : failure
-        ? "相容模式"
-        : "背景待命";
+  const uploading = props.uploads.length > 0;
+  const summary = uploading
+    ? "上傳中 · 已完成 " + props.uploads.reduce((n, l) => n + l.done, 0) + " 筆"
+    : primary
+      ? primary.name + " · " + primary.state
+      : local
+        ? "整理清單中"
+        : failure
+          ? "相容模式"
+          : "背景待命";
   return (
     <>
-      <div className="poolMeters" role="group" aria-label="本機背景執行緒">
-        {lanes.map((v, i) => (
-          <LaneMeter
-            key={i}
-            number={i + 1}
-            lane={v}
-            label={labels[i]}
-            enabled={i < threads}
-            recent={recent}
-            failed={!!failure}
-          />
-        ))}
+      <div
+        className="poolMeters"
+        role="group"
+        aria-label={uploading ? "上傳執行緒" : "本機背景執行緒"}
+      >
+        {uploading
+          ? props.uploads.map((lane, i) => {
+              const state = lane.item
+                ? "上傳中"
+                : lane.error
+                  ? "未確認"
+                  : lane.done
+                    ? "完成"
+                    : "待命";
+              const label =
+                "上傳執行緒 " +
+                (i + 1) +
+                " · " +
+                state +
+                " · 已完成 " +
+                lane.done +
+                " 筆" +
+                (lane.item ? " · " + lane.item.name : "");
+              return (
+                <div
+                  className="threadMeter"
+                  key={i}
+                  data-lane={i + 1}
+                  data-state={
+                    lane.item ? "working" : lane.done ? "done" : "idle"
+                  }
+                  title={label}
+                  role="status"
+                  aria-label={label}
+                >
+                  <b>{i + 1}</b>
+                  <div className="threadTrack">
+                    <i
+                      style={{
+                        width: lane.item ? "38%" : lane.done ? "100%" : "0%",
+                      }}
+                    />
+                  </div>
+                  <span>{state}</span>
+                </div>
+              );
+            })
+          : lanes.map((v, i) => (
+              <LaneMeter
+                key={i}
+                number={i + 1}
+                lane={v}
+                label={labels[i]}
+                enabled={i < threads}
+                recent={recent}
+                failed={!!failure}
+              />
+            ))}
       </div>
       <button
         type="button"

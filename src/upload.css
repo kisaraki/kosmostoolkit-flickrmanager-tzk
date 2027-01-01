@@ -71,7 +71,18 @@
   gap: 10px;
   align-items: center;
   padding: 3px;
-  border-bottom: 1px solid #353639;
+  border: 2px solid #728195;
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+.upload-item[data-status="sending"] {
+  border-color: #ffbe65;
+}
+.upload-item[data-status="done"] {
+  border-color: #52d9a0;
+}
+.upload-item[data-status="error"] {
+  border-color: #ff7777;
 }
 .upload-selection {
   display: flex;
