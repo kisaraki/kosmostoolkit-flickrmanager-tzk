@@ -1,6 +1,6 @@
 {
   "productName": "tzKflickrmanager",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "identifier": "local.personal.albumindex",
   "build": {
     "frontendDist": "../dist",
@@ -14,7 +14,23 @@
         "width": 1280,
         "height": 840,
         "minWidth": 900,
-        "minHeight": 630
+        "minHeight": 630,
+        "backgroundThrottling": "disabled"
+      },
+      {
+        "label": "quick-upload",
+        "url": "quick-upload.html",
+        "title": "隨手上傳區",
+        "width": 320,
+        "height": 166,
+        "visible": false,
+        "focus": false,
+        "center": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "minimizable": false,
+        "maximizable": false
       }
     ],
     "security": {

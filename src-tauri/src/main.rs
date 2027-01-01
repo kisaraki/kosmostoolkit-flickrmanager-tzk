@@ -3,6 +3,7 @@ mod album_admin;
 mod download;
 mod slideshow;
 mod trash;
+mod tray;
 mod updates;
 mod upload;
 use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
@@ -752,6 +753,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Err(err) = tray::install(app) {
+                eprintln!("無法啟用狀態列圖示，保留系統最小化功能。{err}");
+            }
+            Ok(())
+        })
         .manage(download::Destination::default())
         .manage(upload::Drops::default())
         .on_webview_event(|webview, event| {
@@ -770,8 +777,10 @@ fn main() {
                 upload::dropped(window, paths, position.x, position.y);
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(player) = window.get_webview_window("slideshow") {
-                    let _ = player.destroy();
+                for label in ["slideshow", tray::QUICK] {
+                    if let Some(child) = window.get_webview_window(label) {
+                        let _ = child.destroy();
+                    }
                 }
             }
         })

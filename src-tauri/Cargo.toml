@@ -1,17 +1,23 @@
 [package]
 name="album-index"
-version="0.13.1"
+version="0.13.2"
 edition="2021"
 [build-dependencies]
 tauri-build.workspace=true
 [dependencies]
-tauri.workspace=true
+tauri={workspace=true,features=["tray-icon"]}
 serde.workspace=true
 serde_json.workspace=true
 flickr-core={path="../flickr-core"}
 open="5"
 tauri-plugin-dialog="2"
 tauri-plugin-updater = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2="0.6"
+block2="0.6"
+objc2-foundation={version="0.3",default-features=false,features=["NSNotification","NSString","NSOperation","block2"]}
+objc2-app-kit={version="0.3",default-features=false,features=["NSWindow"]}
 
 [dev-dependencies]
 base64.workspace=true

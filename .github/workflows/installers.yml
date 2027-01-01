@@ -5,7 +5,7 @@ on:
       tag:
         description: Release tag
         required: true
-        default: v0.13.1
+        default: v0.13.2
       checksums:
         description: SHA-256 of SHA256SUMS.txt
         required: true
@@ -66,7 +66,7 @@ jobs:
           sleep 8
           kill -0 "$pid"
           kill "$pid"
-      - name: Windows install, legacy cleanup, upgrade, launch and uninstall
+      - name: Windows install, legacy cleanup, upgrade, launch, minimize to tray and uninstall
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -95,6 +95,25 @@ jobs:
           $app = Start-Process $exe -PassThru
           Start-Sleep 8
           if ($app.HasExited) { throw "App failed to start $($app.ExitCode)" }
+          Add-Type -Name Workspace -Namespace TrayTest -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool ShowWindowAsync(System.IntPtr hwnd, int command);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool IsWindowVisible(System.IntPtr hwnd);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool IsWindow(System.IntPtr hwnd);
+          '@
+          $app.Refresh()
+          $workspace = $app.MainWindowHandle
+          if (![TrayTest.Workspace]::IsWindowVisible($workspace)) { throw 'Missing visible workspace' }
+          # SW_MINIMIZE normally leaves a visible taskbar window. The app must hide it.
+          if (![TrayTest.Workspace]::ShowWindowAsync($workspace, 6)) { throw 'Could not minimize' }
+          for ($i = 0; $i -lt 50 -and [TrayTest.Workspace]::IsWindowVisible($workspace); $i++) {
+            Start-Sleep -Milliseconds 100
+          }
+          if ($app.HasExited -or ![TrayTest.Workspace]::IsWindow($workspace) -or [TrayTest.Workspace]::IsWindowVisible($workspace)) {
+            throw 'Minimizing should keep the workspace alive but hidden'
+          }
           Stop-Process -Id $app.Id
           $uninstall = Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path $exe)) { throw 'Uninstall failed' }

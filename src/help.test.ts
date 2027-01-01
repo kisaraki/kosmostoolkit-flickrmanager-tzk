@@ -216,3 +216,12 @@ test("help covers range toggling and album search", () => {
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });
+
+test("tray help distinguishes minimize, quick panel, restore and exit", () => {
+  for (const term of [
+    "最小化 系統匣 恢復工作視窗 原尺寸",
+    "隨手上傳區 勾選 不會上傳",
+    "離開 結束 背景工作",
+  ])
+    assert.ok(searchHelp(sections, term).length, term);
+});

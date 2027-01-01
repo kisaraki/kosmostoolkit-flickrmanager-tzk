@@ -73,6 +73,7 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 
 | 情境 | 應觀察到的結果 | 可參照的測試 |
 | --- | --- | --- |
+| 最小化與狀態列選單 | 調整工作視窗尺寸並選片，切到其他程式不應收起。連續最小化與恢復，確認原尺寸、位置與選片。右鍵「隨手上傳區」可切換勾選，關閉小視窗也會取消勾選。兩個視窗都開啟或工作視窗收起時，選「離開」都應結束程式。 | [視窗事件](../src-tauri/src/tray.rs)、[Windows 安裝包測試](../.github/workflows/installers.yml) |
 | 初次授權，Flickr 回報 743 本，兩次實收相同的 742 本 | 能瀏覽選片。管理、每日清理、無相簿媒體判斷與每週快取暫停。30 秒後只排一次重查，成功後沿用原授權，僅讀取待刪除清單。重複 ID 或兩次 ID 不同不得以不完整清單登入 | [lib.rs](../flickr-core/src/lib.rs)、[main.rs](../src-tauri/src/main.rs)、[libraryIndex.test.ts](../src/libraryIndex.test.ts) |
 | 相簿總數不符，從無相簿媒體連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
 | HELP 在 LF 和 CRLF 兩種換行格式 | 能解析 12 節，每列有三欄，搜尋「同步」「待刪除」能找到內容 | [help.test.ts](../src/help.test.ts) |
