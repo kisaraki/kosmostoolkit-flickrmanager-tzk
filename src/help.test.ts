@@ -205,7 +205,8 @@ test("help covers range toggling and album search", () => {
   for (const term of [
     "縮圖 清單 上傳 Shift 取消整段",
     "尋找相簿 大小寫 全半形",
-    "開始上傳 勾選",
+    "開始上傳 全部 不受勾選",
+    "Control Ctrl 切換單筆",
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });

@@ -1,3 +1,4 @@
+import { useControlClick } from "./controlClick";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -54,7 +55,8 @@ export function UploadPane({
   const [checked, setChecked] = useState(new Set<number>());
   const anchor = useRef<number | undefined>(undefined);
   const eligible = rows.filter((p) => !p.remote && !p.error);
-  const pending = eligible.filter((p) => checked.has(p.id));
+  const controlClick = useControlClick();
+  const selected = eligible.filter((p) => checked.has(p.id));
   function pick(id: number, shift: boolean) {
     if (busy || running.current) return;
     const index = eligible.findIndex((p) => p.id === id);
@@ -149,13 +151,13 @@ export function UploadPane({
     }
   }
   async function start() {
-    if (!active || busy || running.current || !pending.length) return;
+    if (!active || busy || running.current || !eligible.length) return;
     running.current = true;
     anchor.current = undefined;
     setBusy("上傳中，請勿關閉程式");
     note("");
     try {
-      for (const p of pending) {
+      for (const p of eligible) {
         setSending(p.id);
         try {
           const remote = await invoke<string>("upload_media", {
@@ -172,7 +174,7 @@ export function UploadPane({
             ),
           );
           note(
-            "已停止本批上傳。請先核對未確認的項目。下次只會送出已勾選的待上傳檔案。",
+            "已停止本批上傳。請先核對未確認的項目。再按「開始上傳」會送出全部剩餘的待上傳檔案。",
           );
           break;
         }
@@ -217,21 +219,21 @@ export function UploadPane({
       {eligible.length > 0 && (
         <div className="upload-selection">
           <button
-            disabled={busy || pending.length === eligible.length}
+            disabled={busy || selected.length === eligible.length}
             onClick={() => all(true)}
             title="選取全部待上傳檔案"
           >
             全選
           </button>
           <button
-            disabled={busy || !pending.length}
+            disabled={busy || !selected.length}
             onClick={() => all(false)}
             title="取消全部勾選，保留檔案清單"
           >
             取消全選
           </button>
-          已選 {pending.length} / {eligible.length} 筆{" "}
-          <small>Shift 連選或取消整段 · ⌘／Ctrl 切換單筆</small>
+          已選 {selected.length} / {eligible.length} 筆{" "}
+          <small>Shift 連選或取消整段 · Control／Ctrl 切換單筆</small>
         </div>
       )}
       {rows.length > 0 && (
@@ -244,6 +246,7 @@ export function UploadPane({
             >
               <button
                 className="upload-pick"
+                {...controlClick((shift) => pick(p.id, shift))}
                 role="checkbox"
                 aria-label={p.name}
                 aria-checked={!p.remote && !p.error && checked.has(p.id)}
@@ -292,9 +295,7 @@ export function UploadPane({
                       ? "未確認"
                       : sending === p.id
                         ? "上傳中…"
-                        : checked.has(p.id)
-                          ? "待上傳"
-                          : "未勾選"}
+                        : "待上傳"}
                 </span>
               </button>
               <button
@@ -328,10 +329,14 @@ export function UploadPane({
       <div className="upload-bottom">
         <div>
           <strong aria-live="polite">
-            本次選取 {pending.length} 筆 ·{" "}
-            {size(pending.reduce((n, p) => n + p.size, 0))}　已上傳 {done} 筆
+            本次上傳 {eligible.length} 筆 ·{" "}
+            {size(eligible.reduce((n, p) => n + p.size, 0))}　已上傳 {done} 筆
             {failed ? "　未確認 " + failed + " 筆" : ""}
           </strong>
+          <small>
+            全部待上傳檔案都會送出，不受勾選影響。若不想上傳，請先按 ×
+            移出清單。
+          </small>
           <small>
             <LockKeyhole size={13} />
             僅自己可見 · 不加入相簿 ·
@@ -339,8 +344,8 @@ export function UploadPane({
           </small>
         </div>
         <button
-          disabled={busy || !pending.length}
-          title="只上傳已勾選的待上傳檔案，完成後同步並重建索引"
+          disabled={busy || !eligible.length}
+          title="上傳全部待上傳檔案，完成後同步並重建索引"
           onClick={start}
         >
           <CloudUpload size={18} />

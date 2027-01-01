@@ -1,3 +1,4 @@
+import { useControlClick } from "./controlClick";
 import { NearViewport } from "./nearViewport";
 import appIcon from "../icon.svg";
 import { HelpDialog } from "./helpDialog";
@@ -315,6 +316,7 @@ type StudioProps<T extends Asset> = {
   clearResults?: () => void;
 };
 export function Studio<T extends Asset>(p: StudioProps<T>) {
+  const controlClick = useControlClick();
   const { items, page, selected, local, options, busy, ranked, library } = p;
   const uploading = !!p.upload?.active;
   const only = !ranked && library.subset === "selected";
@@ -1148,6 +1150,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             (n === index ? "focus" : "")
                           }
                           aria-label={name}
+                          {...(p.batchStrip
+                            ? controlClick((shift) => pick(n, true, shift))
+                            : {})}
                           onClick={(e) => click(n, e)}
                           onDoubleClick={(e) => {
                             if (busy || e.shiftKey || e.ctrlKey || e.metaKey)
@@ -1620,7 +1625,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   ? "加入或移出膠片批次作業區 / 切換單張檢視"
                   : "單選 / 切換單張檢視",
               ],
-              ["⌘ 或 Ctrl 點擊", "加入或取消個別照片"],
+              [
+                local ? "⌘ 或 Ctrl 點擊" : "Control／Ctrl 或 ⌘ 點擊",
+                "加入或取消個別照片",
+              ],
               ["Shift 點擊", "從上次位置連續選取，可跨頁"],
               ["⌘ / Ctrl + A、I", "全選篩選結果、反向選取"],
               ...(local ? [["⌘ / Ctrl + S", "儲存此資料夾的挑片進度"]] : []),
