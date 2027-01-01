@@ -72,7 +72,8 @@ test("HELP covers the Flickr trash album, automatic deletion and recovery", () =
     "待刪除相簿 Flickr 實體相簿",
     "首次讀取 最快隔天",
     "移入舊版清單",
-    "待處理照片 重新整理 其他日期",
+    "無相簿媒體 重新整理 其他日期",
+    "無相簿媒體 自動上傳 排除 影片",
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });

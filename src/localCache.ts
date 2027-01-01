@@ -3,12 +3,7 @@ import { MembershipIndex, grace, needsRefresh } from "./membershipIndex";
 import type { Album } from "./albumAdmin";
 import type { AlbumIntent } from "./albumChecks";
 import type { Mutation, Photo } from "./reload";
-import {
-  albumKey,
-  monday,
-  matchingCheckpoint,
-  type Checkpoint,
-} from "./weekly";
+import { albumKey, monday } from "./weekly";
 import { invoke } from "@tauri-apps/api/core";
 
 // This cache is only for display and preparing a preview. Commit checks,
@@ -316,12 +311,7 @@ export function cacheMutation(change: Exclude<Mutation, { kind: "album" }>) {
 }
 
 export function reconcileUnfiled(rows: Photo[]) {
-  const automatic = new Set(
-    [...catalog.values()]
-      .filter((a) => a.title.trim() === "自動上傳")
-      .map((a) => a.id),
-  );
-  const stale = index.reconcileUnfiled(rows, automatic);
+  const stale = index.reconcileUnfiled(rows);
   if (stale.size) {
     revision++;
     persist(stale);
@@ -376,41 +366,6 @@ export function rememberAlbum(album: Album, ids: Set<string>) {
   save((table) =>
     table.put({ key: key("weekly", k), value, ...deadline("sets") }),
   );
-}
-
-// Read only this week's ID lists for ordinary albums in the active account.
-// No time stamp from Flickr => no shortcut for the virtual album.
-export async function scanCheckpoints(albums: Album[]) {
-  const current = index,
-    stamp = revision,
-    week = monday();
-  const usable = albums.filter(
-    (a) => a.title.trim() !== "自動上傳" && a.updated && a.videos != null,
-  );
-  if (!account || !usable.length) return {};
-  try {
-    const db = await database();
-    if (current !== index || stamp !== revision) return {};
-    const table = db.transaction("photos").objectStore("photos");
-    const requests = usable.map((a) =>
-      table.get(key("weekly", albumKey(week, a.id))),
-    );
-    await transactionDone(table);
-    if (current !== index || stamp !== revision) return {};
-    const out: Record<string, Checkpoint> = {};
-    for (const [i, a] of usable.entries()) {
-      const entry = requests[i].result;
-      if (
-        entry &&
-        expiresAt(entry, upgraded) > Date.now() &&
-        matchingCheckpoint(a, entry.value)
-      )
-        out[a.id] = entry.value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 export function syncMembership(id: string, albums: string[] | null) {

@@ -10,7 +10,6 @@ import {
   readDays,
   reconcile,
   UNKNOWN,
-  virtualCounts,
   type DayPage,
   type Mutation,
   type Photo,
@@ -23,8 +22,6 @@ type ScanReport = {
   completed?: [string, string[], number] | null;
   status: string;
   photos: Photo[] | null;
-  plain: number;
-  automatic: number;
 };
 // Display-only evidence. Never feed a short album into membership checks,
 // the account inventory or a destructive preview.
@@ -72,7 +69,6 @@ type Host = {
   // undo a newer sidebar change when the user navigates.
   listed?: (src: string, total: number, rows?: Photo[]) => void;
   catalog: (albums: Album[]) => void;
-  scanCheckpoints?: (albums: Album[]) => Promise<Record<string, unknown>>;
   completeAlbum?: (album: Album, ids: Set<string>) => void;
   status: (activity: Activity | null) => void;
   deleted: Set<string>;
@@ -134,7 +130,6 @@ export class LibraryIndex {
   private catalogDirty = false;
   private catalogRevision = 0;
   private full = false;
-  private forceLive = false;
   private syncing = false;
   private report(activity: Activity) {
     this.host.status({
@@ -166,7 +161,6 @@ export class LibraryIndex {
     this.partial = this.probeQueued = false;
     this.cache.clear();
     this.virtualHead = undefined;
-    this.forceLive = false;
     this.current = emptyFrame();
     this.albums = [];
     this.days.clear();
@@ -278,7 +272,6 @@ export class LibraryIndex {
     this.cancel();
     this.stopped = this.deferred = false;
     this.changedAt = 0;
-    this.forceLive = false;
     this.days.clear();
     this.overlays.clear();
     const hit = this.cache.get(src);
@@ -335,7 +328,6 @@ export class LibraryIndex {
   sync(days: string[], full = false) {
     if (this.timer && !this.stopped && !this.paused) return;
     this.needList = true;
-    this.forceLive ||= full;
     this.full ||=
       this.deferred ||
       full ||
@@ -356,11 +348,6 @@ export class LibraryIndex {
     const { src } = this.current;
     const special = src === unfiled;
     const removing = plan.mode === "move" || plan.mode === "remove";
-    const automatic =
-      special &&
-      (
-        this.albums.find((a) => a.id === plan.to)?.title ?? plan.title
-      ).trim() === "自動上傳";
     const leaving = special
       ? undefined
       : new Set(
@@ -371,9 +358,7 @@ export class LibraryIndex {
               (plan.fromById?.get(id) ?? plan.from) === src,
           ),
         );
-    const leave = special
-      ? !automatic && plan.mode !== "remove"
-      : !!leaving?.size;
+    const leave = special ? plan.mode !== "remove" : !!leaving?.size;
     const added =
       src && !special && plan.mode !== "remove" && plan.to === src
         ? (plan.photos ?? []).filter((p) => ids.has(p.id))
@@ -382,13 +367,13 @@ export class LibraryIndex {
       {
         kind: "album",
         ids,
-        automatic,
+
         leave,
         leaving,
         affectedAlbums: affectedAlbums(plan, ids),
       },
       added,
-      plan.mode === "remove" || (plan.mode === "move" && automatic),
+      plan.mode === "remove",
     );
   }
   unresolvedAlbum(plan: AlbumIntent, ids: Set<string>, pagination = false) {
@@ -521,7 +506,7 @@ export class LibraryIndex {
       loaded: trimmed ? pages : before.loaded,
       photos,
       total,
-      scan: before.scan && { ...before.scan, photos, ...virtualCounts(photos) },
+      scan: before.scan && { ...before.scan, photos },
     });
     // A rename or EXIF edit does not change the album's pagination. Let
     // a running full read finish and overlay verified values on older pages.
@@ -574,7 +559,6 @@ export class LibraryIndex {
           if (ticket !== this.epoch) return;
           this.days.clear();
           this.full = false;
-          this.forceLive = false;
           this.timer = undefined;
           // A membership edit may have arrived while paging through the
           // account. Finish the original read, then refresh only the catalogue.
@@ -885,10 +869,6 @@ export class LibraryIndex {
     };
     if (this.full && special) {
       let restart = true;
-      const cached = this.forceLive
-        ? undefined
-        : await host.scanCheckpoints?.(this.albums);
-      valid();
       const byId = new Map(this.albums.map((a) => [a.id, a]));
       const account = this.cache.get("")?.view;
       const baseline: Head | undefined =
@@ -900,7 +880,6 @@ export class LibraryIndex {
         const { completed, ...report } = await read<ScanReport>(
           "unfiled_step",
           {
-            cached: restart ? cached : undefined,
             restart,
             kept: restart ? this.kept() : [],
           },
@@ -939,7 +918,7 @@ export class LibraryIndex {
               loaded: 1,
               pages: 1,
               total: photos.length,
-              scan: { ...report, photos, ...virtualCounts(photos) },
+              scan: { ...report, photos },
             },
             true,
           );
@@ -1083,7 +1062,7 @@ export class LibraryIndex {
     if (catalogError) {
       // The independent media read finished. A later catalogue check
       // should not replay a whole rebuild or an old date range.
-      this.full = this.forceLive = false;
+      this.full = false;
       this.days.clear();
       throw catalogError;
     }

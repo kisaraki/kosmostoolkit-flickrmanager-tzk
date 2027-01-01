@@ -286,7 +286,6 @@ async fn reload_day(
 async fn unfiled_step(
     state: tauri::State<'_, Store>,
     restart: bool,
-    cached: Option<std::collections::HashMap<String, flickr_core::unfiled::Checkpoint>>,
     kept: Vec<String>,
 ) -> Result<Report> {
     work(state, move |lib| {
@@ -295,12 +294,9 @@ async fn unfiled_step(
             lib.remember(&kept);
             lib.ids.clear();
             lib.source = SOURCE.into();
-            lib.scan = Some(Scan::with_checkpoints(
-                &lib.index,
-                cached.unwrap_or_default(),
-            ));
+            lib.scan = Some(Scan::new(&lib.index));
         }
-        let mut scan = lib.scan.take().ok_or("請重新核對無相簿照片。")?;
+        let mut scan = lib.scan.take().ok_or("請重新核對無相簿媒體。")?;
         let report = scan.advance(lib.api()?)?;
         if let Some(photos) = &report.photos {
             lib.ids.extend(photos.iter().map(|p| p.id.clone()));
@@ -493,12 +489,10 @@ async fn apply_batch(
                 // Both paths read back every selected ID (including the cover)
                 // before any source membership can be removed.
                 if let Some(destination) = target {
-                    let (to, regular) = match destination {
+                    let to = match destination {
                         Destination::Create { title, description } => {
-                            let id = lib
-                                .api()?
-                                .create_album(&title, &description, &ids, report)?;
-                            (id, title.trim() != "自動上傳")
+                            lib.api()?
+                                .create_album(&title, &description, &ids, report)?
                         }
                         Destination::Existing { id, overlap } => {
                             existing = lib.api()?.add_selection(
@@ -509,13 +503,10 @@ async fn apply_batch(
                                 &mut existing_ids,
                                 report,
                             )?;
-                            let regular = index
-                                .iter()
-                                .any(|a| a.id == id && !flickr_core::unfiled::automatic(a));
-                            (id, regular)
+                            id
                         }
                     };
-                    if lib.source == SOURCE && regular {
+                    if lib.source == SOURCE {
                         for id in &ids {
                             lib.ids.remove(id);
                         }

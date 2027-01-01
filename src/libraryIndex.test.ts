@@ -201,7 +201,7 @@ test("foreground work and pause suspend virtual steps, resume reuses same scan",
   assert.equal(h.calls.length, 2);
   index.pause();
   await idle();
-  assert.equal(h.view.scan?.plain, 1);
+  assert.equal(h.view.scan?.photos?.length, 1);
   assert.deepEqual(h.calls, ["refresh", "unfiled_step", "unfiled_step"]);
   index.close();
 });
@@ -289,7 +289,6 @@ test("a confirmed removal stays removed during a delayed server listing and a sh
     ids: new Set(["1", "2"]),
     leave: true,
     leaving: new Set(["1"]),
-    automatic: false,
   });
   assert.deepEqual(h.view.photos, [photo("2")]);
   await idle();
@@ -939,46 +938,36 @@ test("album edits while indexing finish remaining account pages once, then refre
   assert.equal(h.view.photos.length, 2);
   index.close();
 });
-test("unfiled shares completed live albums with weekly work and manual rebuild bypasses hints", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const checks: unknown[] = [],
-    shared: string[] = [];
-  const cached = { "11": { updated: 5, ids: ["1"], videos: 0 } };
-  const index = new LibraryIndex({
-    blocked: () => false,
-    selection: () => [],
-    deleted: new Set(),
-    waiting: new Map(),
-    read: async <T>(cmd: string, args: Params = {}) => {
-      if (cmd === "usage") return 0 as T;
-      if (cmd === "refresh") return [album] as T;
-      checks.push(args.cached);
-      return {
-        photos: [],
-        step: 1,
-        plain: 0,
-        automatic: 0,
-        status: "",
-        completed: ["11", ["1"], 0],
-      } as T;
-    },
-    publish: () => {},
-    catalog: () => {},
-    status: () => {},
-    scanCheckpoints: async () => cached,
-    completeAlbum: (a) => shared.push(a.id),
-  });
+test("adding even to Auto Upload immediately removes the item from the unfiled view", async () => {
+  const { index, h, idle } = setup((cmd) =>
+    cmd === "refresh"
+      ? [{ ...album, title: "自動上傳" }]
+      : {
+          photos: [photo("1"), { ...photo("2"), video: true }],
+          step: 1,
+          status: "",
+        },
+  );
   index.open(unfiled);
-  t.mock.timers.tick(80);
-  await flush();
-  index.sync([], true);
-  t.mock.timers.tick(100);
-  await flush();
-  assert.deepEqual(checks, [cached, undefined]);
-  assert.deepEqual(shared, ["11", "11"]);
+  await idle();
+  const ids = new Set(["2"]);
+  index.verifiedAlbum(
+    {
+      mode: "add",
+      from: "",
+      to: album.id,
+      title: "自動上傳",
+      ids,
+      remaining: [],
+    },
+    ids,
+  );
+  assert.deepEqual(
+    h.view.photos.map((p) => p.id),
+    ["1"],
+  );
   index.close();
 });
-
 test("manual pending refresh reads membership again even when the remote album totals are unchanged", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let remote = [photo("1")];

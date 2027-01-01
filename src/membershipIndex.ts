@@ -76,22 +76,12 @@ export class MembershipIndex {
 
   // A completed virtual list detects external changes to *negative* cache
   // entries too. Absence is never evidence of which album a photo joined.
-  reconcileUnfiled(
-    rows: { id: string; album?: string }[],
-    automatic: Set<string>,
-  ) {
-    const pending = new Map(rows.map((p) => [p.id, p.album]));
+  reconcileUnfiled(rows: { id: string }[]) {
+    const pending = new Set(rows.map((p) => p.id));
     const stale = new Set<string>();
     for (const [id, row] of this.photos) {
       if (row.uncertain) continue;
-      const expected = row.ids.every((a) => automatic.has(a));
-      const kind = pending.get(id);
-      if (
-        pending.has(id) === expected &&
-        !(kind === "完全無相簿" && row.ids.length) &&
-        !(kind === "僅自動上傳" && !row.ids.length)
-      )
-        continue;
+      if (pending.has(id) === (row.ids.length === 0)) continue;
       this.pending.delete(id);
       this.photos.set(id, { ...row, uncertain: true });
       stale.add(id);

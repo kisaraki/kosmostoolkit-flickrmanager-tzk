@@ -105,27 +105,31 @@ test("local trash hides shared media, restoration reveals it, purge never double
   assert.equal(s.view(bin.slice(0, 2)).pending, 0);
   assert.equal(s.view([]).albums[0].videos, 0);
 });
-test("unfiled counts require complete data, include auto-only and update after detaching the last regular album", () => {
+test("unfiled includes only zero memberships, even on restoration and removal from Auto Upload", () => {
   const s = new SidebarCounts();
-  s.catalog([a, b]);
+  s.catalog([{ ...a, count: 1 }, b]);
   s.inventory(3);
   s.fromCache(photos, () => undefined);
   assert.equal(s.view([]).pending, undefined);
   s.fromCache(photos, (id) =>
     id === "1" ? ["11", "22"] : id === "3" ? ["11"] : [],
   );
-  assert.equal(s.view([]).pending, 2);
+  assert.equal(s.view([]).pending, 1);
   const p = { ...plan(), mode: "remove", to: "", from: "22" };
   s.apply(p, new Set(["1"]), () => ["11"]);
-  assert.equal(s.view([]).pending, 3);
+  assert.equal(s.view([]).pending, 1);
+  s.apply({ ...p, from: "11" }, new Set(["3"]), () => []);
+  assert.equal(s.view([]).pending, 2);
+  s.apply({ ...plan(), mode: "add", to: "11" }, new Set(["2"]), () => []);
+  assert.equal(s.view([]).pending, 1);
+  s.restored([
+    ["3", ["11"]],
+    ["1", []],
+  ]);
+  assert.equal(s.view([]).pending, 1);
   s.reset();
-  assert.deepEqual(s.view([]), {
-    albums: [],
-    pending: undefined,
-    total: undefined,
-  });
+  assert.equal(s.view([]).pending, undefined);
 });
-
 test("the last removal lets an empty remote source disappear, newer additions survive lagging refreshes", () => {
   const s = setup(),
     p = plan();
@@ -149,13 +153,13 @@ test("deleted shared items, restored memberships and changed album names are cou
     ["2", ["11", "22"]],
     ["1", ["11"]],
   ]);
-  assert.equal(s.view([]).pending, 2);
+  assert.equal(s.view([]).pending, 1);
   s.deleted(new Set(["2"]), () => ({ albums: ["22", "11", "11"] }));
   s.admin("22", true, null);
   assert.equal(s.view([]).albums[0].count, 1);
-  assert.equal(s.view([]).pending, 2);
+  assert.equal(s.view([]).pending, 1);
   s.admin("11", false, "改名");
-  assert.equal(s.view([]).pending, undefined);
+  assert.equal(s.view([]).pending, 1);
   assert.equal(s.view([]).albums[0].title, "改名");
 });
 

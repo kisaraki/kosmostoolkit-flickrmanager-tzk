@@ -72,7 +72,7 @@ test("a move out of the active album only removes its own picks, including share
     project([a, b], {
       kind: "album",
       ids,
-      automatic: false,
+
       leave: true,
       leaving,
     }),

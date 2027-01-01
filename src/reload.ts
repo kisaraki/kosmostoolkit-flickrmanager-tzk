@@ -27,7 +27,7 @@ export type Mutation =
       kind: "album";
       ids: Set<string>;
       leave: boolean;
-      automatic: boolean;
+
       leaving?: Set<string>;
       affectedAlbums?: Set<string>;
     }
@@ -107,10 +107,6 @@ export function project(items: Photo[], change?: Mutation) {
   if (change.kind === "album") {
     if (change.leave)
       return items.filter((x) => !(change.leaving ?? change.ids).has(x.id));
-    if (change.automatic)
-      return items.map((x) =>
-        change.ids.has(x.id) ? { ...x, album: "僅自動上傳" } : x,
-      );
     return items;
   }
   return items.map((p) => {
@@ -123,10 +119,6 @@ export function project(items: Photo[], change?: Mutation) {
       thumb: change.info.thumb || p.thumb,
     };
   });
-}
-export function virtualCounts(items: Photo[]) {
-  const automatic = items.filter((p) => p.album === "僅自動上傳").length;
-  return { plain: items.length - automatic, automatic };
 }
 export type DayPage = [Photo[], number, number, number];
 export async function readDays(

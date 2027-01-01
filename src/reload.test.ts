@@ -12,7 +12,6 @@ import {
   project,
   readDays,
   selectDay,
-  virtualCounts,
   type Photo,
 } from "./reload";
 const a = "2026-12-21",
@@ -73,17 +72,14 @@ test("virtual categories, removal, creation, move and unrelated albums", () => {
     kind: "album",
     ids: new Set(["1", "3"]),
     leave: false,
-    automatic: true,
   } as const;
   const virtual = items.map((p) => ({ ...p, album: "完全無相簿" }));
-  const next = project(virtual, selected);
-  assert.deepEqual(virtualCounts(next), { automatic: 2, plain: 2 });
+  assert.equal(project(virtual, selected), virtual);
   assert.deepEqual([...affectedDays(items, selected)], [a, b]);
-  assert.deepEqual(virtualCounts(project(next, { ...selected, leave: true })), {
-    automatic: 0,
-    plain: 2,
-  });
-  assert.equal(project(items, { ...selected, automatic: false }), items);
+  assert.deepEqual(
+    project(virtual, { ...selected, leave: true }),
+    virtual.filter((p) => !selected.ids.has(p.id)),
+  );
 });
 test("reload all pages of just one day without leaking other albums, losing missing IDs or reviving deletions", async () => {
   const calls: string[] = [];

@@ -30,7 +30,6 @@ import {
   rememberCatalog,
   reconcileUnfiled,
   rememberAlbum,
-  scanCheckpoints,
   commitMemberships,
   markUncertain,
   cacheMutation,
@@ -125,7 +124,6 @@ import {
   cameraDay,
   needsGroups,
   groupView,
-  virtualCounts,
   type VerifiedFields,
   type Photo,
   type Mutation,
@@ -201,13 +199,7 @@ function Library() {
           ),
     [inTrash, trashRows, trashMap, frame.photos],
   );
-  const scan = useMemo(
-    () =>
-      frame.scan && trashRows.length
-        ? { ...frame.scan, ...virtualCounts(photos) }
-        : frame.scan,
-    [frame.scan, trashRows, photos],
-  );
+  const scan = frame.scan;
   const [activity, status] = useState<Activity | null>(null);
   const scanning = !!activity && !activity.error;
   const [search, setSearch] = useState(""),
@@ -573,7 +565,7 @@ function Library() {
       id === TRASH
         ? "待刪除相簿"
         : id === unfiled
-          ? "待處理照片"
+          ? "無相簿媒體"
           : match(id)?.title || "所有照片與影片";
   const activeAlbum = match(src);
   const numberLabel = (n?: number) =>
@@ -699,7 +691,7 @@ function Library() {
           setAlbums(list);
         },
         completeAlbum: rememberAlbum,
-        scanCheckpoints,
+
         status,
         deleted: confirmedDeleted.current,
         waiting: waiting.current,
@@ -1392,7 +1384,7 @@ function Library() {
                       : !canWrite
                         ? "請先在上方切換到「編輯與管理」"
                         : special && !scan?.photos
-                          ? "請等候待處理照片比對完成"
+                          ? "請等候無相簿媒體比對完成"
                           : ""
                   }
                   run={batchPhotos}
@@ -1492,11 +1484,11 @@ function Library() {
               title={
                 catalogGap
                   ? browseHint
-                  : "完全沒有相簿，或只屬於「自動上傳」。開啟後再按一次，可立即核對其他電腦在 Flickr 的變更。"
+                  : "只顯示未加入任何相簿的照片與影片，排除「自動上傳」成員。開啟後再按一次，可立即核對其他電腦在 Flickr 的變更。"
               }
             >
               <FolderMinus size={16} />
-              <span>待處理照片</span>
+              <span>無相簿媒體</span>
               <small>{catalogGap ? "待核對" : numberLabel(nav.pending)}</small>
             </button>
             <button
@@ -1827,7 +1819,7 @@ function Library() {
                 {scanning
                   ? "正在核對相簿歸屬"
                   : scan?.photos
-                    ? "目前沒有待處理照片"
+                    ? "目前沒有無相簿媒體"
                     : scan
                       ? "已暫停核對"
                       : "尚未完成核對"}
@@ -1940,7 +1932,7 @@ function Library() {
                       : syncButton.retry
                         ? "重讀目前清單，不會重送變更"
                         : special
-                          ? "重查 Flickr 待處理清單，包含其他裝置新增或變更歸屬的項目"
+                          ? "重查 Flickr 無相簿媒體清單，包含其他裝置新增或變更歸屬的項目"
                           : "立即檢查 Flickr 上的變動，平時自動同步";
                     return (
                       <button
@@ -1974,13 +1966,15 @@ function Library() {
                 {groupToggle}
                 {special ? (
                   <span>
-                    {scan?.photos
-                      ? "完全無相簿 " +
-                        scan.plain.toLocaleString() +
-                        " 筆　·　僅自動上傳 " +
-                        scan.automatic.toLocaleString() +
-                        " 筆"
-                      : "完全無相簿 ＋ 僅「自動上傳」"}
+                    {scan?.photos ? (
+                      <>
+                        無相簿媒體 ·{" "}
+                        {(photos.length - videoCount).toLocaleString()} 張照片、
+                        {videoCount.toLocaleString()} 部影片
+                      </>
+                    ) : (
+                      "僅顯示未加入任何相簿的照片與影片"
+                    )}
                   </span>
                 ) : (
                   <span>
@@ -2046,7 +2040,7 @@ function Library() {
                           summary={
                             activity.catalog
                               ? special
-                                ? "相簿清單尚未一致，暫停判斷待處理照片。仍可開啟「我的相簿」瀏覽。"
+                                ? "相簿清單尚未一致，暫停判斷無相簿媒體。仍可開啟「我的相簿」瀏覽。"
                                 : "相簿清單暫時沿用上次結果。可繼續瀏覽，稍後再按「更新清單」。"
                               : activity.pagination
                                 ? "Flickr 清單仍在更新，已保留目前畫面。請稍後按「重試同步」，不用再次新增相簿或解除照片。"

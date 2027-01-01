@@ -38,7 +38,7 @@ flowchart TD
 | 瀏覽、搜尋、比較與選取 | [Studio](../src/studio.tsx)、[主工作區](../src/main.tsx) | `browser.ts`、`filters.ts`、`compare.tsx`、`basket.ts`、[膠片區](../src/batchStrip.tsx)、[批次命令](../src/batchActions.tsx)、`photoIndex.worker.ts` |
 | 登入、權限、Flickr 命令 | [Rust 命令註冊](../src-tauri/src/main.rs) | [認證](../flickr-core/src/auth.rs)、[API](../flickr-core/src/lib.rs)、[用量](../flickr-core/src/quota.rs) |
 | 縮圖、完整索引與每週工作 | [圖庫索引](../src/libraryIndex.ts)、[本機快取](../src/localCache.ts) | `useLibrary.ts`、`thumbnail.ts`、`retention.ts`、`membershipIndex.ts`、`weeklyJob.ts`、`weekly.ts` |
-| 待處理照片 | [分類器](../flickr-core/src/unfiled.rs) | `unfiled_step` 命令、[分類測試](../flickr-core/src/unfiled/tests.rs) |
+| 無相簿媒體 | [分類器](../flickr-core/src/unfiled.rs) | `unfiled_step` 命令、[分類測試](../flickr-core/src/unfiled/tests.rs) |
 | 選片加入、解除、轉移 | [來源比對](../src/removal.ts)、[背景核實](../src/albumVerifier.ts) | `apply_batch`、`add_selection`、`check_members`、`albumChecks.ts`、`membershipPages.ts` |
 | 相簿排列 | [本機排序偏好](../src/albumOrder.ts)、[預覽與確認](../src/albumOrderDialog.tsx)、[命令](../src-tauri/src/album_admin.rs) | [核對與送出完整順序](../flickr-core/src/album_order.rs) |
 | 相簿本身的更名、刪除 | [介面操作](../src/albumAdmin.ts)、[命令](../src-tauri/src/album_admin.rs) | [相簿預覽與執行](../flickr-core/src/album_admin.rs) |
@@ -56,7 +56,7 @@ flowchart TD
 
 ## 一次整理如何完成
 
-1. **連線**　WebView 發出 `login`。Rust 透過臨時回環網址與瀏覽器完成授權。首次設定的 API 金鑰對由原生憑證庫保存，OAuth 授權只屬於當次連線。取得帳號識別後才讀對應的快取。唯讀、編輯、可刪除三種權限對應不同操作。`login` 回傳 `{albums, gap}`。兩次分頁取得相同、非空、無重複的原始 ID 集合且總數穩定但不符時，`gap` 記錄 `reported` 與 `received`。僅開放瀏覽，禁止用這份清單取代完整目錄或推論相簿不存在。Rust 的 `Library::api` 阻擋管理命令，只有指定讀取流程可用 `reader`。30 秒後安排一次清單核對。`refresh` 仍嚴格檢查完整性，成功後才恢復管理、週快取和待處理判斷。復原連線只呼叫待刪除的 `list`，避免延遲執行每日清理。
+1. **連線**　WebView 發出 `login`。Rust 透過臨時回環網址與瀏覽器完成授權。首次設定的 API 金鑰對由原生憑證庫保存，OAuth 授權只屬於當次連線。取得帳號識別後才讀對應的快取。唯讀、編輯、可刪除三種權限對應不同操作。`login` 回傳 `{albums, gap}`。兩次分頁取得相同、非空、無重複的原始 ID 集合且總數穩定但不符時，`gap` 記錄 `reported` 與 `received`。僅開放瀏覽，禁止用這份清單取代完整目錄或推論相簿不存在。Rust 的 `Library::api` 阻擋管理命令，只有指定讀取流程可用 `reader`。30 秒後安排一次清單核對。`refresh` 仍嚴格檢查完整性，成功後才恢復管理、週快取和無相簿媒體判斷。復原連線只呼叫待刪除的 `list`，避免延遲執行每日清理。
 2. **讀取**　`photos` 載入分頁，`reload_day` 處理拍攝日。超過 500 筆自動依拍攝日分群，500 筆以下預設不分群並可在工作區切換。兩者都涵蓋照片和影片，沿用當前索引與作業區。縮圖與影片封面走預覽流程，影片播放導向 Flickr。`Library` 只承認這次連線載入或由作業區保留的 ID。`work` 透過 `spawn_blocking` 取得共享狀態鎖。處理縮圖和索引的平行工作不代表可任意平行重送寫入。
 3. **選片**　以 Flickr ID 去重。檢視、勾選、星等及待複核分開管理。切換日期或相簿保留膠片作業區，桃紅框是照片、藍框是影片。一般作業區與待刪除的選片分開。每次選入帶有本機識別，重新載入時沿用，移出後再選入則更換。相簿操作完成時，清空詢問只涵蓋操作開始時至今仍選取的項目。原操作和後續唯讀核實共用一次完成通知，未送出、未核實或已被取代的操作不得提出清空詢問。解除來源候選取選片歸屬聯集，確認畫面列出符合與不符合筆數。
 4. **寫入**　`apply_batch` 檢查帳號、目標、來源及選片。加入時可用快取估算重複數，只能依即時讀到的目標 ID 略過寫入。轉移時先加入並核實整批已在目標，再解除相符來源。確認目標時只重試讀取，保留原操作。若末頁累計值超過舊總數，僅在分頁穩定、無重複且全部選片 ID 都出現時接受目標歸屬。此例外不適用於來源檢查。單純解除時只送出已核對的交集，其餘留在作業區。新增相簿需封面，本機空相簿待首次放入媒體才建立遠端相簿。
@@ -73,7 +73,7 @@ flowchart TD
 | --- | --- |
 | 記憶體中的檢視 | 同一連線保存完整圖庫最多 100,000 筆，其他檢視合計最多 25,000 筆、五個檢視。大型圖庫超過兩分鐘再切回時先比對相簿清單、總數及首頁 ID。後頁若等量替換，首頁可能無法發現變化。 |
 | 磁碟快取 | WebView 的 `tzk-photo-cache` 按帳號分隔。縮圖與基本清單 90 天，照片資訊 24 小時，歸屬 7 天。有效期限和升級規則見 [retention.ts](../src/retention.ts)。`localStorage` 另存空相簿草稿、快取代次和更新偏好。 |
-| 每週重建 | 以本地週一為界，本週首次啟動並連線時執行，可從中斷處接續。沿用已完整讀取的圖庫或相簿。待處理分類只可用本週已核對時間和筆數的一般相簿排除候選。完全無相簿、僅屬於自動上傳的照片或影片都應保留。 |
+| 每週重建 | 以本地週一為界，本週首次啟動並連線時執行，可從中斷處接續。沿用已完整讀取的圖庫或相簿。「無相簿媒體」只採用 getNotInSet 清單，另排除所有「自動上傳」成員。 |
 | REST 用量 | `quota.rs` 在送出前預留，每小時滾動上限 3,000 次，相鄰預留至少 1,050 毫秒。每週工作達 2,800 次會讓出額度。這是本機計數，其他裝置的用量需另計。縮圖傳輸另行觀察。 |
 
 ## 不可由快取重建的資料

@@ -35,8 +35,7 @@ export class SidebarCounts {
           !after ||
           before.count !== after.count ||
           before.videos !== after.videos ||
-          before.updated !== after.updated ||
-          this.automatic(id) !== (after.title.trim() === "自動上傳")
+          before.updated !== after.updated
         ) {
           this.pending = undefined;
           break;
@@ -74,13 +73,9 @@ export class SidebarCounts {
   restored(rows: [string, string[]][]) {
     if (!this.pending) return;
     for (const [id, albums] of rows) {
-      if (albums.every((a) => this.automatic(a))) this.pending.add(id);
+      if (albums.length === 0) this.pending.add(id);
       else this.pending.delete(id);
     }
-  }
-
-  private automatic(id: string) {
-    return this.albums.get(id)?.title.trim() === "自動上傳";
   }
 
   fromCache(photos: { id: string }[], lookup: Memberships) {
@@ -88,9 +83,8 @@ export class SidebarCounts {
     const pending = new Set<string>();
     const left = new Map<string, number>();
     // Empty rows can be fresh by time but older than an album created on
-    // another computer. Require coverage of all ordinary albums.
+    // another computer. Require coverage of all albums, including Auto Upload.
     for (const a of this.albums.values()) {
-      if (this.automatic(a.id)) continue;
       if (a.videos == null) return;
       left.set(a.id, a.count + a.videos);
     }
@@ -99,7 +93,6 @@ export class SidebarCounts {
       if (!sets) return;
       let unassigned = true;
       for (const album of sets) {
-        if (this.automatic(album)) continue;
         const n = left.get(album);
         if (!n) return;
         left.set(album, n - 1);
@@ -129,13 +122,10 @@ export class SidebarCounts {
   admin(id: string, removed: boolean, title: string | null) {
     const album = this.albums.get(id);
     if (!album || (!removed && !title)) return;
-    const automatic = this.automatic(id);
+
     if (removed) this.albums.delete(id);
     else if (title) this.albums.set(id, { ...album, title });
-    if (
-      (removed && !automatic && (album.count > 0 || album.videos !== 0)) ||
-      (!removed && this.automatic(id) !== automatic)
-    )
+    if (removed && (album.count > 0 || album.videos !== 0))
       this.pending = undefined;
     this.until.set(id, Date.now() + grace);
   }
@@ -165,12 +155,11 @@ export class SidebarCounts {
         seen?.removed.add(id);
       }
       if (!this.pending) continue;
-      if (adding && !this.automatic(plan.to)) this.pending.delete(id);
-      else if (removing && !this.automatic(source)) {
+      if (adding) this.pending.delete(id);
+      else if (removing) {
         const sets = lookup(id);
         if (!sets) this.pending = undefined;
-        else if (sets.every((a) => a === source || this.automatic(a)))
-          this.pending.add(id);
+        else if (sets.every((a) => a === source)) this.pending.add(id);
         else this.pending.delete(id);
       }
     }

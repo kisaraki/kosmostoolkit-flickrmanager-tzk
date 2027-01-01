@@ -73,8 +73,8 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 
 | 情境 | 應觀察到的結果 | 可參照的測試 |
 | --- | --- | --- |
-| 初次授權，Flickr 回報 743 本，兩次實收相同的 742 本 | 能瀏覽選片。管理、每日清理、待處理判斷與每週快取暫停。30 秒後只排一次重查，成功後沿用原授權，僅讀取待刪除清單。重複 ID 或兩次 ID 不同不得以不完整清單登入 | [lib.rs](../flickr-core/src/lib.rs)、[main.rs](../src-tauri/src/main.rs)、[libraryIndex.test.ts](../src/libraryIndex.test.ts) |
-| 相簿總數不符，從待處理照片連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
+| 初次授權，Flickr 回報 743 本，兩次實收相同的 742 本 | 能瀏覽選片。管理、每日清理、無相簿媒體判斷與每週快取暫停。30 秒後只排一次重查，成功後沿用原授權，僅讀取待刪除清單。重複 ID 或兩次 ID 不同不得以不完整清單登入 | [lib.rs](../flickr-core/src/lib.rs)、[main.rs](../src-tauri/src/main.rs)、[libraryIndex.test.ts](../src/libraryIndex.test.ts) |
+| 相簿總數不符，從無相簿媒體連續切換兩本相簿 | 重新分頁一次仍不一致時保留清單。兩本相簿各自顯示正確媒體，不重複讀全帳號清單。每週快取略過筆數不符的相簿，完整核對前不寫入整體歸屬 | [libraryIndex.test.ts](../src/libraryIndex.test.ts)、[weekly.test.ts](../src/weekly.test.ts)、[lib.rs](../flickr-core/src/lib.rs) |
 | HELP 在 LF 和 CRLF 兩種換行格式 | 能解析 12 節，每列有三欄，搜尋「同步」「待刪除」能找到內容 | [help.test.ts](../src/help.test.ts) |
 | 混合照片與影片，切相簿、換頁、Shift 連選再移出 | ID 不重複，保留其他選片。從膠片移出不刪除遠端媒體 | [basket](../src/basket.test.ts)、[browser](../src/browser.test.ts) |
 | 跨相簿拖曳至首尾、再加入及 Shift 連選 | 編號從 0 開始，重整後順序與來源保留。取消拖曳不更動順序 | [basket](../src/basket.test.ts) |
@@ -91,8 +91,8 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 來源只列出 1,730 筆，總數仍為 1,764 筆 | 差額不能證明解除。等待後重讀，只有未確認的項目需補查。登出或新操作可使舊結果失效 | [背景重查](../src/albumVerifier.test.ts) |
 | 相簿分頁缺失、總數變動、API 額度不足 | 保留已核實與未送出清單，有限次重查後停止，沒有重播寫入 | [albumVerifier](../src/albumVerifier.test.ts)、[quota](../flickr-core/src/quota.rs) |
 | Flickr 實體待刪除相簿 | 測試同名相簿隔離、頁數錯誤、跨機復原、外部首次讀取隔日清理、凍結當日 50 筆、清空前清單改變與舊版確認移入 | [相簿讀寫](../flickr-core/src/trash/physical.rs) · [待刪除流程](../flickr-core/src/trash.rs) |
-| 跨機更新待處理照片 | 模擬另一台新增無相簿項目、建立相簿、等量替換成員。檢查切回視窗後的清單、手動重新整理、取消切換、離線保留及筆數失效。確認不重送變更 | [圖庫索引](../src/libraryIndex.test.ts) · [歸屬快取](../src/membershipIndex.test.ts) |
-| 側欄即時筆數 | 轉移含重疊的照片與影片、分段核實、舊清單晚到、移入待刪除相簿及復原後，核對兩處自動上傳、待處理及圖庫總數。確認沒有新增計數用的 Flickr 請求 | [側欄計數](../src/sidebarCounts.test.ts) |
+| 跨機更新無相簿媒體 | 模擬另一台新增無相簿項目、建立相簿、等量替換成員。檢查切回視窗後的清單、手動重新整理、取消切換、離線保留及筆數失效。確認不重送變更 | [圖庫索引](../src/libraryIndex.test.ts) · [歸屬快取](../src/membershipIndex.test.ts) |
+| 側欄即時筆數 | 轉移含重疊的照片與影片、分段核實、舊清單晚到、移入待刪除相簿及復原後，核對兩處自動上傳、無相簿媒體及圖庫總數。確認沒有新增計數用的 Flickr 請求 | [側欄計數](../src/sidebarCounts.test.ts) |
 | 大圖庫切回、每週工作接續、一般相簿異動 | 暖快取不重抓完整圖庫，失效項目重新查詢。分別計算 REST、縮圖、寫入次數 | [libraryIndex](../src/libraryIndex.test.ts)、[weekly](../src/weekly.test.ts)、[分類](../flickr-core/src/unfiled/tests.rs) |
 | 模擬昨日移入 3 筆或 70 筆，同日重啟與跨帳號 | 無異常且有刪除權限時分別最多清理 3、50 筆。當日不補入下一批，不跨帳號。原始版本已改則停止相關刪除 | [trash](../flickr-core/src/trash.rs) |
 | 復原時原相簿消失或仍完整 | 遺失者重建並重用替代相簿，歸屬完整者只從 Flickr 待刪除相簿移出 | [trash](../flickr-core/src/trash.rs) |
@@ -102,7 +102,7 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 
 本機連線檢查可用 `cargo run --locked -p flickr-core --bin probe`，依終端機列印的臨時網址在瀏覽器完成唯讀授權，只會讀取相簿及第一頁媒體。不要對外分享網址或金鑰。
 
-使用 `cargo run --locked -p flickr-core --bin probe -- --unfiled` 可唯讀實測「待處理照片」。程式用與桌面版相同的分類流程，另外依照片 ID 核對兩類結果。當核對涵蓋所有實體相簿時，測試還會逐頁讀取全圖庫的媒體 ID，以「全圖庫項目減去所有實體相簿的項目」驗算完全無相簿的清單。大型圖庫可能需要數百次以上的 API 請求。請等到 `verified=true` 再採用結果。測試不下載照片或影片檔案。
+使用 `cargo run --locked -p flickr-core --bin probe -- --unfiled` 可唯讀實測「無相簿媒體」。程式用與桌面版相同的分類流程，另外依照片 ID 核對無相簿結果並排除「自動上傳」成員。當核對涵蓋所有實體相簿時，測試還會逐頁讀取全圖庫的媒體 ID，以「全圖庫項目減去所有實體相簿的項目」驗算完全無相簿的清單。大型圖庫可能需要數百次以上的 API 請求。請等到 `verified=true` 再採用結果。測試不下載照片或影片檔案。
 
 ## 交付紀錄
 

@@ -151,30 +151,25 @@ fn check_unfiled(api: Api, albums: Vec<Album>) -> Result<()> {
         let r = scan.advance(&mut audit)?;
         if let Some(items) = r.photos {
             let mut ids = HashSet::new();
-            let overlap = audit.auto.intersection(&audit.ordinary).count();
-            println!("scan_complete=true plain={} auto_only={} total={} other_albums_checked={} overlap_auto_other={} overlap_auto_not_in_set={}",r.plain,r.automatic,items.len(),audit.checked.len(),overlap,audit.auto.intersection(&audit.plain).count());
             audit.plain.retain(|id| !audit.auto.contains(id));
-            if audit.checked.len() + audit.auto_ids.len() == albums.len() {
+            if albums.iter().all(|a| audit.checked.contains(&a.id)) {
                 verify_inventory(&mut audit)?;
             }
-            if !audit.plain.is_disjoint(&audit.ordinary)
-                || r.plain != audit.plain.len()
-                || r.automatic + overlap != audit.auto.len()
-                || items.len() != r.plain + r.automatic
+            if items.len() != audit.plain.len()
                 || items.iter().any(|p| {
                     !ids.insert(&p.id)
-                        || match p.album {
-                            Some("完全無相簿") => !audit.plain.contains(&p.id),
-                            Some("僅自動上傳") => {
-                                !audit.auto.contains(&p.id) || audit.ordinary.contains(&p.id)
-                            }
-                            _ => true,
-                        }
+                        || !audit.plain.contains(&p.id)
+                        || p.album != Some("完全無相簿")
                 })
             {
-                return Err("分類與實際相簿交集不符，請重新核對。".into());
+                return Err("無相簿媒體與實際相簿差集不符。".into());
             }
-            println!("verified=true plain={} auto_only={} both_auto_and_other={} total={} steps={} calls={}",r.plain,r.automatic,overlap,items.len(),r.step,audit.api.calls);
+            println!(
+                "verified=true unfiled={} steps={} calls={}",
+                items.len(),
+                r.step,
+                audit.api.calls
+            );
             return Ok(());
         }
         if r.step % 25 == 0 {

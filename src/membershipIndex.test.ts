@@ -102,17 +102,14 @@ test("pending refresh invalidates stale empty and auto-only cache hits, without 
   m.pending.set("3", Promise.resolve([]));
   const rows = [
     { id: "1", album: "完全無相簿" },
-    { id: "4", album: "僅自動上傳" },
+
     { id: "5", album: "完全無相簿" },
     { id: "6", album: "完全無相簿" },
   ];
-  assert.deepEqual(
-    m.reconcileUnfiled(rows, new Set(["B"])),
-    new Set(["1", "2", "3", "6"]),
-  );
+  assert.deepEqual(m.reconcileUnfiled(rows), new Set(["1", "3", "6"]));
   assert.equal(m.pending.has("3"), false);
   assert.deepEqual(m.photos.get("1")?.ids, ["A", "C"]);
   assert.equal(m.photos.get("3")?.uncertain, true);
   assert.equal(m.photos.get("7")?.uncertain, undefined);
-  assert.equal(m.reconcileUnfiled(rows, new Set(["B"])).size, 0);
+  assert.equal(m.reconcileUnfiled(rows).size, 0);
 });
