@@ -1,3 +1,4 @@
+import { UploadPane } from "./upload";
 import { SidebarCounts } from "./sidebarCounts";
 import { needsRefresh } from "./membershipIndex";
 import { Background } from "./background";
@@ -166,6 +167,7 @@ function Library() {
   const waiting = useRef(new Map<string, VerifiedFields>());
   const [catalogGap, setCatalogGap] = useState<Login["gap"]>(null);
   const pendingTrashRead = useRef(false);
+  const [uploadOpen, showUpload] = useState(false);
   const canWrite = !catalogGap && (session === "write" || session === "delete");
   const [maintenance, manageIndex] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
@@ -267,6 +269,7 @@ function Library() {
     setBasket((prev) => withoutPicks(prev, ids));
   }
   function resetAccount() {
+    showUpload(false);
     pendingTrashRead.current = false;
     setCatalogGap(null);
     stopCache();
@@ -752,7 +755,7 @@ function Library() {
           ),
         ];
   useEffect(() => {
-    if (!session || inTrash) return;
+    if (!session || inTrash || uploadOpen) return;
     const focus = () => {
       // Only live Flickr data can affect the pending list.
       if (!lock.current && !verifier.active) index.onFocus(scope.current);
@@ -768,7 +771,7 @@ function Library() {
       document.removeEventListener("visibilitychange", visible);
       window.clearInterval(interval);
     };
-  }, [session, index, verifier, inTrash]);
+  }, [session, index, verifier, inTrash, uploadOpen]);
   useEffect(
     () => () => {
       verifier.clear();
@@ -858,6 +861,7 @@ function Library() {
     if (gap) throw Error(browseHint);
     rememberCatalog(a);
     setAlbums(a);
+    if (access === "read") showUpload(false);
     sessionSet(access);
   }
   async function connect(access: Access, change = false) {
@@ -867,6 +871,7 @@ function Library() {
       const result = await invoke<Login>("login", { access, change });
       let list = result.albums;
       setAlbums(list);
+      if (access === "read") showUpload(false);
       sessionSet(access);
       if (change) notify("已驗證並儲存 Flickr 金鑰。");
       if (session) {
@@ -1316,6 +1321,38 @@ function Library() {
   return (
     <>
       <Studio<Photo>
+        upload={
+          canWrite && orderAccount
+            ? {
+                active: uploadOpen,
+                toggle: showUpload,
+                panel: (
+                  <UploadPane
+                    key={orderAccount}
+                    active={uploadOpen}
+                    account={orderAccount}
+                    busy={!!busy}
+                    setBusy={setBusy}
+                    syncing={scanning}
+                    syncError={activity?.error ? activity.text : undefined}
+                    finish={() => {
+                      viewTrash(false);
+                      reset();
+                      setOptions(initialOptions);
+                      setRange(["", ""]);
+                      setMedia("all");
+                      pickDay(undefined);
+                      index.afterUpload();
+                    }}
+                    open={() => {
+                      showUpload(false);
+                      if (!special) load(unfiled);
+                    }}
+                  />
+                ),
+              }
+            : undefined
+        }
         slideshow={
           <SlideButton
             count={basket.size}

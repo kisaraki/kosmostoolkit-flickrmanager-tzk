@@ -7,6 +7,7 @@ pub mod metadata;
 pub mod slides;
 pub mod trash;
 pub mod unfiled;
+pub mod upload;
 use auth::Credentials;
 use reqwest::blocking::Client;
 use serde::Serialize;

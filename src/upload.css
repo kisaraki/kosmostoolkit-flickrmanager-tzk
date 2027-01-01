@@ -1,0 +1,122 @@
+.upload-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px clamp(24px, 6vw, 104px);
+  background: var(--base);
+  overflow: auto;
+}
+.upload-head,
+.upload-bottom,
+.upload-area button,
+.upload-sync,
+.upload-bottom small {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.upload-head h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.upload-head span,
+.upload-bottom small,
+.upload-drop span,
+.upload-item small,
+.upload-sync {
+  color: #aab2bc;
+}
+.upload-head span {
+  margin-right: auto;
+  border-left: 1px solid #47484a;
+  padding-left: 12px;
+}
+.upload-drop {
+  border: 1px dashed #526578;
+  border-radius: 10px;
+  background: #20252b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 150px;
+}
+.upload-drop svg {
+  color: #70b8ff;
+}
+.upload-drop strong {
+  font-size: 18px;
+  font-weight: 500;
+}
+.upload-drop.compact {
+  flex: none;
+  min-height: 70px;
+  flex-direction: row;
+}
+.upload-drop.compact strong {
+  font-size: 14px;
+}
+.upload-files {
+  min-height: 80px;
+  flex: 1;
+  overflow: auto;
+}
+.upload-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 100px 88px auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px;
+  border-bottom: 1px solid #353639;
+}
+.upload-item > svg {
+  color: var(--selection-text);
+}
+.upload-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upload-item small.upload-error {
+  grid-column: 2/-1;
+}
+.upload-area .upload-error {
+  color: #ffb19f;
+}
+.upload-ok {
+  color: #72d5a2;
+}
+.upload-sync,
+.upload-bottom {
+  justify-content: space-between;
+}
+.upload-bottom {
+  border-top: 1px solid #444;
+  padding-top: 16px;
+}
+.upload-bottom small {
+  margin-top: 9px;
+  gap: 5px;
+  font-size: 12px;
+}
+.upload-bottom button {
+  padding: 11px 20px;
+  background: #0063dc;
+  color: white;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+@media (max-width: 1270px) {
+  .shell:not(.jury) .modes:has(.upload-mode) .tool {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 1190px) {
+  .shell:not(.jury) .modes:has(.upload-mode) .tool span {
+    display: none;
+  }
+}

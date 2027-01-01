@@ -1406,3 +1406,35 @@ test("verified album order updates the catalogue without downloading or losing t
   assert.equal(h.calls.length, calls);
   index.close();
 });
+
+test("one upload batch refreshes the account head and rebuilds only the unfiled view, preserving selection", async () => {
+  const { index, h, idle } = setup((command, args) => {
+    if (command === "refresh") return [album];
+    if (command === "photos") return [[photo("1")], 1, 1, []];
+    if (command === "index_head") return [3, ["3", "2", "1"]];
+    if (command === "unfiled_step") {
+      assert.equal(args.restart, true);
+      return {
+        photos: [photo("2"), { ...photo("3"), video: true }],
+        step: 1,
+        status: "",
+      };
+    }
+    throw Error(command);
+  });
+  index.start([album]);
+  await idle();
+  h.selected.add("1");
+  h.calls.length = 0;
+  index.afterUpload();
+  await idle();
+  assert.deepEqual(h.calls, ["refresh", "index_head", "unfiled_step"]);
+  assert.deepEqual(
+    h.view.photos.map((p) => p.id),
+    ["2", "3"],
+  );
+  assert.equal(h.view.src, unfiled);
+  assert.equal(index.inventory(), undefined);
+  assert.deepEqual([...h.selected], ["1"]);
+  index.close();
+});

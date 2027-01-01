@@ -3,6 +3,7 @@ mod album_admin;
 mod slideshow;
 mod trash;
 mod updates;
+mod upload;
 use flickr_core::unfiled::{Reader, Report, Scan, SOURCE};
 use flickr_core::{
     edits::Info,
@@ -21,6 +22,7 @@ struct Login {
 
 #[derive(Default)]
 struct Library {
+    uploads: upload::Queue,
     api: Option<Api>,
     source: String,
     ids: HashSet<String>,
@@ -176,6 +178,9 @@ async fn login(state: tauri::State<'_, Store>, access: Access, change: bool) -> 
                 return Err("切換權限必須使用同一帳號。請先中斷連線再切換帳號。".into());
             }
             lib.removal = None;
+            if !api.access().can_write() {
+                lib.uploads.clear();
+            }
             lib.api = Some(api);
             return Ok(Login {
                 albums: lib.index.clone(),
@@ -745,9 +750,23 @@ async fn usage() -> Result<usize> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(upload::Drops::default())
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
+            {
+                upload::dropped(&webview.window(), paths, position.x, position.y);
+            }
+        })
         .manage(Store::default())
         .manage(slideshow::Shows::default())
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
+            {
+                upload::dropped(window, paths, position.x, position.y);
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(player) = window.get_webview_window("slideshow") {
                     let _ = player.destroy();
@@ -757,6 +776,9 @@ fn main() {
         .manage(flickr_core::trash::Startup::default())
         .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
+            upload::select_uploads,
+            upload::forget_uploads,
+            upload::upload_media,
             trash::trash_action,
             login,
             account_id,

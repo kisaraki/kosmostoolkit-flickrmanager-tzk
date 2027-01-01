@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  CloudUpload,
+  FolderOpen,
+  Film,
+  Image,
+  LockKeyhole,
+  X,
+} from "lucide-react";
+import "./upload.css";
+
+type Item = {
+  id: number;
+  size: number;
+  name: string;
+  video: boolean;
+  remote?: string;
+  error?: string;
+};
+type Selection = { items: Item[]; skipped: number };
+const size = (bytes: number) =>
+  bytes < 1048576
+    ? Math.ceil(bytes / 1024) + " KB"
+    : (bytes / 1048576).toFixed(1) + " MB";
+type Props = {
+  active: boolean;
+  account: string;
+  busy: boolean;
+  setBusy: (message: string) => void;
+  finish: () => void;
+  open: () => void;
+  syncing: boolean;
+  syncError?: string;
+};
+export function UploadPane({
+  active,
+  account,
+  busy,
+  setBusy,
+  finish,
+  open,
+  syncing,
+  syncError,
+}: Props) {
+  const [rows, setRows] = useState<Item[]>([]);
+  const [message, note] = useState("");
+  const [sending, setSending] = useState<number>();
+  const [batch, setBatch] = useState(false);
+  const running = useRef(false);
+  const area = useRef<HTMLDivElement>(null);
+  const pending = rows.filter((p) => !p.remote && !p.error);
+  const done = rows.filter((p) => p.remote).length;
+  const failed = rows.filter((p) => p.error).length;
+  const staging = useRef<(id?: number) => void>(() => {});
+  staging.current = async (dropId?: number) => {
+    if (!active || busy || running.current) return;
+    running.current = true;
+    setBusy("正在讀取檔案…");
+    try {
+      const result = await invoke<Selection>("select_uploads", {
+        account,
+        dropId: dropId ?? null,
+      });
+      setRows((before) => [...before, ...result.items]);
+      note(
+        result.skipped
+          ? "已略過 " +
+              result.skipped +
+              " 筆重複、空白、無法讀取或不支援的檔案。"
+          : "",
+      );
+    } catch (e) {
+      note(String(e));
+    } finally {
+      running.current = false;
+      setBusy("");
+    }
+  };
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    const listener = listen<[number, number, number]>(
+      "upload-drop",
+      ({ payload: [id, x, y] }) => {
+        if (stopped || document.querySelector("dialog[open]")) return;
+        const r = area.current?.getBoundingClientRect();
+        const scale = window.devicePixelRatio || 1;
+        if (
+          r &&
+          x / scale >= r.left &&
+          x / scale < r.right &&
+          y / scale >= r.top &&
+          y / scale < r.bottom
+        )
+          staging.current(id);
+      },
+      { target: "main" },
+    ).catch(() => {
+      if (!stopped) note("拖曳功能無法啟用，請使用「開啟檔案」。");
+    });
+    return () => {
+      stopped = true;
+      void listener.then((unlisten) => unlisten?.());
+    };
+  }, [active]);
+  async function remove(items: Item[]) {
+    if (busy || running.current) return;
+    const ids = new Set(items.map((p) => p.id));
+    running.current = true;
+    setBusy("正在移出清單…");
+    try {
+      await invoke("forget_uploads", { ids: [...ids] });
+      setRows((before) => before.filter((p) => !ids.has(p.id)));
+      note("");
+    } catch (e) {
+      note(String(e));
+    } finally {
+      running.current = false;
+      setBusy("");
+    }
+  }
+  async function start() {
+    if (!active || busy || running.current || !pending.length) return;
+    running.current = true;
+    setBusy("上傳中，請勿關閉程式");
+    note("");
+    try {
+      for (const p of pending) {
+        setSending(p.id);
+        try {
+          const remote = await invoke<string>("upload_media", {
+            account,
+            id: p.id,
+          });
+          setRows((before) =>
+            before.map((row) => (row.id === p.id ? { ...row, remote } : row)),
+          );
+        } catch (e) {
+          setRows((before) =>
+            before.map((row) =>
+              row.id === p.id ? { ...row, error: String(e) } : row,
+            ),
+          );
+          note(
+            "已停止本批上傳。請先核對未確認的項目。下次只會送出仍標示「待上傳」的檔案。",
+          );
+          break;
+        }
+      }
+    } finally {
+      setSending(undefined);
+      running.current = false;
+      setBusy("");
+      setBatch(true);
+      finish();
+    }
+  }
+  if (!active) return null;
+  return (
+    <div className="upload-area" ref={area}>
+      <div className="upload-head">
+        <h2>上傳至 Flickr</h2>
+        <span>無相簿媒體</span>
+        <button
+          disabled={busy}
+          title="從本機選取一或多個照片與影片檔案"
+          onClick={() => staging.current()}
+        >
+          <FolderOpen size={16} />
+          開啟檔案
+        </button>
+        <button
+          disabled={busy || !rows.length}
+          title="只清除清單，保留本機及 Flickr 原檔"
+          onClick={() => remove(rows)}
+        >
+          清空清單
+        </button>
+      </div>
+      <div className={"upload-drop" + (rows.length ? " compact" : "")}>
+        <CloudUpload size={rows.length ? 24 : 54} strokeWidth={1.5} />
+        <strong>將照片或影片拖曳到這裡</strong>
+        {!rows.length && (
+          <span>也可以按「開啟檔案」多選，選好後再開始上傳。</span>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <div className="upload-files">
+          {rows.map((p) => (
+            <div
+              key={p.id}
+              className="upload-item"
+              data-media={p.video ? "video" : "photo"}
+            >
+              {p.video ? <Film size={18} /> : <Image size={18} />}
+              <span title={p.name}>{p.name}</span>
+              <small>{size(p.size)}</small>
+              <span
+                className={
+                  p.error ? "upload-error" : p.remote ? "upload-ok" : ""
+                }
+                title={p.remote ? "Flickr ID " + p.remote : undefined}
+              >
+                {p.remote
+                  ? "已上傳"
+                  : p.error
+                    ? "未確認"
+                    : sending === p.id
+                      ? "上傳中…"
+                      : "待上傳"}
+              </span>
+              <button
+                title={"從本機清單移出 " + p.name}
+                disabled={busy}
+                onClick={() => remove([p])}
+              >
+                <X size={15} />
+              </button>
+              {p.error && <small className="upload-error">{p.error}</small>}
+            </div>
+          ))}
+        </div>
+      )}
+      {message && (
+        <div role="alert" className="upload-error">
+          {message}
+        </div>
+      )}
+      {batch && (
+        <div className="upload-sync" role="status">
+          {syncError ||
+            (syncing
+              ? "正在同步並重建無相簿媒體索引…"
+              : "影片處理可能需要一些時間。")}
+          <button disabled={busy} title="返回圖庫查看無相簿媒體" onClick={open}>
+            查看無相簿媒體
+          </button>
+        </div>
+      )}
+      <div className="upload-bottom">
+        <div>
+          <strong aria-live="polite">
+            待上傳 {pending.length} 筆 ·{" "}
+            {size(pending.reduce((n, p) => n + p.size, 0))}　已上傳 {done} 筆
+            {failed ? "　未確認 " + failed + " 筆" : ""}
+          </strong>
+          <small>
+            <LockKeyhole size={13} />
+            僅自己可見 · 不加入相簿 ·
+            使用原檔，可能含定位資訊。上傳及同步會使用網路流量與 API 額度。
+          </small>
+        </div>
+        <button
+          disabled={busy || !pending.length}
+          title="依序上傳待上傳的檔案，完成後同步並重建索引"
+          onClick={start}
+        >
+          <CloudUpload size={18} />
+          {sending ? "上傳中…" : "開始上傳"}
+        </button>
+      </div>
+    </div>
+  );
+}

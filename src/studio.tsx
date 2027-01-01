@@ -14,6 +14,7 @@ import {
 } from "react";
 import { Compare, usePreview } from "./compare";
 import {
+  CloudUpload,
   Aperture,
   LayoutGrid,
   List,
@@ -287,6 +288,11 @@ type StudioProps<T extends Asset> = {
   footer: ReactNode;
   actions?: ReactNode;
   slideshow?: ReactNode;
+  upload?: {
+    active: boolean;
+    toggle: (value: boolean) => void;
+    panel: ReactNode;
+  };
   batchStrip?: (marks: ReactNode) => ReactNode;
   summary?: ReactNode;
   details?: (item: T, index: number) => ReactNode;
@@ -310,6 +316,7 @@ type StudioProps<T extends Asset> = {
 };
 export function Studio<T extends Asset>(p: StudioProps<T>) {
   const { items, page, selected, local, options, busy, ranked, library } = p;
+  const uploading = !!p.upload?.active;
   const only = !ranked && library.subset === "selected";
   const ordinal = (n: number) => p.ordinal?.(n) ?? n + 1;
   const pageSize = p.pageSize ?? DEFAULT_PAGE_SIZE;
@@ -578,6 +585,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         tips(true);
         return;
       }
+      if (uploading) {
+        if (!busy && key === "escape") p.upload?.toggle(false);
+        return;
+      }
       if (busy || e.altKey) return;
       const op = shortcut(key, e.ctrlKey, e.metaKey, e.shiftKey);
       if (op && p.onPhotoAction && selected.size) {
@@ -717,12 +728,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               <Tool
                 label={name}
                 disabled={
-                  !p.ready ||
+                  (uploading ? busy : !p.ready) ||
                   (m === "view" && !item) ||
                   (m === "compare" && (busy || items.length < 2))
                 }
-                active={mode === m}
-                click={() => (m === "compare" ? enterCompare() : change(m))}
+                active={!uploading && mode === m}
+                click={() => {
+                  p.upload?.toggle(false);
+                  if (m === "compare") enterCompare();
+                  else change(m);
+                }}
               >
                 {icon}
                 <span>
@@ -735,45 +750,65 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         : "單張"}
                 </span>
               </Tool>
-              {m === "view" && p.slideshow}
+              {m === "view" && !uploading && p.slideshow}
             </Fragment>
           ))}
+          {p.upload && (
+            <Tool
+              label="上傳"
+              disabled={busy}
+              active={uploading}
+              click={() => {
+                expand(false);
+                pop(null);
+                change("grid");
+                p.upload?.toggle(true);
+              }}
+            >
+              <CloudUpload size={17} className="upload-mode" />
+              <span>上傳</span>
+            </Tool>
+          )}
         </div>
         <div className="toolbar">
           {p.top}
-          <i className="sep" />
-          <Tool
-            label="顯示或隱藏資料夾"
-            active={showLeft}
-            click={() => {
-              expand(false);
-              left(trueWide || !side);
-            }}
-          >
-            <PanelLeft size={17} />
-          </Tool>
-          <Tool
-            label={
-              p.batchStrip ? "顯示或隱藏膠片批次作業區" : "顯示或隱藏膠卷列"
-            }
-            active={film && !trueWide}
-            click={() => {
-              expand(false);
-              reel(trueWide || !film);
-            }}
-          >
-            <Film size={16} />
-          </Tool>
-          <Tool
-            label="顯示或隱藏資訊面板"
-            active={showRight}
-            click={() => {
-              expand(false);
-              right(trueWide || !inspect);
-            }}
-          >
-            <PanelRight size={17} />
-          </Tool>
+          {!uploading && (
+            <>
+              <i className="sep" />
+              <Tool
+                label="顯示或隱藏資料夾"
+                active={showLeft}
+                click={() => {
+                  expand(false);
+                  left(trueWide || !side);
+                }}
+              >
+                <PanelLeft size={17} />
+              </Tool>
+              <Tool
+                label={
+                  p.batchStrip ? "顯示或隱藏膠片批次作業區" : "顯示或隱藏膠卷列"
+                }
+                active={film && !trueWide}
+                click={() => {
+                  expand(false);
+                  reel(trueWide || !film);
+                }}
+              >
+                <Film size={16} />
+              </Tool>
+              <Tool
+                label="顯示或隱藏資訊面板"
+                active={showRight}
+                click={() => {
+                  expand(false);
+                  right(trueWide || !inspect);
+                }}
+              >
+                <PanelRight size={17} />
+              </Tool>
+            </>
+          )}
           <Tool
             label={
               local ? "鍵盤快捷鍵與操作說明 (?)" : "HELP 使用說明 (? / F1)"
@@ -785,604 +820,631 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         </div>
       </header>
       <div className="panes">
-        {showLeft && <aside className="folders">{p.left}</aside>}
-        <main>
-          <div className="path">
-            <Images size={15} />
-            <span>{modeInfo}</span>
-            <ChevronRight size={13} />
-            <strong title={p.title}>{p.title}</strong>
-            {!p.hideCount && (
-              <small>
-                {items.length.toLocaleString()} {local ? "張" : "筆"}
-              </small>
-            )}
-            <div className="grow" />
-            {ranked ? (
-              <span className="badge">{p.info} · 評審排名</span>
-            ) : (
-              p.ready && (
-                <div className="subsets" role="group" aria-label="快速篩選">
-                  {(
-                    [
-                      "selected",
-                      "flagged",
-                      ...(local ? ["unscored" as const] : []),
-                    ] as const
-                  ).map((key) => {
-                    const Icon =
-                      key === "selected"
-                        ? CheckSquare2
-                        : key === "flagged"
-                          ? Flag
-                          : CircleDashed;
-                    const active = library.subset === key;
-                    const label =
-                      (active ? "取消篩選" : "只看") + subsetLabel[key];
-                    return (
-                      <button
-                        key={key}
-                        disabled={busy || (!active && !library.counts[key])}
-                        title={label}
-                        aria-label={label + " " + library.counts[key] + " 張"}
-                        aria-pressed={active}
-                        onClick={() => library.switchTo(key)}
-                      >
-                        <Icon size={13} />
-                        <span>{subsetLabel[key]}</span>
-                        {library.counts[key]}
-                      </button>
-                    );
-                  })}
-                </div>
-              )
-            )}
-          </div>
-          {p.notice}
-          {p.summary}
-          {p.ready && (
-            <div className="controls">
-              {only ? (
-                <>
-                  <b>只看已選</b>
-                  <span>點選可瀏覽，取消勾選即可移出</span>
-                  <div className="grow" />
-                  <button
-                    title="返回快速篩選前的範圍"
-                    disabled={busy}
-                    onClick={() => library.switchTo("all")}
-                  >
-                    返回原範圍
-                  </button>
-                </>
-              ) : !ranked ? (
-                <>
-                  <label className="find">
-                    <Search size={14} />
-                    <input
-                      disabled={busy}
-                      aria-label="搜尋相片檔名"
-                      placeholder={local ? "搜尋檔名" : "搜尋標題"}
-                      value={options.text}
-                      onChange={(e) => alter({ text: e.target.value })}
-                    />
-                    {options.text && (
-                      <Tool
-                        label="清除搜尋"
-                        disabled={busy}
-                        click={() => alter({ text: "" })}
-                      >
-                        <X size={12} />
-                      </Tool>
-                    )}
-                  </label>
-                  <select
-                    aria-label="排序方式"
-                    disabled={busy}
-                    value={options.order}
-                    onChange={(e) => alter({ order: e.target.value })}
-                  >
-                    <option value="natural">原始順序</option>
-                    <option value="name">名稱 A–Z</option>
-                    <option value="new">拍攝由新到舊</option>
-                    <option value="old">拍攝由舊到新</option>
-                    <option value="stars">星等由高到低</option>
-                    {local && <option value="size">檔案由大到小</option>}
-                  </select>
-                  <select
-                    aria-label="篩選手動星等"
-                    disabled={busy}
-                    value={options.min}
-                    onChange={(e) => alter({ min: Number(e.target.value) })}
-                  >
-                    <option value="0">全部星等</option>
-                    {[5, 4, 3, 2, 1].map((s) => (
-                      <option key={s} value={s}>
-                        {s + " ★ 以上"}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="grow" />
-                  <Tool
-                    label="全選篩選結果 (⌘/Ctrl+A)"
-                    disabled={!canSelect}
-                    click={chooseAll}
-                  >
-                    <CheckCheck size={16} />
-                  </Tool>
-                  <Tool
-                    label="反向選取 (⌘/Ctrl+I)"
-                    disabled={!canSelect}
-                    click={reverse}
-                  >
-                    <CheckSquare2 size={15} />
-                  </Tool>
-                  {!p.batchStrip && (
-                    <Tool
-                      label="清除選取 (Esc)"
-                      disabled={!canSelect || !selected.size}
-                      click={clear}
-                    >
-                      <SquareDashed size={15} />
-                    </Tool>
-                  )}
-                </>
-              ) : (
-                p.resultControls
-              )}
-            </div>
-          )}
-          {!p.ready ? (
-            p.empty
-          ) : !items.length && p.pending ? (
-            <div className="empty" role="status">
-              正在整理照片…
-            </div>
-          ) : !items.length ? (
-            <div className="empty">
-              <Search size={32} />
-              <strong>沒有符合條件的項目</strong>
-              {ranked ? (
-                <button
-                  title="取消篩選並查看所有評審結果"
-                  disabled={busy}
-                  onClick={p.clearResults}
-                >
-                  顯示全部評審結果
-                </button>
-              ) : library.subset !== "all" ? (
-                <button
-                  title="返回快速篩選前的瀏覽範圍"
-                  disabled={busy}
-                  onClick={() => library.switchTo("all")}
-                >
-                  取消快速篩選
-                </button>
-              ) : (
-                <button
-                  title="取消標題及星等篩選"
-                  disabled={busy}
-                  onClick={() => alter({ text: "", min: 0 })}
-                >
-                  清除搜尋與星等條件
-                </button>
-              )}
-            </div>
-          ) : comparing && fixed ? (
-            <Compare
-              a={{
-                asset: fixed,
-                src: referencePreview,
-                position: ordinal(reference) - 1,
-                marked: selected.has(fixed.id),
-                stars: options.stars[fixed.id] || 0,
-                rank: p.rank?.(reference),
-              }}
-              b={{
-                asset: item,
-                src: picture,
-                position: ordinal(index) - 1,
-                marked: active,
-                stars: options.stars[item.id] || 0,
-                rank: p.rank?.(index),
-              }}
-              zoom={zoom}
-              reset={() => magnify(1)}
-              swap={swap}
-              back={destination(-1) !== index}
-              forward={destination(1) !== index}
-              move={(step) => navigate(destination(step))}
-              disabled={busy}
-              context={
-                p.onPhotoAction
-                  ? (e, left) => context(e, left ? reference : index)
-                  : undefined
-              }
-              choose={
-                ranked
-                  ? undefined
-                  : (left) =>
-                      setSelected(
-                        keepOne(
-                          selected,
-                          left ? fixed.id : item.id,
-                          left ? item.id : fixed.id,
-                        ),
-                      )
-              }
-            />
-          ) : reviewing ? (
-            <div
-              className={active ? "viewer picked" : "viewer"}
-              data-media={item.video ? "video" : "photo"}
-              onDoubleClick={open}
-              onContextMenu={(e) => context(e, index)}
-            >
-              <div className="pan">
-                <div
-                  style={{ width: zoom * 100 + "%", height: zoom * 100 + "%" }}
-                >
-                  <Thumb src={picture} name={label} />
-                </div>
-              </div>
-              <button
-                title="瀏覽上一張照片"
-                className="prev"
-                disabled={index === 0 || busy}
-                aria-label="上一張"
-                onClick={() => navigate(destination(-1))}
-              >
-                <ChevronLeft size={24} />
-              </button>
-              <button
-                title="瀏覽下一張照片"
-                className="next"
-                disabled={index === items.length - 1 || busy}
-                aria-label="下一張"
-                onClick={() => navigate(destination(1))}
-              >
-                <ChevronRight size={24} />
-              </button>
-              <div className="viewerlabel">
-                <span>
-                  {ranked
-                    ? "#" + ordinal(index)
-                    : index + 1 + " / " + items.length}
-                </span>
-                <b>{label}</b>
-                {!ranked && (
-                  <button
-                    title="切換目前照片的選取狀態（空白鍵）"
-                    disabled={busy}
-                    onClick={() => pick(index, true)}
-                    className={active ? "mark" : ""}
-                  >
-                    {active ? <Check size={14} /> : <SquareDashed size={14} />}
-                    {active ? "已選取" : "選取"}
-                  </button>
+        {p.upload?.panel}
+        {!uploading && (
+          <>
+            {showLeft && <aside className="folders">{p.left}</aside>}
+            <main>
+              <div className="path">
+                <Images size={15} />
+                <span>{modeInfo}</span>
+                <ChevronRight size={13} />
+                <strong title={p.title}>{p.title}</strong>
+                {!p.hideCount && (
+                  <small>
+                    {items.length.toLocaleString()} {local ? "張" : "筆"}
+                  </small>
+                )}
+                <div className="grow" />
+                {ranked ? (
+                  <span className="badge">{p.info} · 評審排名</span>
+                ) : (
+                  p.ready && (
+                    <div className="subsets" role="group" aria-label="快速篩選">
+                      {(
+                        [
+                          "selected",
+                          "flagged",
+                          ...(local ? ["unscored" as const] : []),
+                        ] as const
+                      ).map((key) => {
+                        const Icon =
+                          key === "selected"
+                            ? CheckSquare2
+                            : key === "flagged"
+                              ? Flag
+                              : CircleDashed;
+                        const active = library.subset === key;
+                        const label =
+                          (active ? "取消篩選" : "只看") + subsetLabel[key];
+                        return (
+                          <button
+                            key={key}
+                            disabled={busy || (!active && !library.counts[key])}
+                            title={label}
+                            aria-label={
+                              label + " " + library.counts[key] + " 張"
+                            }
+                            aria-pressed={active}
+                            onClick={() => library.switchTo(key)}
+                          >
+                            <Icon size={13} />
+                            <span>{subsetLabel[key]}</span>
+                            {library.counts[key]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
                 )}
               </div>
-            </div>
-          ) : (
-            <div
-              className="scroller"
-              ref={scroller}
-              key={page + ":" + mode + ":" + p.scope}
-            >
-              {mode === "list" && (
-                <div className="listhead">
-                  <span></span>
-                  <span>檔名 / 標題</span>
-                  <span>拍攝時間</span>
-                  <span>{ranked ? "分數" : local ? "大小" : "星等"}</span>
-                </div>
-              )}
-              <div className={"grid " + mode} ref={grid}>
-                {visible.map((it, k) => {
-                  const n = start + k,
-                    checked = !ranked && selected.has(it.id),
-                    name = it.title || "未命名",
-                    src = p.image(it),
-                    rating = options.stars[it.id] || 0;
-                  return (
-                    <article
-                      key={it.id}
-                      data-media={it.video ? "video" : "photo"}
-                      className={
-                        (checked ? "picked " : "") +
-                        (n === index ? "focus" : "")
-                      }
-                      aria-label={name}
-                      onClick={(e) => click(n, e)}
-                      onDoubleClick={() => {
-                        if (busy) return;
-                        if (it.video && p.openDetails) p.openDetails(it, n);
-                        else change("view");
-                      }}
-                      onContextMenu={(e) => context(e, n)}
-                    >
-                      <button
-                        title={
-                          name +
-                          (it.video
-                            ? " · 雙擊在 Flickr 播放影片"
-                            : " · 雙擊看單張，右鍵開啟操作選單")
-                        }
-                        className="photo"
-                        aria-label={it.video ? "影片 · " + name : name}
-                        aria-pressed={checked}
-                        disabled={busy}
-                        onFocus={() => {
-                          if (
-                            !busy &&
-                            n !== index &&
-                            document.activeElement?.matches(":focus-visible")
-                          )
-                            navigate(n);
-                        }}
-                      >
-                        {!local &&
-                        mode === "grid" &&
-                        src?.startsWith("https://") ? (
-                          <NearViewport selector=".scroller">
-                            <Thumb src={src} name={name} />
-                          </NearViewport>
-                        ) : (
-                          <Thumb src={src} name={name} />
-                        )}
-                        {it.video && (
-                          <span className="video-label">▶ 影片</span>
-                        )}
-                      </button>
-                      {mode === "grid" && (
-                        <span className="serial">
-                          {String(ordinal(n)).padStart(2, "0")}
-                        </span>
-                      )}
-                      {!ranked && (
-                        <button
-                          title={
-                            checked
-                              ? "取消選取，保留原檔"
-                              : "將這個項目加入選取"
-                          }
-                          className="tick"
-                          disabled={busy}
-                          aria-label={
-                            (checked ? "取消選取 " : "加入選取 ") + name
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            pick(n, true, e.shiftKey);
-                          }}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                        >
-                          {checked && <Check size={12} strokeWidth={3} />}
-                        </button>
-                      )}
-                      {p.batchStrip ? (
-                        library.flags.has(it.id) && (
-                          <span
-                            className="review-flag marked"
-                            role="img"
-                            aria-label="待複核"
-                          >
-                            <Flag size={12} fill="currentColor" />
-                          </span>
-                        )
-                      ) : (
-                        <button
-                          className={
-                            "review-flag" +
-                            (library.flags.has(it.id) ? " marked" : "")
-                          }
-                          title={
-                            (library.flags.has(it.id)
-                              ? "取消待複核"
-                              : "標為待複核") + " (P)"
-                          }
-                          aria-label={
-                            (library.flags.has(it.id)
-                              ? "取消待複核 "
-                              : "標為待複核 ") + name
-                          }
-                          aria-pressed={library.flags.has(it.id)}
-                          disabled={busy}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            flag(it.id);
-                          }}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                        >
-                          <Flag
-                            size={12}
-                            fill={
-                              library.flags.has(it.id) ? "currentColor" : "none"
-                            }
-                          />
-                        </button>
-                      )}
-                      <div className="caption">
-                        <b title={name}>
-                          {ranked && mode === "list"
-                            ? "#" + ordinal(n) + "　"
-                            : ""}
-                          {p.caption?.(n) || name}
-                        </b>
-                        {mode === "grid" &&
-                          (ranked ? (
-                            <span className="result">{p.rank?.(n)}</span>
-                          ) : rating > 0 ? (
-                            <span className="gold">{"★".repeat(rating)}</span>
-                          ) : null)}
-                      </div>
-                      {mode === "list" && (
-                        <>
-                          <span>
-                            {it.date || "—"}
-                            {it.fallback ? " *" : ""}
-                          </span>
-                          <span
-                            className={ranked ? "result" : local ? "" : "gold"}
-                          >
-                            {ranked
-                              ? p.rank?.(n)
-                              : local
-                                ? sizes(it.size)
-                                : "★".repeat(rating) || "—"}
-                          </span>
-                        </>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          {p.ready && (
-            <div className="rack">
-              <Pages
-                page={page}
-                pageSize={pageSize}
-                count={items.length}
-                go={(v) => navigate((v - 1) * pageSize)}
-              />
-              <span className="counter">
-                {item
-                  ? (index + 1).toLocaleString() +
-                    " / " +
-                    items.length.toLocaleString()
-                  : ""}
-              </span>
-              <div className="grow" />
-              {reviewing ? (
-                <>
-                  <Tool
-                    label="縮小"
-                    disabled={zoom <= 1}
-                    click={() => magnify(zoom - 0.5)}
-                  >
-                    <ZoomOut size={15} />
-                  </Tool>
-                  <button
-                    title="將預覽縮放重設為符合視窗"
-                    className="plain"
-                    onClick={() => magnify(1)}
-                  >
-                    {zoom === 1 ? "符合視窗" : zoom + "×"}
-                  </button>
-                  <Tool
-                    label="放大縮圖"
-                    disabled={zoom >= 4}
-                    click={() => magnify(zoom + 0.5)}
-                  >
-                    <ZoomIn size={15} />
-                  </Tool>
-                </>
-              ) : mode === "grid" ? (
-                <>
-                  <LayoutGrid size={12} />
-                  <input
-                    aria-label="縮圖大小"
-                    type="range"
-                    value={width}
-                    min={105}
-                    max={310}
-                    step={1}
-                    onChange={(e) => resize(Number(e.target.value))}
-                  />
-                  <LayoutGrid size={17} />
-                </>
-              ) : null}
-              <Tool
-                label={trueWide ? "離開專注檢視 (F)" : "專注檢視 (F)"}
-                disabled={!item}
-                click={() => {
-                  if (!reviewing) change("view");
-                  expand(!trueWide);
-                }}
-              >
-                {trueWide ? <Minimize size={16} /> : <Expand size={16} />}
-              </Tool>
-            </div>
-          )}
-          {!trueWide && p.actions}
-        </main>
-        {showRight && (
-          <aside className="inspector">
-            <details
-              open={previewOpen}
-              onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
-              className="fold"
-            >
-              <summary>相片預覽</summary>
-              {previewOpen && (
-                <div className="inside photo-preview">
-                  {item ? (
+              {p.notice}
+              {p.summary}
+              {p.ready && (
+                <div className="controls">
+                  {only ? (
                     <>
+                      <b>只看已選</b>
+                      <span>點選可瀏覽，取消勾選即可移出</span>
+                      <div className="grow" />
                       <button
-                        className={active ? "navigator picked" : "navigator"}
-                        data-media={item.video ? "video" : "photo"}
-                        title={
-                          item.video ? "在 Flickr 播放影片" : "切換單張檢視"
-                        }
-                        onClick={open}
+                        title="返回快速篩選前的範圍"
+                        disabled={busy}
+                        onClick={() => library.switchTo("all")}
                       >
-                        <Thumb src={thumb} name={label} />
-                        {item.video && (
-                          <span className="video-label">▶ 在 Flickr 播放</span>
-                        )}
+                        返回原範圍
                       </button>
-                      {local && thumb && <Histogram src={thumb} />}
-                      <div className="filename" title={label}>
-                        {label}
-                      </div>
-                      <dl>
-                        {item.album && (local || !p.memberships) && (
-                          <>
-                            <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
-                            <dd>{item.album}</dd>
-                          </>
+                    </>
+                  ) : !ranked ? (
+                    <>
+                      <label className="find">
+                        <Search size={14} />
+                        <input
+                          disabled={busy}
+                          aria-label="搜尋相片檔名"
+                          placeholder={local ? "搜尋檔名" : "搜尋標題"}
+                          value={options.text}
+                          onChange={(e) => alter({ text: e.target.value })}
+                        />
+                        {options.text && (
+                          <Tool
+                            label="清除搜尋"
+                            disabled={busy}
+                            click={() => alter({ text: "" })}
+                          >
+                            <X size={12} />
+                          </Tool>
                         )}
-                        <dt>{item.fallback ? "修改時間" : "拍攝時間"}</dt>
-                        <dd>{d || "—"}</dd>
-                        {item.size != null && (
-                          <>
-                            <dt>檔案大小</dt>
-                            <dd>{sizes(item.size)}</dd>
-                          </>
-                        )}
-                        {item.uploaded && (
-                          <>
-                            <dt>上傳時間</dt>
-                            <dd>{item.uploaded}</dd>
-                          </>
-                        )}
-                        {!local && (
-                          <>
-                            <dt>Flickr ID</dt>
-                            <dd>{item.id}</dd>
-                          </>
-                        )}
-                      </dl>
-                      {p.memberships?.(item)}
-                      {!p.batchStrip && marks}
-                      {p.details?.(item, index)}
+                      </label>
+                      <select
+                        aria-label="排序方式"
+                        disabled={busy}
+                        value={options.order}
+                        onChange={(e) => alter({ order: e.target.value })}
+                      >
+                        <option value="natural">原始順序</option>
+                        <option value="name">名稱 A–Z</option>
+                        <option value="new">拍攝由新到舊</option>
+                        <option value="old">拍攝由舊到新</option>
+                        <option value="stars">星等由高到低</option>
+                        {local && <option value="size">檔案由大到小</option>}
+                      </select>
+                      <select
+                        aria-label="篩選手動星等"
+                        disabled={busy}
+                        value={options.min}
+                        onChange={(e) => alter({ min: Number(e.target.value) })}
+                      >
+                        <option value="0">全部星等</option>
+                        {[5, 4, 3, 2, 1].map((s) => (
+                          <option key={s} value={s}>
+                            {s + " ★ 以上"}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="grow" />
+                      <Tool
+                        label="全選篩選結果 (⌘/Ctrl+A)"
+                        disabled={!canSelect}
+                        click={chooseAll}
+                      >
+                        <CheckCheck size={16} />
+                      </Tool>
+                      <Tool
+                        label="反向選取 (⌘/Ctrl+I)"
+                        disabled={!canSelect}
+                        click={reverse}
+                      >
+                        <CheckSquare2 size={15} />
+                      </Tool>
+                      {!p.batchStrip && (
+                        <Tool
+                          label="清除選取 (Esc)"
+                          disabled={!canSelect || !selected.size}
+                          click={clear}
+                        >
+                          <SquareDashed size={15} />
+                        </Tool>
+                      )}
                     </>
                   ) : (
-                    <div className="vacant">
-                      <Picture size={26} strokeWidth={1.35} />
-                      <span>選取項目後預覽</span>
-                    </div>
+                    p.resultControls
                   )}
                 </div>
               )}
-            </details>
-            {p.right}
-          </aside>
+              {!p.ready ? (
+                p.empty
+              ) : !items.length && p.pending ? (
+                <div className="empty" role="status">
+                  正在整理照片…
+                </div>
+              ) : !items.length ? (
+                <div className="empty">
+                  <Search size={32} />
+                  <strong>沒有符合條件的項目</strong>
+                  {ranked ? (
+                    <button
+                      title="取消篩選並查看所有評審結果"
+                      disabled={busy}
+                      onClick={p.clearResults}
+                    >
+                      顯示全部評審結果
+                    </button>
+                  ) : library.subset !== "all" ? (
+                    <button
+                      title="返回快速篩選前的瀏覽範圍"
+                      disabled={busy}
+                      onClick={() => library.switchTo("all")}
+                    >
+                      取消快速篩選
+                    </button>
+                  ) : (
+                    <button
+                      title="取消標題及星等篩選"
+                      disabled={busy}
+                      onClick={() => alter({ text: "", min: 0 })}
+                    >
+                      清除搜尋與星等條件
+                    </button>
+                  )}
+                </div>
+              ) : comparing && fixed ? (
+                <Compare
+                  a={{
+                    asset: fixed,
+                    src: referencePreview,
+                    position: ordinal(reference) - 1,
+                    marked: selected.has(fixed.id),
+                    stars: options.stars[fixed.id] || 0,
+                    rank: p.rank?.(reference),
+                  }}
+                  b={{
+                    asset: item,
+                    src: picture,
+                    position: ordinal(index) - 1,
+                    marked: active,
+                    stars: options.stars[item.id] || 0,
+                    rank: p.rank?.(index),
+                  }}
+                  zoom={zoom}
+                  reset={() => magnify(1)}
+                  swap={swap}
+                  back={destination(-1) !== index}
+                  forward={destination(1) !== index}
+                  move={(step) => navigate(destination(step))}
+                  disabled={busy}
+                  context={
+                    p.onPhotoAction
+                      ? (e, left) => context(e, left ? reference : index)
+                      : undefined
+                  }
+                  choose={
+                    ranked
+                      ? undefined
+                      : (left) =>
+                          setSelected(
+                            keepOne(
+                              selected,
+                              left ? fixed.id : item.id,
+                              left ? item.id : fixed.id,
+                            ),
+                          )
+                  }
+                />
+              ) : reviewing ? (
+                <div
+                  className={active ? "viewer picked" : "viewer"}
+                  data-media={item.video ? "video" : "photo"}
+                  onDoubleClick={open}
+                  onContextMenu={(e) => context(e, index)}
+                >
+                  <div className="pan">
+                    <div
+                      style={{
+                        width: zoom * 100 + "%",
+                        height: zoom * 100 + "%",
+                      }}
+                    >
+                      <Thumb src={picture} name={label} />
+                    </div>
+                  </div>
+                  <button
+                    title="瀏覽上一張照片"
+                    className="prev"
+                    disabled={index === 0 || busy}
+                    aria-label="上一張"
+                    onClick={() => navigate(destination(-1))}
+                  >
+                    <ChevronLeft size={24} />
+                  </button>
+                  <button
+                    title="瀏覽下一張照片"
+                    className="next"
+                    disabled={index === items.length - 1 || busy}
+                    aria-label="下一張"
+                    onClick={() => navigate(destination(1))}
+                  >
+                    <ChevronRight size={24} />
+                  </button>
+                  <div className="viewerlabel">
+                    <span>
+                      {ranked
+                        ? "#" + ordinal(index)
+                        : index + 1 + " / " + items.length}
+                    </span>
+                    <b>{label}</b>
+                    {!ranked && (
+                      <button
+                        title="切換目前照片的選取狀態（空白鍵）"
+                        disabled={busy}
+                        onClick={() => pick(index, true)}
+                        className={active ? "mark" : ""}
+                      >
+                        {active ? (
+                          <Check size={14} />
+                        ) : (
+                          <SquareDashed size={14} />
+                        )}
+                        {active ? "已選取" : "選取"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="scroller"
+                  ref={scroller}
+                  key={page + ":" + mode + ":" + p.scope}
+                >
+                  {mode === "list" && (
+                    <div className="listhead">
+                      <span></span>
+                      <span>檔名 / 標題</span>
+                      <span>拍攝時間</span>
+                      <span>{ranked ? "分數" : local ? "大小" : "星等"}</span>
+                    </div>
+                  )}
+                  <div className={"grid " + mode} ref={grid}>
+                    {visible.map((it, k) => {
+                      const n = start + k,
+                        checked = !ranked && selected.has(it.id),
+                        name = it.title || "未命名",
+                        src = p.image(it),
+                        rating = options.stars[it.id] || 0;
+                      return (
+                        <article
+                          key={it.id}
+                          data-media={it.video ? "video" : "photo"}
+                          className={
+                            (checked ? "picked " : "") +
+                            (n === index ? "focus" : "")
+                          }
+                          aria-label={name}
+                          onClick={(e) => click(n, e)}
+                          onDoubleClick={() => {
+                            if (busy) return;
+                            if (it.video && p.openDetails) p.openDetails(it, n);
+                            else change("view");
+                          }}
+                          onContextMenu={(e) => context(e, n)}
+                        >
+                          <button
+                            title={
+                              name +
+                              (it.video
+                                ? " · 雙擊在 Flickr 播放影片"
+                                : " · 雙擊看單張，右鍵開啟操作選單")
+                            }
+                            className="photo"
+                            aria-label={it.video ? "影片 · " + name : name}
+                            aria-pressed={checked}
+                            disabled={busy}
+                            onFocus={() => {
+                              if (
+                                !busy &&
+                                n !== index &&
+                                document.activeElement?.matches(
+                                  ":focus-visible",
+                                )
+                              )
+                                navigate(n);
+                            }}
+                          >
+                            {!local &&
+                            mode === "grid" &&
+                            src?.startsWith("https://") ? (
+                              <NearViewport selector=".scroller">
+                                <Thumb src={src} name={name} />
+                              </NearViewport>
+                            ) : (
+                              <Thumb src={src} name={name} />
+                            )}
+                            {it.video && (
+                              <span className="video-label">▶ 影片</span>
+                            )}
+                          </button>
+                          {mode === "grid" && (
+                            <span className="serial">
+                              {String(ordinal(n)).padStart(2, "0")}
+                            </span>
+                          )}
+                          {!ranked && (
+                            <button
+                              title={
+                                checked
+                                  ? "取消選取，保留原檔"
+                                  : "將這個項目加入選取"
+                              }
+                              className="tick"
+                              disabled={busy}
+                              aria-label={
+                                (checked ? "取消選取 " : "加入選取 ") + name
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pick(n, true, e.shiftKey);
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              {checked && <Check size={12} strokeWidth={3} />}
+                            </button>
+                          )}
+                          {p.batchStrip ? (
+                            library.flags.has(it.id) && (
+                              <span
+                                className="review-flag marked"
+                                role="img"
+                                aria-label="待複核"
+                              >
+                                <Flag size={12} fill="currentColor" />
+                              </span>
+                            )
+                          ) : (
+                            <button
+                              className={
+                                "review-flag" +
+                                (library.flags.has(it.id) ? " marked" : "")
+                              }
+                              title={
+                                (library.flags.has(it.id)
+                                  ? "取消待複核"
+                                  : "標為待複核") + " (P)"
+                              }
+                              aria-label={
+                                (library.flags.has(it.id)
+                                  ? "取消待複核 "
+                                  : "標為待複核 ") + name
+                              }
+                              aria-pressed={library.flags.has(it.id)}
+                              disabled={busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                flag(it.id);
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              <Flag
+                                size={12}
+                                fill={
+                                  library.flags.has(it.id)
+                                    ? "currentColor"
+                                    : "none"
+                                }
+                              />
+                            </button>
+                          )}
+                          <div className="caption">
+                            <b title={name}>
+                              {ranked && mode === "list"
+                                ? "#" + ordinal(n) + "　"
+                                : ""}
+                              {p.caption?.(n) || name}
+                            </b>
+                            {mode === "grid" &&
+                              (ranked ? (
+                                <span className="result">{p.rank?.(n)}</span>
+                              ) : rating > 0 ? (
+                                <span className="gold">
+                                  {"★".repeat(rating)}
+                                </span>
+                              ) : null)}
+                          </div>
+                          {mode === "list" && (
+                            <>
+                              <span>
+                                {it.date || "—"}
+                                {it.fallback ? " *" : ""}
+                              </span>
+                              <span
+                                className={
+                                  ranked ? "result" : local ? "" : "gold"
+                                }
+                              >
+                                {ranked
+                                  ? p.rank?.(n)
+                                  : local
+                                    ? sizes(it.size)
+                                    : "★".repeat(rating) || "—"}
+                              </span>
+                            </>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {p.ready && (
+                <div className="rack">
+                  <Pages
+                    page={page}
+                    pageSize={pageSize}
+                    count={items.length}
+                    go={(v) => navigate((v - 1) * pageSize)}
+                  />
+                  <span className="counter">
+                    {item
+                      ? (index + 1).toLocaleString() +
+                        " / " +
+                        items.length.toLocaleString()
+                      : ""}
+                  </span>
+                  <div className="grow" />
+                  {reviewing ? (
+                    <>
+                      <Tool
+                        label="縮小"
+                        disabled={zoom <= 1}
+                        click={() => magnify(zoom - 0.5)}
+                      >
+                        <ZoomOut size={15} />
+                      </Tool>
+                      <button
+                        title="將預覽縮放重設為符合視窗"
+                        className="plain"
+                        onClick={() => magnify(1)}
+                      >
+                        {zoom === 1 ? "符合視窗" : zoom + "×"}
+                      </button>
+                      <Tool
+                        label="放大縮圖"
+                        disabled={zoom >= 4}
+                        click={() => magnify(zoom + 0.5)}
+                      >
+                        <ZoomIn size={15} />
+                      </Tool>
+                    </>
+                  ) : mode === "grid" ? (
+                    <>
+                      <LayoutGrid size={12} />
+                      <input
+                        aria-label="縮圖大小"
+                        type="range"
+                        value={width}
+                        min={105}
+                        max={310}
+                        step={1}
+                        onChange={(e) => resize(Number(e.target.value))}
+                      />
+                      <LayoutGrid size={17} />
+                    </>
+                  ) : null}
+                  <Tool
+                    label={trueWide ? "離開專注檢視 (F)" : "專注檢視 (F)"}
+                    disabled={!item}
+                    click={() => {
+                      if (!reviewing) change("view");
+                      expand(!trueWide);
+                    }}
+                  >
+                    {trueWide ? <Minimize size={16} /> : <Expand size={16} />}
+                  </Tool>
+                </div>
+              )}
+              {!trueWide && p.actions}
+            </main>
+            {showRight && (
+              <aside className="inspector">
+                <details
+                  open={previewOpen}
+                  onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
+                  className="fold"
+                >
+                  <summary>相片預覽</summary>
+                  {previewOpen && (
+                    <div className="inside photo-preview">
+                      {item ? (
+                        <>
+                          <button
+                            className={
+                              active ? "navigator picked" : "navigator"
+                            }
+                            data-media={item.video ? "video" : "photo"}
+                            title={
+                              item.video ? "在 Flickr 播放影片" : "切換單張檢視"
+                            }
+                            onClick={open}
+                          >
+                            <Thumb src={thumb} name={label} />
+                            {item.video && (
+                              <span className="video-label">
+                                ▶ 在 Flickr 播放
+                              </span>
+                            )}
+                          </button>
+                          {local && thumb && <Histogram src={thumb} />}
+                          <div className="filename" title={label}>
+                            {label}
+                          </div>
+                          <dl>
+                            {item.album && (local || !p.memberships) && (
+                              <>
+                                <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
+                                <dd>{item.album}</dd>
+                              </>
+                            )}
+                            <dt>{item.fallback ? "修改時間" : "拍攝時間"}</dt>
+                            <dd>{d || "—"}</dd>
+                            {item.size != null && (
+                              <>
+                                <dt>檔案大小</dt>
+                                <dd>{sizes(item.size)}</dd>
+                              </>
+                            )}
+                            {item.uploaded && (
+                              <>
+                                <dt>上傳時間</dt>
+                                <dd>{item.uploaded}</dd>
+                              </>
+                            )}
+                            {!local && (
+                              <>
+                                <dt>Flickr ID</dt>
+                                <dd>{item.id}</dd>
+                              </>
+                            )}
+                          </dl>
+                          {p.memberships?.(item)}
+                          {!p.batchStrip && marks}
+                          {p.details?.(item, index)}
+                        </>
+                      ) : (
+                        <div className="vacant">
+                          <Picture size={26} strokeWidth={1.35} />
+                          <span>選取項目後預覽</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </details>
+                {p.right}
+              </aside>
+            )}
+          </>
         )}
       </div>
-      {film &&
+      {!uploading &&
+        film &&
         !trueWide &&
         (p.batchStrip?.(marks) ??
           (item && (

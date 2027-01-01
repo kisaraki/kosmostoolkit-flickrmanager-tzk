@@ -1,6 +1,6 @@
 [package]
 name="album-index"
-version="0.11.3"
+version="0.12.0"
 edition="2021"
 [build-dependencies]
 tauri-build.workspace=true
@@ -10,6 +10,7 @@ serde.workspace=true
 serde_json.workspace=true
 flickr-core={path="../flickr-core"}
 open="5"
+tauri-plugin-dialog="2"
 tauri-plugin-updater = "2"
 
 [dev-dependencies]

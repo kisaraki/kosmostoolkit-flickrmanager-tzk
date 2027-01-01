@@ -141,6 +141,7 @@ export class LibraryIndex {
   private days = new Set<string>();
   private pendingCatalog = new Map<string, CatalogChange>();
   private overlays = new Map<string, Photo | null>();
+  private uploadHead = false;
   private synced = 0;
   private changedAt = 0;
   private lastWrite = 0;
@@ -160,6 +161,7 @@ export class LibraryIndex {
     this.probe = undefined;
     this.partial = this.probeQueued = false;
     this.cache.clear();
+    this.uploadHead = false;
     this.virtualHead = undefined;
     this.current = emptyFrame();
     this.albums = [];
@@ -267,6 +269,13 @@ export class LibraryIndex {
       for (const p of view.photos) ids.add(p.id);
     for (const p of this.current.photos) ids.add(p.id);
     return [...ids];
+  }
+  afterUpload() {
+    this.cache.delete("");
+    this.cache.delete(unfiled);
+    this.virtualHead = undefined;
+    this.uploadHead = true;
+    this.open(unfiled);
   }
   open(src: string) {
     this.cancel();
@@ -871,6 +880,11 @@ export class LibraryIndex {
       let restart = true;
       const byId = new Map(this.albums.map((a) => [a.id, a]));
       const account = this.cache.get("")?.view;
+      if (this.uploadHead) {
+        checkedHead = await read<Head>("index_head");
+        valid();
+        this.uploadHead = false;
+      }
       const baseline: Head | undefined =
         checkedHead ??
         (account
