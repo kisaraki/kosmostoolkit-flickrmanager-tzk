@@ -196,6 +196,8 @@ export function UploadPane({
         report,
       );
       if (ok && !failed) askClear("complete");
+    } catch (e) {
+      note("上傳工作中斷，請先到 Flickr 核對已送出的檔案。" + String(e));
     } finally {
       report([]);
       running.current = false;

@@ -4,7 +4,7 @@ use reqwest::blocking::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{io::Read, time::Duration};
+use std::time::Duration;
 
 pub(crate) const MAX_FILE: u64 = 200 * 1024 * 1024;
 const REPLACE: &str = "https://up.flickr.com/services/replace/";
@@ -256,43 +256,17 @@ impl Api {
         self.original_download(id)?.save(file)
     }
     pub fn original_download(&mut self, id: &str) -> Result<OriginalDownload> {
-        Ok(OriginalDownload {
-            url: self.original_source(id)?,
-            http: self.http.clone(),
-        })
+        self.prepare_download(id, false, "original", "native")
+            .map(OriginalDownload)
     }
 }
 
 // Only a signed getSizes response can create a download. The transfer can
 // then run outside the library lock without copying any OAuth credentials.
-pub struct OriginalDownload {
-    url: url::Url,
-    http: reqwest::blocking::Client,
-}
+pub struct OriginalDownload(crate::download::Download);
 impl OriginalDownload {
     pub fn save(self, file: &mut std::fs::File) -> Result<()> {
-        let response = self
-            .http
-            .get(self.url)
-            .timeout(Duration::from_secs(150))
-            .send()
-            .map_err(|_| "原檔下載失敗或逾時。")?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "原檔下載失敗，HTTP {}。",
-                response.status().as_u16()
-            ));
-        }
-        let length = response.content_length();
-        if length.is_some_and(|n| n > MAX_FILE) {
-            return Err("原檔超過 200 MiB。".into());
-        }
-        let n = std::io::copy(&mut response.take(MAX_FILE + 1), file)
-            .map_err(|_| "無法完整儲存原檔。")?;
-        if n == 0 || n > MAX_FILE || length.is_some_and(|v| v != n) {
-            return Err("原檔大小異常或下載不完整。".into());
-        }
-        Ok(())
+        self.0.fetch(file)
     }
 }
 

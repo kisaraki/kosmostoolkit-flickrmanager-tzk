@@ -1,4 +1,5 @@
 //! User exports always use a fresh signed getSizes response. Cache only exact originals.
+mod validate;
 use crate::{check_id, num, slides::CachedSlide, Api, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::Value;
@@ -16,6 +17,8 @@ pub struct Download {
     url: Url,
     name: String,
     crop: Option<(u32, u32)>,
+    source_size: (u32, u32),
+    source_ext: String,
     video: bool,
     original: bool,
 }
@@ -125,8 +128,11 @@ fn choose(
             _ => return Err("不支援此圖片格式。".into()),
         }
     };
+    let source_ext = ext.to_owned();
+    let source_size = dimensions(s).ok_or("Flickr 未提供可核對的媒體尺寸，已略過。")?;
     let mut crop = None;
-    let dim = if let Some((mut w, mut h)) = dimensions(s) {
+    let dim = {
+        let (mut w, mut h) = source_size;
         if !video && aspect != "native" {
             if original || size.starts_with("sq") {
                 return Err("原圖及方形縮圖不能再裁切。".into());
@@ -148,8 +154,6 @@ fn choose(
             ext = "jpg";
         }
         format!("{w}x{h}_{}", ratio(w, h))
-    } else {
-        return Err("Flickr 未提供可核對的媒體尺寸，已略過。".into());
     };
     let version = Sha256::digest(url.path().as_bytes());
     let kind = if video {
@@ -168,6 +172,8 @@ fn choose(
     Ok(Download {
         url,
         name,
+        source_size,
+        source_ext,
         video,
         original,
         http,
@@ -190,9 +196,9 @@ impl Api {
 fn disk(e: io::Error) -> String {
     format!("無法讀寫下載檔案，請檢查權限及剩餘空間。{e}")
 }
-fn digest(path: &Path) -> Result<String> {
+fn digest(file: &mut File) -> Result<String> {
     let mut hash = Sha256::new();
-    let mut file = File::open(path).map_err(disk)?;
+    file.rewind().map_err(disk)?;
     let mut buffer = [0; 65536];
     loop {
         let n = file.read(&mut buffer).map_err(disk)?;
@@ -203,26 +209,25 @@ fn digest(path: &Path) -> Result<String> {
     }
     Ok(URL_SAFE_NO_PAD.encode(hash.finalize()))
 }
-fn duplicate(path: &Path, receipt: &Path) -> Result<bool> {
+fn duplicate(path: &Path, receipt: &Path) -> Result<Option<File>> {
     match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(disk(e)),
         Ok(meta) => {
-            if meta.is_file()
-                && meta.len() > 0
-                && fs::read_to_string(receipt)
-                    .ok()
-                    .is_some_and(|h| digest(path).ok().as_ref() == Some(&h))
-            {
-                Ok(true)
-            } else {
-                Err("同名檔案已存在且無法確認內容一致，未覆寫。請更換資料夾或移開同名檔。".into())
+            if meta.is_file() && meta.len() > 0 {
+                if let Ok(expected) = fs::read_to_string(receipt) {
+                    let mut file = File::open(path).map_err(disk)?;
+                    if digest(&mut file)? == expected {
+                        return Ok(Some(file));
+                    }
+                }
             }
+            Err("同名檔案已存在且無法確認內容一致，未覆寫。請更換資料夾或移開同名檔。".into())
         }
     }
 }
 impl Download {
-    fn fetch(&self, file: &mut File) -> Result<()> {
+    pub(crate) fn fetch(&self, file: &mut File) -> Result<()> {
         let mut url = self.url.clone();
         for _ in 0..5 {
             let r = self
@@ -274,18 +279,7 @@ impl Download {
             if n == 0 || n > max || len.is_some_and(|v| v != n) {
                 return Err("檔案不完整。".into());
             }
-            file.rewind().map_err(disk)?;
-            let mut head = [0u8; 12];
-            file.read_exact(&mut head).map_err(|_| "檔案不完整。")?;
-            file.rewind().map_err(disk)?;
-            if self.video {
-                if &head[4..8] != b"ftyp" {
-                    return Err("影片不是可辨識的 MP4 檔案。".into());
-                }
-            } else if image::guess_format(&head).is_err() && &head[4..8] != b"ftyp" {
-                return Err("下載內容無法辨識為圖片。".into());
-            }
-            return Ok(());
+            return validate::check(file, &self.source_ext, self.source_size, self.original);
         }
         Err("Flickr 轉址次數過多。".into())
     }
@@ -293,25 +287,36 @@ impl Download {
         let path = dir.join(&self.name);
         let receipts = base.join("download-receipts");
         let receipt = receipts.join(format!("{}.sha256", self.name));
-        if duplicate(&path, &receipt)? {
-            return Ok(Saved {
-                name: self.name,
-                skipped: true,
-                warning: false,
-            });
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(disk)?;
-        self.fetch(tmp.as_file_mut())?;
-        if let Some((w, h)) = self.crop {
-            crop_jpeg(tmp.as_file_mut(), w, h)?;
-        }
-        tmp.as_file().sync_all().map_err(disk)?;
-        let hash = digest(tmp.path())?;
-        let mut saved = tmp.persist_noclobber(&path).map_err(|e| disk(e.error))?;
-        let mut warning = fs::create_dir_all(&receipts)
-            .and_then(|_| fs::write(receipt, hash))
-            .is_err();
-        if let Some(cache) = cache.filter(|_| self.original) {
+        let (mut saved, skipped, mut warning) =
+            if let Some(mut existing) = duplicate(&path, &receipt)? {
+                // Recheck receipts written by older releases before sharing their files.
+                let ext = if self.crop.is_some() {
+                    "jpg"
+                } else {
+                    &self.source_ext
+                };
+                validate::check(
+                    &mut existing,
+                    ext,
+                    self.crop.unwrap_or(self.source_size),
+                    self.original,
+                )?;
+                (existing, true, false)
+            } else {
+                let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(disk)?;
+                self.fetch(tmp.as_file_mut())?;
+                if let Some((w, h)) = self.crop {
+                    crop_jpeg(tmp.as_file_mut(), w, h)?;
+                }
+                tmp.as_file().sync_all().map_err(disk)?;
+                let hash = digest(tmp.as_file_mut())?;
+                let saved = tmp.persist_noclobber(&path).map_err(|e| disk(e.error))?;
+                let warning = fs::create_dir_all(&receipts)
+                    .and_then(|_| fs::write(receipt, hash))
+                    .is_err();
+                (saved, false, warning)
+            };
+        if let Some(cache) = cache.filter(|c| self.original && (!skipped || !c.present())) {
             warning |= cache
                 .store(|dest| {
                     saved.rewind().map_err(disk)?;
@@ -322,7 +327,7 @@ impl Download {
         }
         Ok(Saved {
             name: self.name,
-            skipped: false,
+            skipped,
             warning,
         })
     }
@@ -467,6 +472,39 @@ mod tests {
             .save(root, root, None)
             .is_err());
         assert_eq!(fs::read(path).unwrap(), b"mine");
+    }
+    #[test]
+    fn truncated_original_and_wrong_dimensions_are_not_successful_exports() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut truncated = jpg();
+        truncated.truncate(truncated.len() / 2);
+        let mut small = io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(100, 75)
+            .write_to(&mut small, image::ImageFormat::Jpeg)
+            .unwrap();
+        for bad in [truncated, small.into_inner(), b"1234ftypisom".to_vec()] {
+            let d = mock(plan("original", "native").unwrap(), bad);
+            let path = root.join(&d.name);
+            let cache = || CachedSlide::new(root, "me", "42", "thumb").unwrap();
+            assert!(d.save(root, root, Some(cache())).is_err());
+            assert!(!path.exists());
+            assert!(!cache().present());
+        }
+    }
+    #[test]
+    fn duplicate_can_restore_cleared_cache_without_network() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let bytes = jpg();
+        mock(plan("original", "native").unwrap(), bytes.clone())
+            .save(root, root, None)
+            .unwrap();
+        let cache = || CachedSlide::new(root, "me", "42", "thumb").unwrap();
+        let mut d = plan("original", "native").unwrap();
+        d.url = Url::parse("http://127.0.0.1:1").unwrap();
+        assert!(d.save(root, root, Some(cache())).unwrap().skipped);
+        assert_eq!(cache().bytes().unwrap(), bytes);
     }
     #[test]
     fn failed_and_cropped_transfers_do_not_pollute_cache() {

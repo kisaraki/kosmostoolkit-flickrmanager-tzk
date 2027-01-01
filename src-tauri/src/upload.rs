@@ -41,6 +41,7 @@ pub fn dropped(window: &tauri::Window, paths: &[PathBuf], x: f64, y: f64) {
 
 pub struct Source {
     path: PathBuf,
+    claimed: bool,
     modified: SystemTime,
     size: u64,
 }
@@ -82,6 +83,7 @@ fn prepare(path: PathBuf) -> Option<(Source, Item)> {
     Some((
         Source {
             path,
+            claimed: false,
             modified: meta.modified().ok()?,
             size,
         },
@@ -133,20 +135,7 @@ pub async fn select_uploads(
     };
     work(state, move |lib| {
         allowed(lib, &account)?;
-        let mut result = Selection::default();
-        let mut seen: std::collections::HashSet<_> =
-            lib.uploads.values().map(|s| s.path.clone()).collect();
-        for path in paths {
-            if seen.insert(path.clone()) {
-                if let Some((source, item)) = prepare(path) {
-                    lib.uploads.insert(item.id, source);
-                    result.items.push(item);
-                    continue;
-                }
-            }
-            result.skipped += 1;
-        }
-        Ok(result)
+        Ok(stage(&mut lib.uploads, paths))
     })
     .await
 }
@@ -159,6 +148,31 @@ pub async fn forget_uploads(state: State<'_, Store>, ids: Vec<u64>) -> Result<()
         Ok(())
     })
     .await
+}
+fn stage(queue: &mut Queue, paths: Vec<PathBuf>) -> Selection {
+    let mut result = Selection::default();
+    let mut seen: std::collections::HashSet<_> = queue.values().map(|s| s.path.clone()).collect();
+    for path in paths {
+        if seen.insert(path.clone()) {
+            if let Some((source, item)) = prepare(path) {
+                queue.insert(item.id, source);
+                result.items.push(item);
+                continue;
+            }
+        }
+        result.skipped += 1;
+    }
+    result
+}
+// Keep a reservation even when the receipt is missing. Only explicit
+// removal, clearing the list, or closing the session releases this path.
+fn claim(queue: &mut Queue, id: u64) -> Result<&Source> {
+    let source = queue
+        .get_mut(&id)
+        .filter(|s| !s.claimed)
+        .ok_or("選取已失效或已送出，請勿重複上傳。")?;
+    source.claimed = true;
+    Ok(source)
 }
 fn reopen(s: &Source) -> Result<File> {
     const CHANGED: &str = "檔案已改變或無法讀取，請重新選擇。";
@@ -181,11 +195,9 @@ pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> 
     tauri::async_runtime::spawn_blocking(move || {
         let mut lib = data.lock().map_err(|_| "請重啟程式")?;
         allowed(&mut lib, &account)?;
-        let source = lib
-            .uploads
-            .remove(&id)
-            .ok_or("選取已失效或已送出，請勿重複上傳。")?;
-        let file = reopen(&source)?;
+        let source = claim(&mut lib.uploads, id)?;
+        let file = reopen(source)?;
+        let size = source.size;
         let name = source
             .path
             .file_name()
@@ -193,7 +205,7 @@ pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> 
             .ok_or("檔名無效")?
             .to_owned();
         lib.scan = None;
-        let send = lib.api()?.prepare_upload(file, name, source.size)?;
+        let send = lib.api()?.prepare_upload(file, name, size)?;
         // Only admission, quota and signing need the session lock.
         drop(lib);
         send()
@@ -210,6 +222,28 @@ mod tests {
         assert_eq!(kind(Path::new("影片.MOV")), Some(true));
         assert_eq!(kind(Path::new("video.mp4.txt")), None);
         assert!(prepare(PathBuf::from("absent.png")).is_none());
+    }
+    #[test]
+    fn a_claimed_file_stays_reserved_until_removed_from_the_list() {
+        let path =
+            std::env::temp_dir().join(format!("tzk-test-{}-{}.jpg", std::process::id(), token()));
+        let mut f = File::create_new(&path).unwrap();
+        use std::io::Write;
+        f.write_all(b"file").unwrap();
+        drop(f);
+        let mut queue = Queue::default();
+        let select = |q: &mut Queue| stage(q, vec![path.clone()]);
+        let id = select(&mut queue).items[0].id;
+        assert_eq!(select(&mut queue).skipped, 1);
+        assert!(claim(&mut queue, id).is_ok());
+        assert!(claim(&mut queue, id).is_err());
+        let repeat = select(&mut queue);
+        queue.remove(&id);
+        let fresh = select(&mut queue);
+        fs::remove_file(path).unwrap();
+        assert_eq!(repeat.skipped, 1);
+        assert_eq!(fresh.items.len(), 1);
+        assert_ne!(fresh.items[0].id, id);
     }
     #[test]
     fn changed_file_never_uploads() {

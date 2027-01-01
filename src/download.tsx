@@ -76,7 +76,6 @@ export function DownloadDialog({
       await transferQueue(
         queue,
         async (p) => {
-          if (stop.current) return false;
           let result: Result | string;
           try {
             result = await invoke<Result>("download_media", {
@@ -91,17 +90,26 @@ export function DownloadDialog({
                 cache,
               },
             });
+            if (
+              !result ||
+              typeof result.name !== "string" ||
+              !result.name ||
+              typeof result.skipped !== "boolean"
+            )
+              throw Error("沒有收到完整的存檔結果，請核對目的資料夾。");
           } catch (e) {
             result = String(e);
             if (
-              /3000 次|API 用量|連線或選片已變更|下載資料夾不存在|HTTP 429/.test(
+              !stop.current &&
+              /3000 次|API 用量|連線或選片已變更|下載資料夾不存在|下載位置已變更|請重新連線|請先連線|無法讀寫下載檔案|HTTP (401|429)\b/.test(
                 result,
               )
-            )
+            ) {
               stop.current = true;
+              setError("已停止後續下載。" + result);
+            }
           }
           setResults((before) => new Map(before).set(p.id, result));
-          if (stop.current) return false;
           return typeof result === "string"
             ? "failed"
             : result.skipped
@@ -109,7 +117,10 @@ export function DownloadDialog({
               : true;
         },
         report,
+        () => stop.current,
       );
+    } catch (e) {
+      setError("下載中斷，請核對已下載的項目。" + String(e));
     } finally {
       report([]);
       busy("");
@@ -223,7 +234,11 @@ export function DownloadDialog({
               已處理 {results.size} / {items.length} 筆 · 已下載{" "}
               {success.size - skipped} · 相同略過 {skipped} · 失敗{" "}
               {results.size - success.size}
+              {done &&
+                items.length > results.size &&
+                " · 未下載 " + (items.length - results.size)}
             </div>
+            {error && <span role="alert">{error}</span>}
             <small>{folder?.[1]}</small>
             <div className="download-list">
               {items.map((p) => {
@@ -249,10 +264,10 @@ export function DownloadDialog({
                 disabled={!!error}
                 onClick={() => {
                   stop.current = true;
-                  setError("正在等候已開始的下載…");
+                  setError("已停止後續下載，已開始的檔案會繼續處理。");
                 }}
               >
-                {error || "停止後續下載"}
+                {error ? "正在等候已開始的下載…" : "停止後續下載"}
               </button>
             ) : (
               <>

@@ -169,8 +169,12 @@ function Library() {
   const waiting = useRef(new Map<string, VerifiedFields>());
   const [catalogGap, setCatalogGap] = useState<Login["gap"]>(null);
   const pendingTrashRead = useRef(false);
-  const [downloads, setDownloads] = useState<Photo[]>();
-  const [uploadLanes, reportUploads] = useState<TransferLane[]>([]);
+  const [downloads, setDownloads] = useState<{
+    items: Photo[];
+    before: Basket;
+    trash: boolean;
+  }>();
+  const [transferLanes, reportTransfers] = useState<TransferLane[]>([]);
   const [uploadOpen, showUpload] = useState(false);
   const canWrite = !catalogGap && (session === "write" || session === "delete");
   const [maintenance, manageIndex] = useState(false);
@@ -285,6 +289,7 @@ function Library() {
     setFrame(emptyFrame());
     setMedia("all");
     configureSlides(false);
+    setDownloads(undefined);
     setSettings(defaults);
     setCleanups([]);
     setNormalBasket(new Map());
@@ -1333,8 +1338,8 @@ function Library() {
                 toggle: showUpload,
                 panel: (
                   <UploadPane
-                    lanes={uploadLanes}
-                    report={reportUploads}
+                    lanes={transferLanes}
+                    report={reportTransfers}
                     key={orderAccount}
                     active={uploadOpen}
                     account={orderAccount}
@@ -1432,9 +1437,11 @@ function Library() {
                           : ""
                   }
                   download={(range) =>
-                    setDownloads(
-                      chosen.filter((p) => !range || range.has(p.id)),
-                    )
+                    setDownloads({
+                      items: chosen.filter((p) => !range || range.has(p.id)),
+                      before: basket,
+                      trash: inTrash,
+                    })
                   }
                   run={batchPhotos}
                   drop={drop}
@@ -2214,7 +2221,7 @@ function Library() {
           <>
             <Background
               direction={downloads ? "下載" : "上傳"}
-              transfers={uploadLanes}
+              transfers={transferLanes}
               flags={library.flags.size}
               monitor={monitor}
               threads={threads}
@@ -2234,14 +2241,29 @@ function Library() {
       />
       {downloads && (
         <DownloadDialog
-          items={downloads}
+          items={downloads.items}
           account={orderAccount}
           remaining={usageError ? undefined : Math.max(0, quotaLimit - used)}
-          report={reportUploads}
+          report={reportTransfers}
           busy={setBusy}
           close={() => setDownloads(undefined)}
-          remove={drop}
-          whole={downloads.length === basket.size}
+          remove={(done) => {
+            const update = downloads.trash ? setTrashBasket : setNormalBasket;
+            update((current) =>
+              withoutPicks(
+                current,
+                cleanupScope(current, {
+                  label: "下載",
+                  before: downloads.before,
+                  done,
+                }).done,
+              ),
+            );
+          }}
+          whole={
+            downloads.items.length === downloads.before.size &&
+            downloads.before === basket
+          }
         />
       )}
       {slideSetup && (

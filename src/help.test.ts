@@ -210,6 +210,8 @@ test("help covers range toggling and album search", () => {
     "下載資料夾 執行緒",
     "下載尺寸 16:9 幻燈片快取",
     "下載結果 同名 清空作業區",
+    "下載結果 補回 快取",
+    "上傳 同一路徑 未確認",
     "Control Ctrl 切換單筆",
   ])
     assert.ok(searchHelp(sections, term).length, term);
