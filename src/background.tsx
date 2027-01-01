@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Activity as ActivityIcon, ChevronUp } from "lucide-react";
 import { Modal } from "./shared";
-import type { UploadLane } from "./uploadQueue";
+import type { TransferLane } from "./transferQueue";
 import type { Lane, WorkerProgress } from "./workerProgress";
 import type { Activity } from "./libraryIndex";
 import type { CheckTrace } from "./albumVerifier";
@@ -9,7 +9,8 @@ import type { CacheStatus } from "./weekly";
 import "./background.css";
 
 type Props = {
-  uploads: UploadLane[];
+  transfers: TransferLane[];
+  direction: "上傳" | "下載";
   monitor: WorkerProgress;
   threads: number;
   fallback: boolean;
@@ -213,9 +214,13 @@ export function Background(props: Props) {
   const primary = rows[0]?.name === "核實" ? rows[0] : (running[0] ?? rows[0]);
   const active = local || running.length > 0;
   const warning = !!failure || rows.some((r) => r.problem);
-  const uploading = props.uploads.length > 0;
+  const { direction } = props;
+  const uploading = props.transfers.length > 0;
   const summary = uploading
-    ? "上傳中 · 已完成 " + props.uploads.reduce((n, l) => n + l.done, 0) + " 筆"
+    ? direction +
+      "中 · 已處理 " +
+      props.transfers.reduce((n, l) => n + l.done, 0) +
+      " 筆"
     : primary
       ? primary.name + " · " + primary.state
       : local
@@ -228,23 +233,24 @@ export function Background(props: Props) {
       <div
         className="poolMeters"
         role="group"
-        aria-label={uploading ? "上傳執行緒" : "本機背景執行緒"}
+        aria-label={uploading ? direction + "執行緒" : "本機背景執行緒"}
       >
         {uploading
-          ? props.uploads.map((lane, i) => {
+          ? props.transfers.map((lane, i) => {
               const state = lane.item
-                ? "上傳中"
+                ? direction + "中"
                 : lane.error
                   ? "未確認"
                   : lane.done
                     ? "完成"
                     : "待命";
               const label =
-                "上傳執行緒 " +
+                direction +
+                "執行緒 " +
                 (i + 1) +
                 " · " +
                 state +
-                " · 已完成 " +
+                " · 已處理 " +
                 lane.done +
                 " 筆" +
                 (lane.item ? " · " + lane.item.name : "");

@@ -31,6 +31,7 @@ function buttons(
       photoCount: 1,
       busy: false,
       begin: skip,
+      download: skip,
       run: skip,
       remove: skip,
       cancelRange: skip,
@@ -54,7 +55,15 @@ test("mixed filmstrip exposes one set of album actions and only compatible media
   const result = buttons();
   assert.deepEqual(
     [...result].filter(([, enabled]) => enabled).map(([label]) => label),
-    ["加入相簿", "新增相簿", "轉移相簿", "解除相簿", "刪除媒體", "清空"],
+    [
+      "加入相簿",
+      "新增相簿",
+      "轉移相簿",
+      "解除相簿",
+      "刪除媒體",
+      "下載",
+      "清空",
+    ],
   );
   assert.equal(result.get("更名"), false);
   assert.equal(result.get("EXIF"), false);
@@ -67,6 +76,7 @@ test("the album group honors permission, empty and busy states", () => {
   for (const label of ["加入相簿", "新增相簿", "轉移相簿", "解除相簿"])
     assert.equal(readonly.get(label), false);
   assert.equal(readonly.get("清空"), true);
+  assert.equal(readonly.get("下載"), true);
   for (const entries of [
     buttons({ basket: new Map(), photoCount: 0 }),
     buttons({ busy: true }),
@@ -78,15 +88,15 @@ test("ranges and trash replace incompatible whole-basket actions", () => {
     restore = () => {};
   assert.deepEqual(
     [...buttons({ restore }).keys()],
-    ["復原", "永久刪除", "取消選片"],
+    ["復原", "永久刪除", "下載", "取消選片"],
   );
   assert.deepEqual(
     [...buttons({ marked }).keys()],
-    ["移出 2 筆", "刪除選取項目…", "取消連選"],
+    ["移出 2 筆", "刪除選取項目…", "下載", "取消連選"],
   );
   assert.deepEqual(
     [...buttons({ marked, restore }).keys()],
-    ["移出 2 筆", "永久刪除選取項目…", "復原", "取消連選"],
+    ["移出 2 筆", "永久刪除選取項目…", "復原", "下載", "取消連選"],
   );
 });
 

@@ -2,6 +2,7 @@ pub mod album_admin;
 mod album_order;
 pub mod auth;
 pub mod cover;
+pub mod download;
 pub mod edits;
 pub mod metadata;
 pub mod slides;

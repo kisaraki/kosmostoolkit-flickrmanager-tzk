@@ -20,6 +20,7 @@ export type BatchCommands = {
   photoCount: number;
   basket: Basket;
   albumBlock: string;
+  download: (range?: ReadonlySet<string>) => void;
   begin: (mode: string) => void;
   restore?: (range?: ReadonlySet<string>) => void;
   run: (op: PhotoAction, range?: ReadonlySet<string>) => void;
@@ -32,6 +33,7 @@ export function BatchActions({
   photoCount,
   albumBlock,
   begin,
+  download,
   restore,
   run,
   marked,
@@ -42,6 +44,15 @@ export function BatchActions({
   remove: (ids: Set<string>) => void;
   cancelRange: () => void;
 }) {
+  const save = (
+    <button
+      disabled={busy || browseOnly || !basket.size}
+      title={marked.size ? "下載連選範圍" : "下載作業區的照片與影片"}
+      onClick={() => download(marked.size ? marked : undefined)}
+    >
+      下載
+    </button>
+  );
   // A strip range replaces the whole-basket commands, never changes their scope.
   if (marked.size)
     return (
@@ -70,6 +81,7 @@ export function BatchActions({
             復原
           </button>
         ) : null}
+        {save}
         <button
           title="取消範圍，保留作業區全部選片（Esc）"
           onClick={cancelRange}
@@ -161,6 +173,7 @@ export function BatchActions({
                 : "刪除影片"
               : "刪除照片"}
         </button>
+        {save}
         <button
           title="清空作業區的全部選片，不刪除原檔（Esc）"
           disabled={busy || !basket.size}

@@ -1,14 +1,14 @@
-type FileRef = { id: number; name: string };
-export type UploadLane = { item?: FileRef; done: number; error?: boolean };
+type FileRef = { id: number | string; name: string };
+export type TransferLane = { item?: FileRef; done: number; error?: boolean };
 
 // Claim one item at a time. A missing receipt stops new work, never a request
 // already sent to Flickr. The caller syncs once after every worker settles.
-export async function uploadQueue<T extends FileRef>(
+export async function transferQueue<T extends FileRef>(
   files: readonly T[],
-  send: (file: T) => Promise<boolean>,
-  report: (snapshot: UploadLane[]) => void,
+  send: (file: T) => Promise<boolean | "skip" | "failed">,
+  report: (snapshot: TransferLane[]) => void,
 ) {
-  const lanes: UploadLane[] = Array.from({ length: 4 }, () => ({ done: 0 }));
+  const lanes: TransferLane[] = Array.from({ length: 4 }, () => ({ done: 0 }));
   let next = 0,
     stopped = false;
   async function worker(index: number) {
@@ -18,9 +18,9 @@ export async function uploadQueue<T extends FileRef>(
       lanes[index] = { done, item };
       report([...lanes]);
       const ok = await send(item);
-      if (ok) done++;
-      else stopped = true;
-      lanes[index] = { done, error: !ok };
+      if (ok === true || ok === "skip") done++;
+      if (ok === false) stopped = true;
+      lanes[index] = { done, error: !ok || ok === "failed" };
       report([...lanes]);
     }
   }

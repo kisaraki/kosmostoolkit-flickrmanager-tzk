@@ -1,6 +1,6 @@
 {
   "productName": "tzKflickrmanager",
-  "version": "0.12.3",
+  "version": "0.13.0",
   "identifier": "local.personal.albumindex",
   "build": {
     "frontendDist": "../dist",

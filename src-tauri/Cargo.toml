@@ -1,6 +1,6 @@
 [package]
 name="album-index"
-version="0.12.3"
+version="0.13.0"
 edition="2021"
 [build-dependencies]
 tauri-build.workspace=true

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { uploadQueue, type UploadLane } from "./uploadQueue.ts";
+import { transferQueue, type TransferLane } from "./transferQueue.ts";
 
 test("four uploads overlap, refill free slots and send each item once", async () => {
   const files = Array.from({ length: 11 }, (_, id) => ({
@@ -10,9 +10,9 @@ test("four uploads overlap, refill free slots and send each item once", async ()
   let active = 0,
     peak = 0;
   const sent: number[] = [];
-  const states: UploadLane[][] = [];
+  const states: TransferLane[][] = [];
   assert.equal(
-    await uploadQueue(
+    await transferQueue(
       files,
       async (file) => {
         sent.push(file.id);
@@ -43,8 +43,8 @@ test("four uploads overlap, refill free slots and send each item once", async ()
 test("uncertain receipt stops dispatch, drains in-flight files and leaves pending items alone", async () => {
   const sent: number[] = [];
   let settled = 0;
-  let last: UploadLane[] = [];
-  const ok = await uploadQueue(
+  let last: TransferLane[] = [];
+  const ok = await transferQueue(
     Array.from({ length: 8 }, (_, id) => ({ id, name: "media" })),
     async (file) => {
       sent.push(file.id);

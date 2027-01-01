@@ -156,6 +156,10 @@
   white-space: nowrap;
   grid-template-columns: auto auto;
 }
+.batch-strip .batch-media {
+  width: 208px;
+  grid-template-columns: repeat(3, 1fr);
+}
 .batch-strip .range-ops.trash-ops {
   min-width: 204px;
   grid-template-columns: auto auto auto;

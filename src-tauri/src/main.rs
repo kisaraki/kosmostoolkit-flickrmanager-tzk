@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod album_admin;
+mod download;
 mod slideshow;
 mod trash;
 mod updates;
@@ -751,6 +752,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .manage(download::Destination::default())
         .manage(upload::Drops::default())
         .on_webview_event(|webview, event| {
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
@@ -778,6 +780,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             upload::select_uploads,
             upload::forget_uploads,
+            download::download_folder,
+            download::download_media,
             upload::upload_media,
             trash::trash_action,
             login,

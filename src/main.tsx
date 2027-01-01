@@ -1,4 +1,5 @@
-import type { UploadLane } from "./uploadQueue";
+import { DownloadDialog } from "./download";
+import type { TransferLane } from "./transferQueue";
 import { UploadPane } from "./upload";
 import { SidebarCounts } from "./sidebarCounts";
 import { needsRefresh } from "./membershipIndex";
@@ -168,7 +169,8 @@ function Library() {
   const waiting = useRef(new Map<string, VerifiedFields>());
   const [catalogGap, setCatalogGap] = useState<Login["gap"]>(null);
   const pendingTrashRead = useRef(false);
-  const [uploadLanes, reportUploads] = useState<UploadLane[]>([]);
+  const [downloads, setDownloads] = useState<Photo[]>();
+  const [uploadLanes, reportUploads] = useState<TransferLane[]>([]);
   const [uploadOpen, showUpload] = useState(false);
   const canWrite = !catalogGap && (session === "write" || session === "delete");
   const [maintenance, manageIndex] = useState(false);
@@ -1246,6 +1248,7 @@ function Library() {
   }
   const blocked = !!(
     busy ||
+    downloads ||
     slideSetup ||
     !session ||
     editor ||
@@ -1427,6 +1430,11 @@ function Library() {
                         : special && !scan?.photos
                           ? "請等候無相簿媒體比對完成"
                           : ""
+                  }
+                  download={(range) =>
+                    setDownloads(
+                      chosen.filter((p) => !range || range.has(p.id)),
+                    )
                   }
                   run={batchPhotos}
                   drop={drop}
@@ -2205,7 +2213,8 @@ function Library() {
         footer={
           <>
             <Background
-              uploads={uploadLanes}
+              direction={downloads ? "下載" : "上傳"}
+              transfers={uploadLanes}
               flags={library.flags.size}
               monitor={monitor}
               threads={threads}
@@ -2223,6 +2232,18 @@ function Library() {
           </>
         }
       />
+      {downloads && (
+        <DownloadDialog
+          items={downloads}
+          account={orderAccount}
+          remaining={usageError ? undefined : Math.max(0, quotaLimit - used)}
+          report={reportUploads}
+          busy={setBusy}
+          close={() => setDownloads(undefined)}
+          remove={drop}
+          whole={downloads.length === basket.size}
+        />
+      )}
       {slideSetup && (
         <SlideSettings
           remaining={usageError ? undefined : Math.max(0, quotaLimit - used)}

@@ -1,5 +1,5 @@
 import { Modal } from "./shared";
-import { uploadQueue, type UploadLane } from "./uploadQueue";
+import { transferQueue, type TransferLane } from "./transferQueue";
 import { useControlClick } from "./controlClick";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,8 +33,8 @@ type Props = {
   account: string;
   busy: boolean;
   setBusy: (message: string) => void;
-  lanes: UploadLane[];
-  report: (lanes: UploadLane[]) => void;
+  lanes: TransferLane[];
+  report: (lanes: TransferLane[]) => void;
   finish: () => void;
   open: () => void;
   syncing: boolean;
@@ -166,7 +166,7 @@ export function UploadPane({
     note("");
     try {
       setBatch(false);
-      const ok = await uploadQueue(
+      const ok = await transferQueue(
         eligible,
         async (p) => {
           try {
