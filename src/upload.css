@@ -67,13 +67,59 @@
 }
 .upload-item {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 100px 88px auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding: 9px;
+  padding: 3px;
   border-bottom: 1px solid #353639;
 }
-.upload-item > svg {
+.upload-selection {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.upload-selection small {
+  color: #aab2bc;
+  margin-left: auto;
+}
+.upload-area button.upload-pick {
+  display: grid;
+  grid-template-columns: 20px 24px minmax(0, 1fr) 100px 88px;
+  text-align: left;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 8px 10px;
+  user-select: none;
+  transition: none;
+}
+.upload-area .upload-pick[aria-checked="true"] {
+  border-color: var(--selection);
+  background: var(--selection-bg);
+}
+.upload-area .upload-pick:focus-visible {
+  outline-color: var(--selection-text);
+}
+.upload-area .upload-pick:hover:not(:disabled) {
+  border-color: var(--selection-text);
+}
+.upload-area .upload-pick:disabled {
+  opacity: 0.85;
+}
+.upload-check {
+  width: 16px;
+  height: 16px;
+  border: 1px solid #8f949b;
+  border-radius: 3px;
+  text-align: center;
+  line-height: 14px;
+}
+.upload-pick[aria-checked="true"] .upload-check {
+  background: var(--selection);
+  border-color: var(--selection);
+  color: white;
+}
+.upload-pick > svg {
   color: var(--selection-text);
 }
 .upload-item span {
@@ -82,7 +128,7 @@
   white-space: nowrap;
 }
 .upload-item small.upload-error {
-  grid-column: 2/-1;
+  grid-column: 1/-1;
 }
 .upload-area .upload-error {
   color: #ffb19f;

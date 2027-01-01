@@ -200,3 +200,12 @@ test("upload help covers local staging, permissions, privacy and sync", () => {
   ])
     assert.ok(searchHelp(sections, term).length, term);
 });
+
+test("help covers range toggling and album search", () => {
+  for (const term of [
+    "縮圖 清單 上傳 Shift 取消整段",
+    "尋找相簿 大小寫 全半形",
+    "開始上傳 勾選",
+  ])
+    assert.ok(searchHelp(sections, term).length, term);
+});

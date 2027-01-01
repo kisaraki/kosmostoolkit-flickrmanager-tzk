@@ -9,6 +9,7 @@ import {
   LockKeyhole,
   X,
 } from "lucide-react";
+import { chooseIds } from "./browser";
 import "./upload.css";
 
 type Item = {
@@ -50,7 +51,27 @@ export function UploadPane({
   const [batch, setBatch] = useState(false);
   const running = useRef(false);
   const area = useRef<HTMLDivElement>(null);
-  const pending = rows.filter((p) => !p.remote && !p.error);
+  const [checked, setChecked] = useState(new Set<number>());
+  const anchor = useRef<number | undefined>(undefined);
+  const eligible = rows.filter((p) => !p.remote && !p.error);
+  const pending = eligible.filter((p) => checked.has(p.id));
+  function pick(id: number, shift: boolean) {
+    if (busy || running.current) return;
+    const index = eligible.findIndex((p) => p.id === id);
+    if (index < 0) return;
+    const start = Math.max(
+      0,
+      eligible.findIndex((p) => p.id === anchor.current),
+    );
+    setChecked((before) =>
+      chooseIds(eligible, before, index, start, true, shift ? "toggle" : false),
+    );
+    if (!shift) anchor.current = id;
+  }
+  function all(select: boolean) {
+    anchor.current = undefined;
+    setChecked(new Set(select ? eligible.map((p) => p.id) : []));
+  }
   const done = rows.filter((p) => p.remote).length;
   const failed = rows.filter((p) => p.error).length;
   const staging = useRef<(id?: number) => void>(() => {});
@@ -64,6 +85,9 @@ export function UploadPane({
         dropId: dropId ?? null,
       });
       setRows((before) => [...before, ...result.items]);
+      setChecked(
+        (before) => new Set([...before, ...result.items.map((p) => p.id)]),
+      );
       note(
         result.skipped
           ? "已略過 " +
@@ -113,6 +137,9 @@ export function UploadPane({
     try {
       await invoke("forget_uploads", { ids: [...ids] });
       setRows((before) => before.filter((p) => !ids.has(p.id)));
+      setChecked((before) => new Set([...before].filter((id) => !ids.has(id))));
+      if (anchor.current !== undefined && ids.has(anchor.current))
+        anchor.current = undefined;
       note("");
     } catch (e) {
       note(String(e));
@@ -124,6 +151,7 @@ export function UploadPane({
   async function start() {
     if (!active || busy || running.current || !pending.length) return;
     running.current = true;
+    anchor.current = undefined;
     setBusy("上傳中，請勿關閉程式");
     note("");
     try {
@@ -144,7 +172,7 @@ export function UploadPane({
             ),
           );
           note(
-            "已停止本批上傳。請先核對未確認的項目。下次只會送出仍標示「待上傳」的檔案。",
+            "已停止本批上傳。請先核對未確認的項目。下次只會送出已勾選的待上傳檔案。",
           );
           break;
         }
@@ -186,6 +214,26 @@ export function UploadPane({
           <span>也可以按「開啟檔案」多選，選好後再開始上傳。</span>
         )}
       </div>
+      {eligible.length > 0 && (
+        <div className="upload-selection">
+          <button
+            disabled={busy || pending.length === eligible.length}
+            onClick={() => all(true)}
+            title="選取全部待上傳檔案"
+          >
+            全選
+          </button>
+          <button
+            disabled={busy || !pending.length}
+            onClick={() => all(false)}
+            title="取消全部勾選，保留檔案清單"
+          >
+            取消全選
+          </button>
+          已選 {pending.length} / {eligible.length} 筆{" "}
+          <small>Shift 連選或取消整段 · ⌘／Ctrl 切換單筆</small>
+        </div>
+      )}
       {rows.length > 0 && (
         <div className="upload-files">
           {rows.map((p) => (
@@ -194,23 +242,61 @@ export function UploadPane({
               className="upload-item"
               data-media={p.video ? "video" : "photo"}
             >
-              {p.video ? <Film size={18} /> : <Image size={18} />}
-              <span title={p.name}>{p.name}</span>
-              <small>{size(p.size)}</small>
-              <span
-                className={
-                  p.error ? "upload-error" : p.remote ? "upload-ok" : ""
+              <button
+                className="upload-pick"
+                role="checkbox"
+                aria-label={p.name}
+                aria-checked={!p.remote && !p.error && checked.has(p.id)}
+                disabled={busy || !!p.remote || !!p.error}
+                title={
+                  p.remote
+                    ? "Flickr ID " + p.remote
+                    : p.error || "切換選取，Shift 點擊可選取或取消整段"
                 }
-                title={p.remote ? "Flickr ID " + p.remote : undefined}
+                onClick={(e) => pick(p.id, e.shiftKey)}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                  e.preventDefault();
+                  const next =
+                    eligible[
+                      eligible.indexOf(p) + (e.key === "ArrowDown" ? 1 : -1)
+                    ];
+                  if (!next) return;
+                  if (e.shiftKey) {
+                    anchor.current ??= p.id;
+                    pick(next.id, true);
+                  } else anchor.current = next.id;
+                  area.current
+                    ?.querySelector<HTMLButtonElement>(
+                      '[data-upload-id="' + next.id + '"]',
+                    )
+                    ?.focus();
+                }}
+                data-upload-id={p.id}
               >
-                {p.remote
-                  ? "已上傳"
-                  : p.error
-                    ? "未確認"
-                    : sending === p.id
-                      ? "上傳中…"
-                      : "待上傳"}
-              </span>
+                <span className="upload-check" aria-hidden="true">
+                  {!p.remote && !p.error && checked.has(p.id) ? "✓" : ""}
+                </span>
+                {p.video ? <Film size={18} /> : <Image size={18} />}
+                <span title={p.name}>{p.name}</span>
+                <small>{size(p.size)}</small>
+                <span
+                  className={
+                    p.error ? "upload-error" : p.remote ? "upload-ok" : ""
+                  }
+                  title={p.remote ? "Flickr ID " + p.remote : undefined}
+                >
+                  {p.remote
+                    ? "已上傳"
+                    : p.error
+                      ? "未確認"
+                      : sending === p.id
+                        ? "上傳中…"
+                        : checked.has(p.id)
+                          ? "待上傳"
+                          : "未勾選"}
+                </span>
+              </button>
               <button
                 title={"從本機清單移出 " + p.name}
                 disabled={busy}
@@ -242,7 +328,7 @@ export function UploadPane({
       <div className="upload-bottom">
         <div>
           <strong aria-live="polite">
-            待上傳 {pending.length} 筆 ·{" "}
+            本次選取 {pending.length} 筆 ·{" "}
             {size(pending.reduce((n, p) => n + p.size, 0))}　已上傳 {done} 筆
             {failed ? "　未確認 " + failed + " 筆" : ""}
           </strong>
@@ -254,7 +340,7 @@ export function UploadPane({
         </div>
         <button
           disabled={busy || !pending.length}
-          title="依序上傳待上傳的檔案，完成後同步並重建索引"
+          title="只上傳已勾選的待上傳檔案，完成後同步並重建索引"
           onClick={start}
         >
           <CloudUpload size={18} />

@@ -340,7 +340,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       document.getElementById("batch-strip")?.focus();
     }
   }, [menu]);
-  const anchor = useRef(0),
+  const anchor = useRef<T["id"] | undefined>(undefined),
     grid = useRef<HTMLDivElement>(null),
     strip = useRef<HTMLDivElement>(null),
     scroller = useRef<HTMLDivElement>(null),
@@ -374,7 +374,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (!comparing || busy) return;
     pin(index);
     focus(reference);
-    anchor.current = reference;
+    anchor.current = items[reference]?.id;
     p.go(pageOf(reference, pageSize));
   }
   function enterCompare() {
@@ -392,7 +392,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     pin(pair[0]);
     focus(pair[1]);
     p.go(pageOf(pair[1], pageSize));
-    anchor.current = pair[1];
+    anchor.current = items[pair[1]]?.id;
     change("compare");
   }
   const canSelect = !busy && !ranked && !!items.length;
@@ -460,22 +460,30 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (!items[n] || busy) return;
     pop(null);
     navigate(n);
-    if (!ranked && (only ? toggle && !range : !look || toggle || range)) {
+    if (
+      !ranked &&
+      (only ? (range ? !!p.batchStrip : toggle) : !look || toggle || range)
+    ) {
       setSelected(
         chooseIds(
           items,
           selected,
           n,
-          anchor.current,
+          range
+            ? Math.max(
+                0,
+                items.findIndex((it) => it.id === anchor.current),
+              )
+            : 0,
           toggle || !!p.batchStrip,
-          range,
+          range && p.batchStrip ? "toggle" : range,
         ),
       );
     }
-    if (!range) anchor.current = n;
+    if (!range) anchor.current = items[n].id;
   }
   function click(n: number, e: MouseEvent) {
-    if (e.detail > 1) return;
+    if (e.detail > 1 && !e.shiftKey && !e.ctrlKey && !e.metaKey) return;
     pick(n, e.metaKey || e.ctrlKey, e.shiftKey);
   }
   function chooseAll() {
@@ -504,7 +512,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     p.setOptions({ ...options, ...v });
     p.go(1);
     focus(0);
-    anchor.current = 0;
+    anchor.current = undefined;
     if (!ranked && !p.batchStrip) setSelected(new Set());
   }
   function rate(star: number) {
@@ -543,7 +551,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     });
   }
   useEffect(() => {
-    anchor.current = 0;
+    anchor.current = undefined;
     focus(0);
     pop(null);
     magnify(1);
@@ -1141,8 +1149,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           }
                           aria-label={name}
                           onClick={(e) => click(n, e)}
-                          onDoubleClick={() => {
-                            if (busy) return;
+                          onDoubleClick={(e) => {
+                            if (busy || e.shiftKey || e.ctrlKey || e.metaKey)
+                              return;
                             if (it.video && p.openDetails) p.openDetails(it, n);
                             else change("view");
                           }}

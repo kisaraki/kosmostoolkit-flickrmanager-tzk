@@ -61,14 +61,17 @@ export function chooseIds<K extends Asset["id"]>(
   index: number,
   anchor: number,
   toggle = false,
-  range = false,
+  range: boolean | "toggle" = false,
 ) {
   const id = items[index]?.id;
   if (id === undefined) return chosen;
   const next = new Set<K>(toggle ? chosen : []);
   if (range && items[anchor]) {
-    for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); i++)
-      next.add(items[i].id);
+    const remove = range === "toggle" && chosen.has(id);
+    for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); i++) {
+      if (remove) next.delete(items[i].id);
+      else next.add(items[i].id);
+    }
   } else if (toggle && next.has(id)) next.delete(id);
   else next.add(id);
   return next;

@@ -165,3 +165,19 @@ test("purge confirmation counts only the exact media in this batch", () => {
     "刪除 1 張照片",
   );
 });
+test("album search normalizes both sides without changing titles or bypassing exclusions", () => {
+  const left = { ...a, title: "ＡbＣ　２０２６－夏 ｶﾞｰﾃﾞﾝ" };
+  const right = { ...duplicate, title: "abc 2026-夏 ガーデン" };
+  for (const q of [
+    "aBc 2026-夏",
+    "　ＡＢＣ　２０２６－夏　",
+    "ｶﾞｰﾃﾞﾝ",
+    "ガーデン",
+  ]) {
+    assert.deepEqual(filterAlbums([left, right], q), [left, right]);
+  }
+  assert.deepEqual(filterAlbums([left, right], "ＡＢＣ", [[right.id, []]]), [
+    left,
+  ]);
+  assert.equal(left.title, "ＡbＣ　２０２６－夏 ｶﾞｰﾃﾞﾝ");
+});

@@ -120,15 +120,18 @@ export function isDraft(album: Album) {
 export function albumList(albums: Album[], drafts: Album[]) {
   return [...albums, ...drafts].sort(compareAlbums);
 }
+function searchKey(text: string) {
+  return text.normalize("NFKC").toLowerCase();
+}
 export function filterAlbums(
   list: Album[],
   query: string,
   origins: [string, string[]][] = [],
 ) {
   const excluded = new Set(origins.map(([id]) => id));
-  const needle = query.trim().toLowerCase();
+  const needle = searchKey(query).trim();
   return list.filter(
-    (a) => !excluded.has(a.id) && a.title.toLowerCase().includes(needle),
+    (a) => !excluded.has(a.id) && searchKey(a.title).includes(needle),
   );
 }
 export function albumLabels(ids: string[], names: Map<string, string>) {

@@ -153,3 +153,25 @@ test("Flickr grid pages, list pages and cross-page ranges agree at the 500-item 
     [8, 500, 501],
   );
 });
+test("Flickr ranges follow the endpoint and keep other pages and albums intact", () => {
+  const rows = Array.from({ length: 505 }, (_, id) => ({ id }));
+  const original = new Set([900, 1, 499, 501]);
+  const added = chooseIds(rows, original, 502, 499, true, "toggle");
+  assert.deepEqual(
+    [...added].sort((a, b) => a - b),
+    [1, 499, 500, 501, 502, 900],
+  );
+  assert.deepEqual(
+    chooseIds(rows, added, 499, 502, true, "toggle"),
+    new Set([900, 1]),
+  );
+  assert.deepEqual(
+    chooseIds(rows, original, 501, 499, true, "toggle"),
+    new Set([900, 1]),
+  );
+  assert.deepEqual(
+    chooseIds(rows, original, 499, 499, true, "toggle"),
+    new Set([900, 1, 501]),
+  );
+  assert.deepEqual(original, new Set([900, 1, 499, 501]));
+});
