@@ -118,12 +118,39 @@ fn incomplete_or_duplicate_pages_never_publish_candidates() {
     assert!(finish(&mut Scan::new(&[]), &mut m).is_err());
 }
 #[test]
-fn contexts_ignore_pools_and_reject_missing_membership() {
+fn empty_contexts_support_preview_and_last_album_removal() {
+    for reply in [
+        json!({"stat":"ok"}),
+        json!({"stat":"ok","pool":[{"id":"9@N01"}]}),
+        json!({"stat":"ok","set":[]}),
+    ] {
+        assert!(parse_sets(&reply).unwrap().is_empty());
+        let absent =
+            crate::excluded_from_source("7", &["42".into()], |_, _| parse_sets(&reply)).unwrap();
+        assert!(absent.contains("42"));
+    }
+}
+#[test]
+fn contexts_ignore_groups_but_keep_album_ids() {
     assert_eq!(
-        parse_sets(&json!({"set":[{"id":"7"}],"pool":[{"id":"9"}]})).unwrap(),
+        parse_sets(&json!({"stat":"ok","set":[{"id":"7"}],"pool":[{"id":"9@N01"}]})).unwrap(),
         ["7"]
     );
-    assert!(parse_sets(&json!({"stat":"ok"})).is_err());
+}
+#[test]
+fn context_errors_cannot_confirm_absence() {
+    for reply in [
+        json!({}),
+        json!({"stat":"fail","code":1}),
+        json!({"stat":"fail","code":98,"set":[]}),
+        json!({"stat":"ok","set":null}),
+        json!({"stat":"ok","set":{}}),
+        json!({"stat":"ok","set":[{"id":"7"},{}]}),
+        json!({"stat":"ok","pool":false}),
+        json!({"stat":"ok","unexpected":[]}),
+    ] {
+        assert!(parse_sets(&reply).is_err());
+    }
 }
 #[test]
 fn upload_order_is_identical_above_and_below_parallel_threshold() {

@@ -14,7 +14,7 @@
 
 **交給 AI 重建**　核對交付來源後，以包含本檔的完整目錄開啟工作區，直接交付 [Agent.md 的任務](Agent.md#可直接貼給-ai-的任務)。[AGENTS.md](AGENTS.md) 是自動載入用的倉庫規則。重建不需要安裝或登入本程式。
 
-**辨識版本**　本次交接以 [v0.15.1](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/tag/v0.15.1) 的應用功能為基準。交接文件與檢查腳本另有更新。要使用本次流程，請以交接單的完整提交或對應 ZIP 為準。要逐檔還原原發行版，請取該標籤的提交。
+**辨識版本**　本次交接以 [v0.15.2](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/tag/v0.15.2) 的應用功能為基準。交接文件與檢查腳本另有更新。要使用本次流程，請以交接單的完整提交或對應 ZIP 為準。要逐檔還原原發行版，請取該標籤的提交。
 
 ## 快速開始
 

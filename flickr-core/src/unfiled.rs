@@ -47,9 +47,24 @@ pub trait Reader {
     fn sets(&mut self, photo: &str) -> Result<Vec<String>>;
 }
 fn parse_sets(data: &Value) -> Result<Vec<String>> {
-    let sets = data["set"]
-        .as_array()
-        .ok_or("無法核對照片所屬的相簿。請重新整理。")?;
+    const INVALID: &str = "無法核對照片所屬的相簿。請重新整理。";
+    if data["stat"] != "ok" {
+        return Err(INVALID.into());
+    }
+    // Empty XML collections may be omitted in Flickr JSON. Only a successful
+    // contexts envelope (possibly groups alone) can prove absence of albums.
+    let Some(sets) = data.get("set") else {
+        let fields = data.as_object().ok_or(INVALID)?;
+        if fields
+            .keys()
+            .any(|k| !matches!(k.as_str(), "stat" | "pool"))
+            || fields.get("pool").is_some_and(|v| !v.is_array())
+        {
+            return Err(INVALID.into());
+        }
+        return Ok(Vec::new());
+    };
+    let sets = sets.as_array().ok_or(INVALID)?;
     sets.iter()
         .map(|s| {
             let id = txt(&s["id"]);

@@ -7003,6 +7003,7 @@
     "本機快取開啟逾時": "Local cache opened timeout",
     "本機快取寫入失敗": "Failed to write to local cache",
     "已刪除的項目。": "Deleted item",
+    "無法核對照片所屬的相簿。請重新整理。": "Could not verify album membership. Please refresh.",
     "歸屬已變更，請重新比對。": "Membership has been changed, please recheck.",
     "無法取得相簿歸屬。": "Unable to retrieve album membership",
     "快取版本已變動": "Cache version has been updated",
