@@ -173,11 +173,11 @@ footer .taskReport span {
   }
 }
 
-.shell:not(.jury) > footer > small {
+.shell > footer > small {
   text-wrap: balance;
 }
 @media (min-width: 1200px) {
-  .shell:not(.jury) > footer > small {
+  .shell > footer > small {
     flex-shrink: 0;
     white-space: nowrap;
   }

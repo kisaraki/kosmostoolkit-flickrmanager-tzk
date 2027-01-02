@@ -59,11 +59,11 @@ git status --short --branch
 | --- | --- |
 | `package.json`、`package-lock.json`、`tsconfig.json`、`index.html`、`src/` | npm 安裝、型別檢查及前端建置 |
 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`flickr-core/` | Rust 工作區、鎖定版本和 Windows GNU 交叉編譯設定 |
-| `src-tauri/`、`jury/`，含兩套 Tauri 設定、圖示、權限與程式碼 | 即使只封裝主程式，前端建置及測試仍會讀取另一個成員 |
+| `src-tauri/`，含 Tauri 設定、圖示、權限與程式碼 | 主程式封裝所需 |
 | `README.md`、`Agent.md`、`AGENTS.md`、`handbook/`、`LICENSE`、`scripts/` | 內嵌 HELP、文件測試、重建工具與授權 |
 | `docs/`、`.github/`、`packaging/` | 下載頁、安裝驗收流程及正式發行資源 |
 
-執行 `npm run rebuild -- --check` 會在安裝套件前依 [必要檔案清單](../scripts/rebuild-inputs.json) 檢查缺檔和空檔，涵蓋兩個程式、Tauri 權限、圖示、鎖定檔、HELP 與交接文件。若缺少清單本身，請從原提交取回。通過只代表關鍵檔案存在，來源完整性仍須另核對提交或 ZIP 雜湊。
+執行 `npm run rebuild -- --check` 會在安裝套件前依 [必要檔案清單](../scripts/rebuild-inputs.json) 檢查缺檔和空檔，涵蓋主程式與核心、Tauri 權限、圖示、鎖定檔、HELP 與交接文件。若缺少清單本身，請從原提交取回。通過只代表關鍵檔案存在，來源完整性仍須另核對提交或 ZIP 雜湊。
 
 **外接磁碟與隱藏檔**　若遇到 `capabilities/._quick.json` 或 UTF-8 讀取錯誤，請由核對過的 ZIP 重新解壓到本機新目錄。macOS 可能在外接磁碟建立 AppleDouble 附檔。保留真正的 `quick.json`、`default.json`、`.cargo` 與 `.github`，不要批次刪除隱藏檔。
 
@@ -109,7 +109,7 @@ rustup component add rustfmt clippy
 npm.cmd run rebuild -- --check && npm.cmd run rebuild
 ```
 
-若要在 Windows 一併建置 Frame Jury，可直接執行 `pwsh -File scripts/build-windows.ps1`。此腳本會重新安裝相依套件、測試並封裝兩套程式。原生 MSVC 流程不使用 Mac 的 MinGW 設定。
+Windows 也可執行 `pwsh -File scripts/build-windows.ps1` 重新安裝相依套件、測試並封裝相簿管理程式。
 
 ## 3. 核對輸出
 
@@ -118,7 +118,7 @@ npm.cmd run rebuild -- --check && npm.cmd run rebuild
 | 最後完成的步驟 | 已驗證的範圍 | 下一步 |
 | --- | --- | --- |
 | `--check` | 必要檔案、Node、npm、Rust、Cargo、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
-| `npm ci` | 依 npm 鎖定檔取得套件 | 建置兩個前端 |
+| `npm ci` | 依 npm 鎖定檔取得套件 | 建置前端 |
 | `npm run build` | TypeScript 與兩個 Vite 產物 | 執行工作區測試 |
 | `npm test` | 前端測試及 Rust 工作區預設測試 | 封裝指定平台主程式 |
 | 「已重建，尚未安裝」 | 主程式或安裝檔存在且非空 | [核對架構、版本、校驗碼和測試範圍](ACCEPTANCE.md) |
@@ -127,7 +127,7 @@ npm.cmd run rebuild -- --check && npm.cmd run rebuild
 
 | 項目 | 預設位置 |
 | --- | --- |
-| 兩個前端 | `dist/index.html`、`jury/dist/index.html` |
+| 前端 | `dist/index.html` |
 | 主程式 macOS | `target/release/bundle/macos/tzKflickrmanager.app` |
 | 主程式 Windows 原生 | `target/release/bundle/nsis/tzKflickrmanager_<版本>_x64-setup.exe` |
 | 從 Mac 交叉編譯 Windows | `target/x86_64-pc-windows-gnu/release/bundle/nsis/` |
@@ -146,13 +146,9 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-- `npm run build` 執行 `tsc --noEmit` 和兩次 Vite 正式建置。兩個 `frontendDist` 都來自此步，直接執行 Tauri 正式編譯可能嵌入舊的前端。
+- `npm run build` 執行 `tsc --noEmit` 和一次 Vite 正式建置。`frontendDist` 來自此步，直接執行 Tauri 正式編譯可能嵌入舊的前端。
 - `npm test` 執行 `src/*.test.ts` 及 Rust workspace 測試。可分別用 `npm exec --offline -- tsx --test src/*.test.ts` 與 `cargo test --workspace --locked` 排查。
 - macOS 封裝主程式用 `npm run tauri -- build --ci --bundles app -- --locked`。Windows 用 `npm.cmd run tauri -- build --ci --bundles nsis -- --locked`。前面的 `--` 將參數傳給 Tauri，後面的 `--` 將鎖定選項傳給 Cargo。
-
-### 同時建置 Frame Jury
-
-完成 `npm ci` 後，macOS 用 `npm run app:mac`，Windows 用 `npm.cmd run app:windows`。兩者會重建前端並依序封裝主程式與 Frame Jury，測試請另執行。建置無須模型、照片、API 金鑰或外部服務。EXIF 編輯才需要 ExifTool，本機模型評審才需要 Ollama 與對應模型。
 
 ### 在 Apple Silicon Mac 交叉建置 Windows
 
@@ -170,18 +166,16 @@ npm run tauri -- build --ci --bundles nsis --target x86_64-pc-windows-gnu -- --l
 
 僅開發 Flickr 主程式可執行 `npm run tauri -- dev`，Tauri 會啟動本機 Vite。`npm run dev` 單獨只啟動前端，瀏覽器沒有桌面 IPC。測試請使用隔離的系統帳號或測試環境，避免接觸正式資料。
 
-### 啟動兩套 macOS 開發版
+### 啟動 macOS 開發版
 
-在 Finder 打開專案的 scripts 資料夾，雙擊「啟動開發.command」。也可以在專案目錄執行 `./scripts/啟動開發.command`。兩扇視窗的標題會標示「開發版」。相簿管理與本機評審的 Vite 服務只在本機 1420 與 1421 埠提供，使用不同快取。介面變動會自動更新，Rust 程式碼變動會重新編譯。
-
-雙程式啟動器需要 Ollama，會沿用已在 127.0.0.1:11434 運行的 Ollama，或暫時啟動僅限本機的服務。啟動本身不登入 Flickr、不送出相片。開發版仍會連接真實服務，請在測試時留意寫入與付費確認。按 Control+C 可關閉這次啟動的程序。若從新目錄執行，先完成 npm ci。
+完成 `npm ci` 後雙擊 scripts 中的「啟動開發.command」。開發服務只使用 127.0.0.1 的 1420 埠。按 Control+C 結束。開發版仍可連接真實服務，請留意寫入權限。
 
 | 現象 | 排查順序 |
 | --- | --- |
 | 找不到 `cargo`、`cl`、`link` 或 macOS SDK | 檢查 PATH、`rustc -Vv` 的 host、Xcode 工具或 x64 開發環境。Windows 原生請選 MSVC。 |
 | 缺少原生 npm 套件或 Vite 無法啟動 | 核對 Node 版本及 CPU。移除省略 optional 或 dev dependencies 的安裝設定，在目標平台重新 `npm ci`，勿直接複製其他平台的 `node_modules`。 |
-| Rust 提示 lockfile 需要更新 | 確認三個 workspace 成員、`Cargo.lock` 與來源版本一致。保持 `--locked` 並查明差異。 |
-| 找不到前端、圖示或 HELP 空白 | 確認 ZIP 含 README、兩套圖示與 `jury/`。執行 `npm run build` 及 HELP 測試。 |
+| Rust 提示 lockfile 需要更新 | 確認兩個 workspace 成員、`Cargo.lock` 與來源版本一致。保持 `--locked` 並查明差異。 |
+| 找不到前端、圖示或 HELP 空白 | 確認 ZIP 含 README、圖示與 `src-tauri/`。執行 `npm run build` 及 HELP 測試。 |
 | NSIS 找不到工具或下載失敗 | 查日誌第一個下載失敗的項目。原生 Windows 核對 Tauri 打包工具下載權限。交叉編譯另確認 `makensis` 與 `x86_64-w64-mingw32-gcc`。 |
 | 出現找不到更新私鑰 | 確認是否誤跑正式發行腳本，改用主程式重建入口。不要索取原作者私鑰。 |
 | 測試成功但找不到成品 | 核對最後一次 Tauri 輸出及 `CARGO_TARGET_DIR`。純 `npm run build` 只有網頁資產。 |

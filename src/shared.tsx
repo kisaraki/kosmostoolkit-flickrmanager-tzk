@@ -141,7 +141,7 @@ export function Modal({
     </dialog>
   );
 }
-export function Cover({ jury = false }: { jury?: boolean }) {
+export function Cover() {
   const ridges = [
     [
       "#8c7976",
@@ -186,7 +186,7 @@ export function Cover({ jury = false }: { jury?: boolean }) {
           />
         </filter>
       </defs>
-      <g transform={jury ? "translate(720 0) scale(-1 1)" : ""}>
+      <g>
         <rect width="720" height="304" fill="url(#sky)" />
         <ellipse cx="436" cy="93" rx="240" ry="150" fill="url(#sun)" />
         <circle cx="436" cy="95" r="24" fill="#fff0c4" />

@@ -35,7 +35,7 @@ test("handoff documents link to existing local files and sections", () => {
   }
 });
 
-test("a source archive has both applications, build inputs and the documented tools", () => {
+test("a source archive has the standalone manager, build inputs and the documented tools", () => {
   const files: string[] = JSON.parse(
     read(resolve(root, "scripts/rebuild-inputs.json")),
   );
@@ -61,12 +61,28 @@ test("a source archive has both applications, build inputs and the documented to
     "scripts/rebuild-inputs.json",
     "flickr-core/src/lib.rs",
   ];
-  for (const prefix of ["", "jury/"]) {
-    const native = prefix + "src-tauri/";
+  assert.ok(files.every((file) => !file.startsWith("jury/")));
+  const workspace = read(resolve(root, "Cargo.toml"));
+  assert.doesNotMatch(workspace, /jury/);
+  for (const script of [
+    "package.json",
+    "tsconfig.json",
+    "scripts/dev-mac.mjs",
+    "scripts/package-local.zsh",
+    "scripts/release.zsh",
+  ]) {
+    assert.doesNotMatch(
+      read(resolve(root, script)),
+      /jury|ollama|1421/i,
+      script,
+    );
+  }
+  {
+    const native = "src-tauri/";
     const config = JSON.parse(read(resolve(root, native + "tauri.conf.json")));
     required.push(
-      prefix + "index.html",
-      prefix + "src/main.tsx",
+      "index.html",
+      "src/main.tsx",
       native + "build.rs",
       native + "Cargo.toml",
       native + "src/main.rs",

@@ -11,5 +11,5 @@
     "types": ["vite/client", "node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "jury/src"]
+  "include": ["src"]
 }

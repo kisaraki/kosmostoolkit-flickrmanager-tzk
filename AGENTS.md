@@ -7,7 +7,7 @@
 | 收到的工作 | 入口與完成條件 |
 | --- | --- |
 | 交給其他單位 | [原始碼匯出](handbook/RELEASE.md#只交付原始碼)。用乾淨的指定提交執行 `node scripts/handoff.mjs`，檢查 ZIP、校驗碼及交接單。 |
-| 依交付版本重建 | [AI 任務](Agent.md#可直接貼給-ai-的任務)及下列步驟。預設只封裝 tzKflickrmanager，保留 Frame Jury 的建置與測試來源。 |
+| 依交付版本重建 | [AI 任務](Agent.md#可直接貼給-ai-的任務)及下列步驟。此倉庫只建置、測試及封裝 tzKflickrmanager。 |
 | 修改程式 | 先建立原版基準，以[回歸案例](handbook/ACCEPTANCE.md#高風險流程的回歸案例)保護既有行為。 |
 | 獨立發行 | [發行手冊](handbook/RELEASE.md#其他單位獨立發行前)。列出產品識別、憑證、安裝路徑與更新來源的歸屬。 |
 
@@ -19,7 +19,7 @@
 
 ## 收到「重建」時
 
-1. 確認目前位置是含 `package.json`、`Cargo.toml`、`src-tauri/`、`flickr-core/`、`jury/` 的根目錄。記錄作業系統、CPU、來源 commit 或 ZIP 校驗碼。Git 工作樹先看 `git status --short --branch`。保留未提交的變更，重現指定版本時用獨立副本。
+1. 確認目前位置是含 `package.json`、`Cargo.toml`、`src-tauri/`、`flickr-core/` 的根目錄。記錄作業系統、CPU、來源 commit 或 ZIP 校驗碼。Git 工作樹先看 `git status --short --branch`。保留未提交的變更，重現指定版本時用獨立副本。
 2. 依 [重建手冊](handbook/REBUILD.md) 在目標主機準備工具。安裝或更新前確認平台。macOS 優先 Homebrew，Windows 優先 PowerShell 7 和 WinGet，Linux 工具優先 apt。Node 套件用 npm，Python 如有需要優先用 uv。此專案的正式桌面目標為 macOS Apple Silicon 和 Windows x64。
 3. 若收到交接單，核對其完整提交或 ZIP 雜湊。校驗不符時取回原件。沒有 Git 紀錄的 ZIP 請沿用交付來源，不要另抓 main。
 4. 在乾淨副本執行 `npm run rebuild -- --check`，接著 `npm run rebuild`。Windows 使用 `npm.cmd`。第二個命令會替換 `node_modules`。保留兩份 lockfile，遇到錯誤先找出第一個失敗命令。僅需重建時，不附帶升級套件、重寫功能或修改版本號。

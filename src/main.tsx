@@ -656,7 +656,7 @@ function Library() {
       {grouped ? ui.ungroup : ui.groupByDateTaken2}
     </button>
   );
-  const library = useLibrary(filtered, selected, select, go, undefined, true);
+  const library = useLibrary(filtered, selected, select, go, true);
   const shownPage = useVisiblePage(
     page,
     library.items.length,

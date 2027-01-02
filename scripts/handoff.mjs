@@ -49,7 +49,7 @@ writeFileSync(
     "將 Agent.md 的重建任務交給 Codex 或其他 AI，指定目標作業系統和處理器。",
     "請依 AGENTS.md 與 handbook/REBUILD.md 重建，依 handbook/ACCEPTANCE.md 交付紀錄。",
     "先執行 npm run rebuild -- --check，通過後執行 npm run rebuild。Windows 使用 npm.cmd。",
-    "預設只封裝 tzKflickrmanager。保留 jury 供建置及測試，無須登入或使用發行私鑰。",
+    "獨立建置 tzKflickrmanager，無須登入或使用發行私鑰。",
     "這是原始碼匯出紀錄。建置及平台驗收結果另附。",
     "",
   ].join("\n"),

@@ -80,21 +80,6 @@ function dev(folder, port) {
     }),
   );
 }
-await Promise.all([ensurePort(1420), ensurePort(1421)]);
-let service;
-try {
-  const res = await fetch("http://127.0.0.1:11434/api/version", {
-    signal: AbortSignal.timeout(1200),
-    redirect: "error",
-  });
-  if (!res.ok) throw Error("Ollama 沒有回應");
-  console.log("沿用目前的本機 Ollama。");
-} catch {
-  service = launch("ollama", ["serve"], root, {
-    OLLAMA_NO_CLOUD: "1",
-    OLLAMA_HOST: "127.0.0.1:11434",
-  });
-}
-console.log("啟動相簿管理及本機評審開發版。按 Control+C 結束本次開發服務。");
-await Promise.all([dev(".", 1420), dev("jury", 1421)]);
-stop(service);
+await ensurePort(1420);
+console.log("啟動 tzKflickrmanager 開發版。按 Control+C 結束本次開發服務。");
+await dev(".", 1420);

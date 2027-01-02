@@ -14,10 +14,9 @@ import {
   type MouseEvent,
   type CSSProperties,
 } from "react";
-import { Compare, usePreview } from "./compare";
+import { Compare } from "./compare";
 import {
   CloudUpload,
-  Aperture,
   LayoutGrid,
   List,
   Columns2,
@@ -32,7 +31,6 @@ import {
   Minimize,
   Images,
   Star,
-  Keyboard,
   CircleHelp,
   Search,
   ImageOff,
@@ -41,14 +39,11 @@ import {
   SquareDashed,
   ZoomIn,
   ZoomOut,
-  Folder,
-  FolderOpen,
   Film,
   Flag,
-  CircleDashed,
 } from "lucide-react";
 import { subsetLabel, type Subset } from "./filters";
-import { Modal, Pages } from "./shared";
+import { Pages } from "./shared";
 import {
   type Asset,
   type Options,
@@ -112,57 +107,6 @@ function Thumb({ src, name }: { src?: string; name: string }) {
   );
 }
 
-function Histogram({ src }: { src: string }) {
-  const plot = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const ctx = plot.current?.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, 512, 140);
-    const img = new Image();
-    img.onload = () => {
-      const sample = document.createElement("canvas");
-      sample.width = img.naturalWidth;
-      sample.height = img.naturalHeight;
-      const small = sample.getContext("2d");
-      if (!small) return;
-      small.drawImage(img, 0, 0);
-      const px = small.getImageData(0, 0, sample.width, sample.height).data;
-      const bins = [
-        new Float32Array(256),
-        new Float32Array(256),
-        new Float32Array(256),
-      ];
-      for (let i = 0; i < px.length; i += 4)
-        for (let j = 0; j < 3; j++) bins[j][px[i + j]]++;
-      const max = Math.sqrt(Math.max(1, ...bins.map((b) => Math.max(...b))));
-      ctx.globalCompositeOperation = "screen";
-      for (let c = 0; c < 3; c++) {
-        ctx.fillStyle = ["#e15650", "#4eac74", "#437ee5"][c];
-        ctx.beginPath();
-        ctx.moveTo(0, 140);
-        for (let i = 0; i < 256; i++)
-          ctx.lineTo(i * 2, 140 - (Math.sqrt(bins[c][i]) / max) * 133);
-        ctx.lineTo(512, 140);
-        ctx.closePath();
-        ctx.fill();
-      }
-    };
-    img.src = src;
-    return () => {
-      img.onload = null;
-    };
-  }, [src]);
-  return (
-    <canvas
-      ref={plot}
-      width="512"
-      height="140"
-      className="plot"
-      role="img"
-      aria-label={ui.thumbnailRGBHistogram}
-    />
-  );
-}
 function Rating({
   value,
   disabled = false,
@@ -202,75 +146,7 @@ function Rating({
     </div>
   );
 }
-type Node = { title: string; path?: string; children: Map<string, Node> };
-export function FolderTree({
-  groups,
-  counts,
-  selected,
-  change,
-  disabled,
-}: {
-  groups: string[];
-  counts: Map<string, number>;
-  selected: string;
-  change: (path: string) => void;
-  disabled: boolean;
-}) {
-  const tree: Node = { title: "", children: new Map() };
-  for (const group of groups) {
-    let node = tree;
-    for (const part of group.split(/[\\/]/)) {
-      if (!node.children.has(part))
-        node.children.set(part, { title: part, children: new Map() });
-      node = node.children.get(part)!;
-    }
-    node.path = group;
-  }
-  function sub(node: Node, depth: number): ReactNode {
-    return Array.from(node.children.values(), (child) => {
-      const line = (
-        <button
-          type="button"
-          disabled={disabled}
-          className={"nav" + (selected === child.path ? " current" : "")}
-          onClick={() => {
-            if (child.path) change(child.path);
-          }}
-          title={child.path ?? child.title}
-        >
-          {selected === child.path ? (
-            <FolderOpen size={15} />
-          ) : (
-            <Folder size={15} />
-          )}
-          <span>{child.title}</span>
-          <small>{child.path ? counts.get(child.path) : ""}</small>
-        </button>
-      );
-      return (
-        <div key={child.title} className="branch">
-          {child.children.size ? (
-            <details open>
-              <summary>
-                {child.path ? (
-                  line
-                ) : (
-                  <span className="folderTitle">{child.title}</span>
-                )}
-              </summary>
-              {sub(child, depth + 1)}
-            </details>
-          ) : (
-            line
-          )}
-        </div>
-      );
-    });
-  }
-  return <div className="tree">{sub(tree, 0)}</div>;
-}
 type StudioProps<T extends Asset> = {
-  local?: boolean;
   hideCount?: boolean;
   title: string;
   scope: string;
@@ -303,13 +179,9 @@ type StudioProps<T extends Asset> = {
   batchStrip?: (marks: ReactNode) => ReactNode;
   summary?: ReactNode;
   details?: (item: T, index: number) => ReactNode;
-  ranked?: boolean;
-  rank?: (i: number) => string;
-  caption?: (i: number) => string;
   memberships?: (item: T) => ReactNode;
   openDetails?: (it: T, i: number) => void;
   onPhotoAction?: (op: PhotoAction) => void;
-  info?: string;
   library: {
     flags: ReadonlySet<T["id"]>;
     flag: (id: T["id"]) => void;
@@ -323,9 +195,9 @@ type StudioProps<T extends Asset> = {
 };
 export function Studio<T extends Asset>(p: StudioProps<T>) {
   const controlClick = useControlClick();
-  const { items, page, selected, local, options, busy, ranked, library } = p;
+  const { items, page, selected, options, busy, library } = p;
   const uploading = !!p.upload?.active;
-  const only = !ranked && library.subset === "selected";
+  const only = library.subset === "selected";
   const ordinal = (n: number) => p.ordinal?.(n) ?? n + 1;
   const pageSize = p.pageSize ?? DEFAULT_PAGE_SIZE;
   const visible = take(items, page, pageSize),
@@ -361,19 +233,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
   const comparing =
     mode === "compare" && !!items[reference] && index !== reference && !!item;
   const reviewing = (mode === "view" || comparing) && !!item;
-  const picture = usePreview(
-    !!local,
-    p.scope,
-    reviewing ? item.id : undefined,
-    thumb,
-  );
+  const picture = thumb;
   const fixed = comparing ? items[reference] : undefined;
-  const referencePreview = usePreview(
-    !!local,
-    p.scope,
-    fixed?.id,
-    fixed ? p.image(fixed) : undefined,
-  );
+  const referencePreview = fixed ? p.image(fixed) : undefined;
   function destination(step: number) {
     if (comparing) return comparisonStep(index, reference, items.length, step);
     return Math.min(items.length - 1, Math.max(0, index + step));
@@ -391,11 +253,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       change(last.current);
       return;
     }
-    const pair = comparePair(
-      items,
-      ranked ? new Set<T["id"]>() : selected,
-      index,
-    );
+    const pair = comparePair(items, selected, index);
     if (!pair) return;
     pin(pair[0]);
     focus(pair[1]);
@@ -403,7 +261,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     anchor.current = items[pair[1]]?.id;
     change("compare");
   }
-  const canSelect = !busy && !ranked && !!items.length;
+  const canSelect = !busy && !!items.length;
   function setSelected(next: Set<T["id"]>) {
     if (only && comparing) change(last.current);
     p.setSelected(next);
@@ -468,10 +326,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     if (!items[n] || busy) return;
     pop(null);
     navigate(n);
-    if (
-      !ranked &&
-      (only ? (range ? !!p.batchStrip : toggle) : !look || toggle || range)
-    ) {
+    if (only ? (range ? !!p.batchStrip : toggle) : !look || toggle || range) {
       setSelected(
         chooseIds(
           items,
@@ -521,7 +376,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     p.go(1);
     focus(0);
     anchor.current = undefined;
-    if (!ranked && !p.batchStrip) setSelected(new Set());
+    if (!p.batchStrip) setSelected(new Set());
   }
   function rate(star: number) {
     if (busy || emptyBasket || (!p.batchStrip && !item)) return;
@@ -541,8 +396,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         p.go(1);
         focus(0);
       }
-    } else if (!ranked && (options.min || options.order === "stars"))
-      alter({ stars });
+    } else if (options.min || options.order === "stars") alter({ stars });
     else p.setOptions({ ...options, stars });
     pop(null);
   }
@@ -663,7 +517,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       if (key === "escape") {
         if (wide) expand(false);
         else if (reviewing) change(last.current);
-        else if (!ranked && library.subset !== "all") library.switchTo("all");
+        else if (library.subset !== "all") library.switchTo("all");
         else clear();
       } else if (key === "enter") open();
       else if (key === " ") pick(index, true);
@@ -721,22 +575,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     showRight = inspect && !trueWide;
   const d = item ? item.date + (item.fallback ? " *" : "") : "";
   const label = item?.title || ui.untitled;
-  const modeInfo = local ? ui.localLibrary : "Flickr";
+  const modeInfo = "Flickr";
   return (
     <div
-      className={"shell" + (local ? " jury" : "") + (trueWide ? " full" : "")}
+      className={"shell" + (trueWide ? " full" : "")}
       style={{ "--cell": size } as CSSProperties}
     >
       <header className="topline">
         <div className="brand">
-          <span>
-            {local ? (
-              <Aperture size={24} />
-            ) : (
-              <img src={appIcon} width={28} height={28} alt="" />
-            )}
-          </span>
-          <strong>{local ? "Frame Jury" : "tzKflickrmanager"}</strong>
+          <span>{<img src={appIcon} width={28} height={28} alt="" />}</span>
+          <strong>tzKflickrmanager</strong>
         </div>
         <div className="modes">
           {modes.map(([m, name, icon]) => (
@@ -827,15 +675,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               </Tool>
             </>
           )}
-          <Tool
-            label={
-              local
-                ? ui.keyboardShortcutsAndOperationGuide
-                : ui.helpUsageGuideF1
-            }
-            click={() => tips(true)}
-          >
-            {local ? <Keyboard size={18} /> : <CircleHelp size={18} />}
+          <Tool label={ui.helpUsageGuideF1} click={() => tips(true)}>
+            {<CircleHelp size={18} />}
           </Tool>
         </div>
       </header>
@@ -852,61 +693,43 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <strong title={p.title}>{p.title}</strong>
                 {!p.hideCount && (
                   <small>
-                    {items.length.toLocaleString()}{" "}
-                    {local ? ui.photos3 : ui.items3}
+                    {items.length.toLocaleString()} {ui.items3}
                   </small>
                 )}
                 <div className="grow" />
-                {ranked ? (
-                  <span className="badge">
-                    {p.info} {ui.reviewRanking}
-                  </span>
-                ) : (
-                  p.ready && (
-                    <div
-                      className="subsets"
-                      role="group"
-                      aria-label={ui.quickFilter}
-                    >
-                      {(
-                        [
-                          "selected",
-                          "flagged",
-                          ...(local ? ["unscored" as const] : []),
-                        ] as const
-                      ).map((key) => {
-                        const Icon =
-                          key === "selected"
-                            ? CheckSquare2
-                            : key === "flagged"
-                              ? Flag
-                              : CircleDashed;
-                        const active = library.subset === key;
-                        const label =
-                          (active ? ui.cancelFilter : ui.onlyView) +
-                          subsetLabel[key];
-                        return (
-                          <button
-                            key={key}
-                            disabled={busy || (!active && !library.counts[key])}
-                            title={label}
-                            aria-label={
-                              label +
-                              " " +
-                              library.counts[key] +
-                              (" " + ui.photos3)
-                            }
-                            aria-pressed={active}
-                            onClick={() => library.switchTo(key)}
-                          >
-                            <Icon size={13} />
-                            <span>{subsetLabel[key]}</span>
-                            {library.counts[key]}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )
+                {p.ready && (
+                  <div
+                    className="subsets"
+                    role="group"
+                    aria-label={ui.quickFilter}
+                  >
+                    {(["selected", "flagged"] as const).map((key) => {
+                      const Icon = key === "selected" ? CheckSquare2 : Flag;
+                      const active = library.subset === key;
+                      const label =
+                        (active ? ui.cancelFilter : ui.onlyView) +
+                        subsetLabel[key];
+                      return (
+                        <button
+                          key={key}
+                          disabled={busy || (!active && !library.counts[key])}
+                          title={label}
+                          aria-label={
+                            label +
+                            " " +
+                            library.counts[key] +
+                            (" " + ui.photos3)
+                          }
+                          aria-pressed={active}
+                          onClick={() => library.switchTo(key)}
+                        >
+                          <Icon size={13} />
+                          <span>{subsetLabel[key]}</span>
+                          {library.counts[key]}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
               {p.notice}
@@ -926,16 +749,14 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         {ui.returnToOriginalRange}
                       </button>
                     </>
-                  ) : !ranked ? (
+                  ) : (
                     <>
                       <label className="find">
                         <Search size={14} />
                         <input
                           disabled={busy}
                           aria-label={ui.searchByFileName}
-                          placeholder={
-                            local ? ui.searchByName : ui.searchByTitle
-                          }
+                          placeholder={ui.searchByTitle}
                           value={options.text}
                           onChange={(e) => alter({ text: e.target.value })}
                         />
@@ -960,11 +781,6 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         <option value="new">{ui.shotFromNewToOld}</option>
                         <option value="old">{ui.shotFromOldToNew}</option>
                         <option value="stars">{ui.starsFromHighToLow}</option>
-                        {local && (
-                          <option value="size">
-                            {ui.fileSizeFromLargeToSmall}
-                          </option>
-                        )}
                       </select>
                       <select
                         aria-label={ui.manualStarFilter}
@@ -1004,8 +820,6 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         </Tool>
                       )}
                     </>
-                  ) : (
-                    p.resultControls
                   )}
                 </div>
               )}
@@ -1019,15 +833,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <div className="empty">
                   <Search size={32} />
                   <strong>{ui.noItemsFound}</strong>
-                  {ranked ? (
-                    <button
-                      title={ui.cancelFilterAndViewAllReview}
-                      disabled={busy}
-                      onClick={p.clearResults}
-                    >
-                      {ui.showAllReviewResults}
-                    </button>
-                  ) : library.subset !== "all" ? (
+                  {library.subset !== "all" ? (
                     <button
                       title={ui.returnToBrowsingRangeBeforeQuick}
                       disabled={busy}
@@ -1053,7 +859,6 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     position: ordinal(reference) - 1,
                     marked: selected.has(fixed.id),
                     stars: options.stars[fixed.id] || 0,
-                    rank: p.rank?.(reference),
                   }}
                   b={{
                     asset: item,
@@ -1061,7 +866,6 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     position: ordinal(index) - 1,
                     marked: active,
                     stars: options.stars[item.id] || 0,
-                    rank: p.rank?.(index),
                   }}
                   zoom={zoom}
                   reset={() => magnify(1)}
@@ -1075,17 +879,14 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       ? (e, left) => context(e, left ? reference : index)
                       : undefined
                   }
-                  choose={
-                    ranked
-                      ? undefined
-                      : (left) =>
-                          setSelected(
-                            keepOne(
-                              selected,
-                              left ? fixed.id : item.id,
-                              left ? item.id : fixed.id,
-                            ),
-                          )
+                  choose={(left) =>
+                    setSelected(
+                      keepOne(
+                        selected,
+                        left ? fixed.id : item.id,
+                        left ? item.id : fixed.id,
+                      ),
+                    )
                   }
                 />
               ) : reviewing ? (
@@ -1124,27 +925,21 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <ChevronRight size={24} />
                   </button>
                   <div className="viewerlabel">
-                    <span>
-                      {ranked
-                        ? "#" + ordinal(index)
-                        : index + 1 + " / " + items.length}
-                    </span>
+                    <span>{index + 1 + " / " + items.length}</span>
                     <b>{label}</b>
-                    {!ranked && (
-                      <button
-                        title={ui.toggleSelectionStatusOfTheCurrent}
-                        disabled={busy}
-                        onClick={() => pick(index, true)}
-                        className={active ? "mark" : ""}
-                      >
-                        {active ? (
-                          <Check size={14} />
-                        ) : (
-                          <SquareDashed size={14} />
-                        )}
-                        {active ? ui.selected3 : ui.select2}
-                      </button>
-                    )}
+                    <button
+                      title={ui.toggleSelectionStatusOfTheCurrent}
+                      disabled={busy}
+                      onClick={() => pick(index, true)}
+                      className={active ? "mark" : ""}
+                    >
+                      {active ? (
+                        <Check size={14} />
+                      ) : (
+                        <SquareDashed size={14} />
+                      )}
+                      {active ? ui.selected3 : ui.select2}
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -1158,15 +953,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       <span></span>
                       <span>{ui.filenameTitle}</span>
                       <span>{ui.dateTaken2}</span>
-                      <span>
-                        {ranked ? ui.score : local ? ui.size : ui.starRating}
-                      </span>
+                      <span>{ui.starRating}</span>
                     </div>
                   )}
                   <div className={"grid " + mode} ref={grid}>
                     {visible.map((it, k) => {
                       const n = start + k,
-                        checked = !ranked && selected.has(it.id),
+                        checked = selected.has(it.id),
                         name = it.title || ui.untitled,
                         src = p.image(it),
                         rating = options.stars[it.id] || 0;
@@ -1215,9 +1008,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                                 navigate(n);
                             }}
                           >
-                            {!local &&
-                            mode === "grid" &&
-                            src?.startsWith("https://") ? (
+                            {mode === "grid" && src?.startsWith("https://") ? (
                               <NearViewport selector=".scroller">
                                 <Thumb src={src} name={name} />
                               </NearViewport>
@@ -1233,29 +1024,27 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               {String(ordinal(n)).padStart(2, "0")}
                             </span>
                           )}
-                          {!ranked && (
-                            <button
-                              title={
-                                checked
-                                  ? ui.cancelSelectionKeepOriginalFile
-                                  : ui.addThisItemToSelection
-                              }
-                              className="tick"
-                              disabled={busy}
-                              aria-label={
-                                (checked
-                                  ? ui.cancelSelection2 + " "
-                                  : ui.addToSelection + " ") + name
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                pick(n, true, e.shiftKey);
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                            >
-                              {checked && <Check size={12} strokeWidth={3} />}
-                            </button>
-                          )}
+                          <button
+                            title={
+                              checked
+                                ? ui.cancelSelectionKeepOriginalFile
+                                : ui.addThisItemToSelection
+                            }
+                            className="tick"
+                            disabled={busy}
+                            aria-label={
+                              (checked
+                                ? ui.cancelSelection2 + " "
+                                : ui.addToSelection + " ") + name
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              pick(n, true, e.shiftKey);
+                            }}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                          >
+                            {checked && <Check size={12} strokeWidth={3} />}
+                          </button>
                           {p.batchStrip ? (
                             library.flags.has(it.id) && (
                               <span
@@ -1302,15 +1091,11 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           )}
                           <div className="caption">
                             <b title={name}>
-                              {ranked && mode === "list"
-                                ? "#" + ordinal(n) + "　"
-                                : ""}
-                              {p.caption?.(n) || name}
+                              {""}
+                              {name}
                             </b>
                             {mode === "grid" &&
-                              (ranked ? (
-                                <span className="result">{p.rank?.(n)}</span>
-                              ) : rating > 0 ? (
+                              (rating > 0 ? (
                                 <span className="gold">
                                   {"★".repeat(rating)}
                                 </span>
@@ -1322,16 +1107,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                                 {it.date || "—"}
                                 {it.fallback ? " *" : ""}
                               </span>
-                              <span
-                                className={
-                                  ranked ? "result" : local ? "" : "gold"
-                                }
-                              >
-                                {ranked
-                                  ? p.rank?.(n)
-                                  : local
-                                    ? sizes(it.size)
-                                    : "★".repeat(rating) || "—"}
+                              <span className="gold">
+                                {"★".repeat(rating) || "—"}
                               </span>
                             </>
                           )}
@@ -1441,16 +1218,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               </span>
                             )}
                           </button>
-                          {local && thumb && <Histogram src={thumb} />}
                           <div className="filename" title={label}>
                             {label}
                           </div>
                           <dl>
-                            {item.album && (local || !p.memberships) && (
+                            {item.album && !p.memberships && (
                               <>
-                                <dt>
-                                  {local ? ui.folder : ui.albumMembership3}
-                                </dt>
+                                <dt>{ui.albumMembership3}</dt>
                                 <dd>{item.album}</dd>
                               </>
                             )}
@@ -1470,12 +1244,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                                 <dd>{item.uploaded}</dd>
                               </>
                             )}
-                            {!local && (
-                              <>
-                                <dt>Flickr ID</dt>
-                                <dd>{item.id}</dd>
-                              </>
-                            )}
+                            <>
+                              <dt>Flickr ID</dt>
+                              <dd>{item.id}</dd>
+                            </>
                           </dl>
                           {p.memberships?.(item)}
                           {!p.batchStrip && marks}
@@ -1525,7 +1297,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         ? "reference "
                         : "") +
                       (start + k === index ? "focus " : "") +
-                      (!ranked && selected.has(it.id) ? "picked" : "")
+                      (selected.has(it.id) ? "picked" : "")
                     }
                     disabled={busy}
                     onClick={(e) => {
@@ -1579,7 +1351,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             style={{ left: menu.x, top: menu.y }}
             onClick={() => pop(null)}
           >
-            {!local && p.openDetails && !item.video && (
+            {p.openDetails && !item.video && (
               <button
                 title={ui.viewPhotoInBrowser}
                 onClick={() => p.openDetails?.(item, index)}
@@ -1606,35 +1378,33 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <kbd>C</kbd>
               </button>
             )}
-            {!ranked && (
-              <>
+            <>
+              <button
+                title={ui.toggleSelectionStatusOfThisPhoto}
+                onClick={() => pick(index, true)}
+              >
+                {active ? ui.cancelThisPhoto : ui.addToSelection}
+                <kbd>Space</kbd>
+              </button>
+              {!p.batchStrip && !only && (
                 <button
-                  title={ui.toggleSelectionStatusOfThisPhoto}
-                  onClick={() => pick(index, true)}
+                  title={ui.selectCurrentFilteredResultsIncludingOther}
+                  onClick={chooseAll}
                 >
-                  {active ? ui.cancelThisPhoto : ui.addToSelection}
-                  <kbd>Space</kbd>
+                  {ui.selectAllFilteredResults}
+                  <kbd>⌘ / Ctrl A</kbd>
                 </button>
-                {!p.batchStrip && !only && (
-                  <button
-                    title={ui.selectCurrentFilteredResultsIncludingOther}
-                    onClick={chooseAll}
-                  >
-                    {ui.selectAllFilteredResults}
-                    <kbd>⌘ / Ctrl A</kbd>
-                  </button>
-                )}
-                {!p.batchStrip && !only && (
-                  <button
-                    title={ui.toggleSelectionStatusOfCheckedItems}
-                    onClick={reverse}
-                  >
-                    {ui.reverseSelect}
-                    <kbd>⌘ / Ctrl I</kbd>
-                  </button>
-                )}
-              </>
-            )}
+              )}
+              {!p.batchStrip && !only && (
+                <button
+                  title={ui.toggleSelectionStatusOfCheckedItems}
+                  onClick={reverse}
+                >
+                  {ui.reverseSelect}
+                  <kbd>⌘ / Ctrl I</kbd>
+                </button>
+              )}
+            </>
             {p.batchStrip ? (
               <button
                 title={ui.showFilmstripDoNotChangeSelection}
@@ -1655,63 +1425,12 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <kbd>P</kbd>
               </button>
             )}
-            {local && p.openDetails && !item.video && (
-              <button
-                title={ui.viewRatingDetailsForThisPhoto}
-                onClick={() => p.openDetails?.(item, index)}
-              >
-                {ui.viewRatingDetails}
-              </button>
-            )}
+
             {!p.batchStrip && <Rating value={ratingValue} change={rate} />}
           </div>
         </div>
       )}
-      {help && !local && <HelpDialog close={() => tips(false)} />}
-      {help && local && (
-        <Modal title={ui.browseAndSelect} close={() => tips(false)}>
-          <dl className="keylist">
-            {[
-              [
-                ui.clickDoubleClick,
-                p.batchStrip
-                  ? ui.addOrRemoveFromFilmstripView
-                  : ui.selectToggleSinglePhoto,
-              ],
-              [
-                local ? ui.cmdOrCtrlClick : ui.ctrlOrCmdClick,
-                ui.addOrRemoveIndividualPhotos,
-              ],
-              [ui.shiftClick, ui.fromLastPositionSelectContinuouslyCross],
-              ["⌘ / Ctrl + A、I", ui.selectAllFilterResultsReverseSelect],
-              ...(local
-                ? [["⌘ / Ctrl + S", ui.saveTheSelectionProgressOfThe]]
-                : []),
-              ["← ↑ ↓ →", ui.browsePhotosHoldShiftToSelect],
-              ["Home / End", ui.firstLastPhoto],
-              ["Page Up / Down", ui.previousNextPage],
-              [ui.enter2, ui.toggleSelectionStatusOfCurrentPhoto],
-              ["0 – 5", ui.clearOrSpecifyCurrentPhotoRating],
-              ["P", ui.markOrUnflagSeparateFromCheck],
-              ["G / E / F", ui.thumbnailSingleFocusView],
-              ["C / X", ui.compareDoublePhotosSwapAAnd],
-              ["＋ / －", ui.adjustPreviewZoomDragBothImages],
-              ["Enter / Esc", ui.switchViewReturnOrClearSelection],
-            ].map(([a, b]) => (
-              <div key={a}>
-                <dt>{a}</dt>
-                <dd>{b}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>
-            {local
-              ? ui.openSelectionProgressToRetainRatings
-              : ui.starsAreOnlyRetainedForThis}
-            {ui.manualStarRatingsDoNotAffect}
-          </p>
-        </Modal>
-      )}
+      {help && <HelpDialog close={() => tips(false)} />}
     </div>
   );
 }

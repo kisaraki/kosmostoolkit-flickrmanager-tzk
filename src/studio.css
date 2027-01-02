@@ -30,9 +30,6 @@
 .brand > span {
   color: var(--accent);
 }
-.jury .brand > span {
-  color: #e2b66e;
-}
 .brand strong {
   font-size: 17px;
   letter-spacing: -0.3px;
@@ -128,7 +125,7 @@ aside {
 .folderroot svg {
   color: #acaeb4;
 }
-.shell:not(.jury) .nav small {
+.shell .nav small {
   flex: 0 0 auto;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -941,7 +938,7 @@ article:hover .tick {
   background: #303133;
   border: 2px solid transparent;
 }
-.shell:not(.jury) :is(.viewer, .half, .navigator).picked {
+.shell :is(.viewer, .half, .navigator).picked {
   outline: 2px solid var(--selection);
   outline-offset: -2px;
 }
@@ -1142,21 +1139,21 @@ kbd {
     gap: 9px;
   }
 }
-.shell:not(.jury) .brand strong {
+.shell .brand strong {
   font-size: 15px;
   white-space: nowrap;
 }
 @media (max-width: 1120px) {
-  .shell:not(.jury) .modes .tool span {
+  .shell .modes .tool span {
     display: none;
   }
-  .shell:not(.jury) .toolbar button {
+  .shell .toolbar button {
     padding-inline: 7px;
   }
-  .shell:not(.jury) .toolbar select {
+  .shell .toolbar select {
     max-width: 95px;
   }
-  .shell:not(.jury) .brand {
+  .shell .brand {
     padding-left: 10px;
     gap: 6px;
   }
@@ -1318,7 +1315,7 @@ kbd {
   white-space: normal;
 }
 @media (max-width: 1380px) {
-  :lang(en).shell:not(.jury):has(.toolbar select) .modes .tool span {
+  :lang(en).shell:has(.toolbar select) .modes .tool span {
     display: none;
   }
   :lang(en).shell .toolbar button {

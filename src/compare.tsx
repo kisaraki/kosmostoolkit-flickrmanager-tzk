@@ -1,7 +1,6 @@
 import { ui } from "./i18n";
 import { CachedImage } from "./cachedImage";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeftRight,
   Check,
@@ -15,51 +14,12 @@ import {
 import type { Asset } from "./browser";
 import "./compare.css";
 
-export function usePreview(
-  local: boolean,
-  scope: string,
-  id: Asset["id"] | undefined,
-  fallback?: string,
-) {
-  const [preview, setPreview] = useState<{
-    id: Asset["id"];
-    scope: string;
-    src: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!local || id === undefined) {
-      setPreview(null);
-      return;
-    }
-    let pending = true;
-    // Avoid decoding every intermediate photo during fast keyboard navigation.
-    const timer = window.setTimeout(() => {
-      void invoke<string>("inspect_thumbnail", { id })
-        .then((data) => {
-          if (pending)
-            setPreview({ id, scope, src: "data:image/jpeg;base64," + data });
-        })
-        .catch(() => {
-          if (pending) setPreview({ id, scope, src: "" });
-        });
-    }, 95);
-    return () => {
-      pending = false;
-      window.clearTimeout(timer);
-    };
-  }, [local, scope, id]);
-  return preview && preview.scope === scope && preview.id === id
-    ? preview.src || fallback || ""
-    : fallback;
-}
-
 type Side = {
   asset: Asset;
   src?: string;
   position: number;
   marked: boolean;
   stars: number;
-  rank?: string;
 };
 type Props = {
   context?: (e: React.MouseEvent, left: boolean) => void;
@@ -172,9 +132,7 @@ export function Compare({
                   <>{ui.candidate}</>
                 )}
                 <div className="grow" />
-                {side.rank ? (
-                  <b>{side.rank}</b>
-                ) : selected ? (
+                {selected ? (
                   <span>
                     <Check size={12} />
                     {ui.selected}

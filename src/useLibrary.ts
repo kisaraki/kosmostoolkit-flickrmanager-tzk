@@ -26,15 +26,14 @@ export function useLibrary<T extends { id: string | number }>(
   selected: Set<T["id"]>,
   select: (ids: Set<T["id"]>) => void,
   go: (page: number) => void,
-  reviewed?: ReadonlySet<T["id"]>,
   persistent = false,
 ) {
   type K = T["id"];
   const [flags, setFlags] = useState<Set<K>>(new Set());
   const [subset, setSubset] = useState<Subset>("all");
   const view = useMemo(
-    () => libraryView(base, subset, selected, flags, reviewed),
-    [base, subset, selected, flags, reviewed],
+    () => libraryView(base, subset, selected, flags),
+    [base, subset, selected, flags],
   );
   function load(savedFlags = new Set<K>(), savedSubset: Subset = "all") {
     setFlags(savedFlags);
@@ -42,7 +41,7 @@ export function useLibrary<T extends { id: string | number }>(
   }
   function switchTo(next: Subset) {
     if (next === subset) next = "all";
-    const target = libraryView(base, next, selected, flags, reviewed);
+    const target = libraryView(base, next, selected, flags);
     if (!persistent) select(visibleSelection(target.items, selected));
     setSubset(next);
     go(1);

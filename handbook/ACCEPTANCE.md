@@ -16,7 +16,7 @@
 ## 可在無憑證環境完成的檢查
 
 1. 從指定 commit 或來源 ZIP 在獨立目錄重建。使用全新的輸出目錄以排除舊版 `dist`、`node_modules`、Rust 產物。若沿用 npm 或 Cargo 已下載的套件，記錄快取條件。
-2. 執行 `npm run rebuild -- --check` 和 `npm run rebuild`。Windows 用 `npm.cmd`。核對兩個前端皆已產生，TypeScript、Rust 各組測試均通過，記錄忽略數。看最後的 Tauri 封裝輸出，避免把純前端建置回報為桌面版。
+2. 執行 `npm run rebuild -- --check` 和 `npm run rebuild`。Windows 用 `npm.cmd`。核對前端已產生，TypeScript、Rust 各組測試均通過，記錄忽略數。看最後的 Tauri 封裝輸出，避免把純前端建置回報為桌面版。
 3. 在有 rustfmt 和 Clippy 的環境執行以下檢查。有 Git 時另執行 `git diff --check` 和 `git status --short`，確認鎖定檔及來源沒有非預期修改。
 
 ```sh
@@ -99,7 +99,6 @@ cargo test --locked -p flickr-core --lib round_trip_images -- --ignored
 | 大圖庫切回、每週工作接續、一般相簿異動 | 暖快取不重抓完整圖庫，失效項目重新查詢。分別計算 REST、縮圖、寫入次數 | [libraryIndex](../src/libraryIndex.test.ts)、[weekly](../src/weekly.test.ts)、[分類](../flickr-core/src/unfiled/tests.rs) |
 | 模擬昨日移入 3 筆或 70 筆，同日重啟與跨帳號 | 無異常且有刪除權限時分別最多清理 3、50 筆。當日不補入下一批，不跨帳號。原始版本已改則停止相關刪除 | [trash](../flickr-core/src/trash.rs) |
 | 復原時原相簿消失或仍完整 | 遺失者重建並重用替代相簿，歸屬完整者只從 Flickr 待刪除相簿移出 | [trash](../flickr-core/src/trash.rs) |
-| Frame Jury 來源變更、進度與付費界線 | 失效進度不套用，未確認前不送出付費請求 | [進度](../jury/src-tauri/src/progress/tests.rs)、[評審](../jury/src-tauri/src/lib.rs) |
 
 ### 唯讀連線測試
 

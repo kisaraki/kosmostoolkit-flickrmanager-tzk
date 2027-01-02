@@ -1,17 +1,17 @@
-.shell:not(.jury) .modes .tool {
+.shell .modes .tool {
   white-space: nowrap;
   padding-inline: 11px;
 }
 @media (max-width: 1240px) {
-  .shell:not(.jury) .modes .tool {
+  .shell .modes .tool {
     padding-inline: 7px;
   }
 }
 @media (max-width: 990px) {
-  .shell:not(.jury) .brand {
+  .shell .brand {
     width: auto;
   }
-  .shell:not(.jury) .brand strong {
+  .shell .brand strong {
     display: none;
   }
 }

@@ -14,7 +14,7 @@
 
 **交給 AI 重建**　核對交付來源後，以包含本檔的完整目錄開啟工作區，直接交付 [Agent.md 的任務](Agent.md#可直接貼給-ai-的任務)。[AGENTS.md](AGENTS.md) 是自動載入用的倉庫規則。重建不需要安裝或登入本程式。
 
-**辨識版本**　本次交接以 [v0.15.2](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/tag/v0.15.2) 的應用功能為基準。交接文件與檢查腳本另有更新。要使用本次流程，請以交接單的完整提交或對應 ZIP 為準。要逐檔還原原發行版，請取該標籤的提交。
+**辨識版本**　本次交接以 [v0.16.0](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/tag/v0.16.0) 的應用功能為基準。交接文件與檢查腳本另有更新。要使用本次流程，請以交接單的完整提交或對應 ZIP 為準。要逐檔還原原發行版，請取該標籤的提交。
 
 ## 快速開始
 
@@ -43,7 +43,7 @@
 - 其他自訂路徑不會掃描。既有 tzKflickrmanager 由平台安裝程式原地升級。保留系統憑證庫的 Flickr 金鑰。OAuth 授權仍需在瀏覽器完成。
 - macOS 程式採本機 ad-hoc 簽章，PKG 沒有 Developer ID 簽章或 Apple 公證。Windows EXE 沒有 Authenticode 簽章。系統可能阻擋安裝。請核對 GitHub Releases 的 SHA256SUMS.txt 和下載來源，勿停用系統安全防護。
 - 按上方「更新」可查詢版本或手動安裝。預設啟動時通知，另可選僅手動或下次啟動自動下載、安裝及重新啟動。連線中請先記下選取內容並登出。更新從 GitHub Releases 取得，須通過 Tauri 簽章、平台、版本與來源檢查。
-- 倉庫另含獨立的 Frame Jury 本機評審原始碼。上述安裝包只安裝 tzKflickrmanager。Frame Jury 獨立建置與使用，兩個程式不交換相片或帳號資料。
+- 本機 AI 評審工具 [Frame Jury](https://github.com/kisaraki/kosmostoolkit-framejury-tzk) 已獨立開發與發行。建置或使用 tzKflickrmanager 不需要安裝它。
 
 ## 從原始碼重建
 
@@ -63,7 +63,7 @@
 
 ### 接手方
 
-1. 按[重建手冊](handbook/REBUILD.md)核對來源並準備全新副本。保留 `.cargo/`、`jury/`、`package-lock.json`、`Cargo.lock` 及所有圖示。
+1. 按[重建手冊](handbook/REBUILD.md)核對來源並準備全新副本。保留 `.cargo/`、`package-lock.json`、`Cargo.lock` 及所有圖示。
 2. 使用 Codex 或其他 AI 時，將包含 `package.json` 和 `Cargo.toml` 的根目錄開為工作區，複製 [Agent.md 的任務](Agent.md#可直接貼給-ai-的任務)。[AGENTS.md](AGENTS.md) 提供倉庫工作規則。自行建置也可用下表。
 3. 核對[建置結果](handbook/ACCEPTANCE.md)，分別記錄主機、產物架構、版本、測試和未驗證項目。
 
@@ -74,16 +74,15 @@
 
 環境檢查會依[重建檔案清單](scripts/rebuild-inputs.json)檢查關鍵檔案，再核對工具、版本與輸出目錄。清單只供檢查，請交付整份原始碼。檢查成功後仍須實際編譯、封裝及驗收。
 
-完整重建會用 `npm ci` 重建副本內的 `node_modules`、建置兩套前端、測試整個工作區，再封裝相簿管理主程式。完成時印出「已重建，尚未安裝」與檔案路徑。程式不會自動啟動或發佈。
+完整重建會用 `npm ci` 重建副本內的 `node_modules`、建置相簿管理前端、測試整個工作區，再封裝相簿管理主程式。完成時印出「已重建，尚未安裝」與檔案路徑。程式不會自動啟動或發佈。
 
-主程式使用 Rust 套件 `album-index` 和共用核心 `flickr-core`。若也需要本機評審程式 `frame-jury`，請按[同時建置 Frame Jury](handbook/REBUILD.md#同時建置-frame-jury)另行封裝。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
+主程式使用 Rust 套件 `album-index` 和共用核心 `flickr-core`。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
 
 ## 常用操作
 
 - [最小化與狀態列選單](handbook/USAGE.md#最小化與狀態列選單) · [隨手上傳區](handbook/USAGE.md#隨手上傳區) · [上傳照片與影片](handbook/USAGE.md#上傳照片與影片) · [批次下載](handbook/USAGE.md#從膠片批次作業區下載)
 - [鍵盤選片與比較](handbook/USAGE.md#瀏覽與選片) · [膠片批次作業區](handbook/USAGE.md#膠片批次作業區) · [待刪除相簿與復原](handbook/USAGE.md#待刪除相簿)
 - [本機快取與用量](handbook/USAGE.md#本機快取與用量) · [轉移與核實](handbook/USAGE.md#轉移與核實提示) · [手機與桌面顯示差異](handbook/USAGE.md#核對手機與桌面的-flickr-顯示)
-- [本機挑片與 AI 評審](handbook/USAGE.md#frame-jury-評審與匯出) · [付費服務與原檔傳送](handbook/USAGE.md#付費評審與原檔檢核)
 
 ## HELP 操作手冊
 
@@ -116,7 +115,7 @@
 | --- | --- | --- |
 | 全部媒體／只看照片／只看影片 | 在圖庫上方切換類型，適用於實體相簿、無相簿媒體與全圖庫。 | 只篩選已載入的清單，不清空作業區。切換後仍會處理作業區所有選片。 |
 | ▶ 影片／在 Flickr 播放影片 | 雙擊影片封面、按 Enter，或點右欄的播放按鈕。作業區可雙擊預覽後再按播放。 | 程式只載入封面。播放會在預設瀏覽器開啟 Flickr，私人影片需登入有權限的帳號。若尚無封面，仍可開啟影片頁面。 |
-| 影片批次管理 | 可混選照片與影片，批次加入、新增、轉移或解除相簿。需要永久刪除時，請使用膠片批次作業區的刪除按鈕。 | 直接永久刪除時，混選須勾選才會一併刪除影片。更名、EXIF 仍需先移出影片。影片不參與相片 AI 評審。 |
+| 影片批次管理 | 可混選照片與影片，批次加入、新增、轉移或解除相簿。需要永久刪除時，請使用膠片批次作業區的刪除按鈕。 | 直接永久刪除時，混選須勾選才會一併刪除影片。更名、EXIF 仍需先移出影片。 |
 | 側欄即時筆數 | 「圖庫」與「我的相簿」按已核實的變更更新。實體相簿分列照片和影片，圖庫合計每筆媒體一次。 | 轉移不改變全圖庫總數，目標原有項目不重複累加。移入待刪除相簿會扣除本機隱藏項目，復原時加回。日期、標題及類型篩選只改變中央清單。 |
 | 所有照片與影片 | 從帳號圖庫瀏覽，再按日期或標題篩選。 | 照片可同屬多本相簿，從此處選片時可能需要另選轉移來源。 |
 | 無相簿媒體 | 只顯示未加入任何相簿的照片與影片。僅屬於「自動上傳」的項目也會排除。在另一台電腦整理後，可再點一次「無相簿媒體」或按「重新整理」。 | 重新核對整份無相簿媒體清單，涵蓋其他日期。歸屬資料不齊或已過期時顯示「待統計」。 |

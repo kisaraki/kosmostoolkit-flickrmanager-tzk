@@ -1832,10 +1832,6 @@
       "zh-Hant": "作業進行中",
       "en": "Operation in progress"
     },
-    "unrated": {
-      "zh-Hant": "未評分",
-      "en": "Unrated"
-    },
     "flagged": {
       "zh-Hant": "待複核",
       "en": "Flagged"
@@ -3896,121 +3892,13 @@
       "zh-Hant": "請先在膠片批次作業區選取至少 2 筆",
       "en": "Please select at least 2 items in filmstrip first"
     },
-    "manualStarRatingsDoNotAffect": {
-      "zh-Hant": "手動星等不影響原檔、Flickr 或 AI 評分。篩選及排序會重設選取。單張預覽使用縮圖。",
-      "en": "Manual star ratings do not affect the original file, Flickr, or AI ratings. Filtering and sorting will reset selection. Preview uses thumbnails."
-    },
-    "starsAreOnlyRetainedForThis": {
-      "zh-Hant": "星等只保留於本次瀏覽。",
-      "en": "Stars are only retained for this browsing session."
-    },
-    "openSelectionProgressToRetainRatings": {
-      "zh-Hant": "開啟「挑片進度」可在本機保留星等及評語。",
-      "en": "Open 'selection progress' to retain ratings and comments on local machine"
-    },
-    "switchViewReturnOrClearSelection": {
-      "zh-Hant": "切換檢視 / 返回或清除選取",
-      "en": "Switch view / Return or clear selection"
-    },
-    "adjustPreviewZoomDragBothImages": {
-      "zh-Hant": "調整預覽縮放，放大後可同步拖曳雙圖",
-      "en": "Adjust preview zoom, drag both images after zooming"
-    },
-    "compareDoublePhotosSwapAAnd": {
-      "zh-Hant": "進出雙張比較 / 交換 A 和 B",
-      "en": "Compare double photos / Swap A and B"
-    },
-    "thumbnailSingleFocusView": {
-      "zh-Hant": "縮圖 / 單張 / 專注檢視",
-      "en": "Thumbnail / Single / Focus view"
-    },
-    "markOrUnflagSeparateFromCheck": {
-      "zh-Hant": "標記或取消待複核，與勾選分開",
-      "en": "Mark or unflag, separate from check"
-    },
-    "clearOrSpecifyCurrentPhotoRating": {
-      "zh-Hant": "清除或指定目前照片星等",
-      "en": "Clear or specify current photo rating"
-    },
-    "toggleSelectionStatusOfCurrentPhoto": {
-      "zh-Hant": "切換目前照片的選取狀態",
-      "en": "Toggle selection status of current photo"
-    },
-    "enter2": {
-      "zh-Hant": "空白鍵",
-      "en": "Enter"
-    },
-    "previousNextPage": {
-      "zh-Hant": "前後翻頁",
-      "en": "Previous / Next page"
-    },
-    "firstLastPhoto": {
-      "zh-Hant": "第一張 / 最後一張",
-      "en": "First / Last photo"
-    },
-    "browsePhotosHoldShiftToSelect": {
-      "zh-Hant": "瀏覽相片，按住 Shift 可連選",
-      "en": "Browse photos, hold Shift to select multiple"
-    },
-    "saveTheSelectionProgressOfThe": {
-      "zh-Hant": "儲存此資料夾的挑片進度",
-      "en": "Save the selection progress of the folder"
-    },
-    "selectAllFilterResultsReverseSelect": {
-      "zh-Hant": "全選篩選結果、反向選取",
-      "en": "Select all, filter results, reverse select"
-    },
-    "fromLastPositionSelectContinuouslyCross": {
-      "zh-Hant": "從上次位置連續選取，可跨頁",
-      "en": "From last position, select continuously, cross-page"
-    },
-    "shiftClick": {
-      "zh-Hant": "Shift 點擊",
-      "en": "Shift click"
-    },
-    "addOrRemoveIndividualPhotos": {
-      "zh-Hant": "加入或取消個別照片",
-      "en": "Add or remove individual photos"
-    },
-    "ctrlOrCmdClick": {
-      "zh-Hant": "Control／Ctrl 或 ⌘ 點擊",
-      "en": "Ctrl or Cmd click"
-    },
-    "cmdOrCtrlClick": {
-      "zh-Hant": "⌘ 或 Ctrl 點擊",
-      "en": "Cmd or Ctrl click"
-    },
-    "selectToggleSinglePhoto": {
-      "zh-Hant": "單選 / 切換單張檢視",
-      "en": "Select / toggle single photo"
-    },
-    "addOrRemoveFromFilmstripView": {
-      "zh-Hant": "加入或移出膠片批次作業區 / 切換單張檢視",
-      "en": "Add or remove from filmstrip / view single photo"
-    },
-    "clickDoubleClick": {
-      "zh-Hant": "單擊 / 雙擊",
-      "en": "Click / double-click"
-    },
-    "browseAndSelect": {
-      "zh-Hant": "瀏覽與選片",
-      "en": "Browse and select"
-    },
     "openInFlickr": {
       "zh-Hant": "在 Flickr 網站檢視",
       "en": "View on Flickr"
     },
-    "viewRatingDetails": {
-      "zh-Hant": "評分明細",
-      "en": "View rating details"
-    },
     "viewPhotoInBrowser": {
       "zh-Hant": "在瀏覽器查看這張照片",
       "en": "View photo in browser"
-    },
-    "viewRatingDetailsForThisPhoto": {
-      "zh-Hant": "查看這張照片的評分細節",
-      "en": "View rating details for this photo"
     },
     "toggleManualFlaggedStatus": {
       "zh-Hant": "切換手動待複核旗標",
@@ -4112,10 +4000,6 @@
       "zh-Hant": "相簿歸屬",
       "en": "Album membership"
     },
-    "folder": {
-      "zh-Hant": "資料夾",
-      "en": "Folder"
-    },
     "playOnFlickr2": {
       "zh-Hant": "▶ 在 Flickr 播放",
       "en": "▶ Play on Flickr"
@@ -4188,14 +4072,6 @@
       "zh-Hant": "星等",
       "en": "Star rating"
     },
-    "size": {
-      "zh-Hant": "大小",
-      "en": "Size"
-    },
-    "score": {
-      "zh-Hant": "分數",
-      "en": "Score"
-    },
     "filenameTitle": {
       "zh-Hant": "檔名 / 標題",
       "en": "Filename / Title"
@@ -4244,14 +4120,6 @@
       "zh-Hant": "返回快速篩選前的瀏覽範圍",
       "en": "Return to browsing range before quick filter"
     },
-    "showAllReviewResults": {
-      "zh-Hant": "顯示全部評審結果",
-      "en": "Show all review results"
-    },
-    "cancelFilterAndViewAllReview": {
-      "zh-Hant": "取消篩選並查看所有評審結果",
-      "en": "Cancel filter and view all review results"
-    },
     "noItemsFound": {
       "zh-Hant": "沒有符合條件的項目",
       "en": "No items found"
@@ -4283,10 +4151,6 @@
     "manualStarFilter": {
       "zh-Hant": "篩選手動星等",
       "en": "Manual star filter"
-    },
-    "fileSizeFromLargeToSmall": {
-      "zh-Hant": "檔案由大到小",
-      "en": "File size from large to small"
     },
     "starsFromHighToLow": {
       "zh-Hant": "星等由高到低",
@@ -4320,10 +4184,6 @@
       "zh-Hant": "搜尋標題",
       "en": "Search by title"
     },
-    "searchByName": {
-      "zh-Hant": "搜尋檔名",
-      "en": "Search by name"
-    },
     "searchByFileName": {
       "zh-Hant": "搜尋相片檔名",
       "en": "Search by file name"
@@ -4356,17 +4216,9 @@
       "zh-Hant": "快速篩選",
       "en": "Quick filter"
     },
-    "reviewRanking": {
-      "zh-Hant": "· 評審排名",
-      "en": "Review ranking"
-    },
     "helpUsageGuideF1": {
       "zh-Hant": "HELP 使用說明 (? / F1)",
       "en": "HELP usage guide (? / F1)"
-    },
-    "keyboardShortcutsAndOperationGuide": {
-      "zh-Hant": "鍵盤快捷鍵與操作說明 (?)",
-      "en": "Keyboard shortcuts and operation guide (?)"
     },
     "showOrHideInfoPanel": {
       "zh-Hant": "顯示或隱藏資訊面板",
@@ -4395,10 +4247,6 @@
     "list": {
       "zh-Hant": "清單",
       "en": "List"
-    },
-    "localLibrary": {
-      "zh-Hant": "本機圖庫",
-      "en": "Local library"
     },
     "toggleFlagForThisImageP": {
       "zh-Hant": "切換這張照片的待複核旗標（P）",
@@ -4443,10 +4291,6 @@
     "manualStarRatingDoesNotAffect": {
       "zh-Hant": "手動星等不影響原檔或 AI 評分",
       "en": "Manual star rating does not affect original file or AI rating"
-    },
-    "thumbnailRGBHistogram": {
-      "zh-Hant": "縮圖 RGB 直方圖",
-      "en": "Thumbnail RGB histogram"
     },
     "unableToReadThumbnail": {
       "zh-Hant": "無法讀取縮圖",
@@ -5252,7 +5096,7 @@
           [
             "影片批次管理",
             "可混選照片與影片，批次加入、新增、轉移或解除相簿。需要永久刪除時，請使用膠片批次作業區的刪除按鈕。",
-            "直接永久刪除時，混選須勾選才會一併刪除影片。更名、EXIF 仍需先移出影片。影片不參與相片 AI 評審。"
+            "直接永久刪除時，混選須勾選才會一併刪除影片。更名、EXIF 仍需先移出影片。"
           ],
           [
             "側欄即時筆數",
@@ -6001,7 +5845,7 @@
           [
             "Batch video management",
             "Select photos and videos for batch operations, including add, new, transfer, or remove from album. For permanent deletion, use the delete button in the filmstrip.",
-            "When permanently deleting, select all items to be deleted together. Renaming or EXIF information must be removed first. Videos are not included in photo AI review."
+            "When permanently deleting, select all items to be deleted together. Renaming or EXIF information must be removed first."
           ],
           [
             "Sidebar real-time count",

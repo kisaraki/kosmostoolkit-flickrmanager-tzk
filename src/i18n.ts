@@ -1,7 +1,6 @@
 import messages from "./messages.json";
 import { displayLanguage, type Language } from "./language";
 // Entry resolves the native UI language before importing either window.
-// Tests and the standalone Frame Jury module keep their original default.
 export const language = displayLanguage(
   globalThis.document?.documentElement.lang || "zh-Hant",
 );

@@ -168,12 +168,12 @@
   border-radius: 6px;
 }
 @media (max-width: 1270px) {
-  .shell:not(.jury) .modes:has(.upload-mode) .tool {
+  .shell .modes:has(.upload-mode) .tool {
     padding-inline: 6px;
   }
 }
 @media (max-width: 1190px) {
-  .shell:not(.jury) .modes:has(.upload-mode) .tool span {
+  .shell .modes:has(.upload-mode) .tool span {
     display: none;
   }
 }
