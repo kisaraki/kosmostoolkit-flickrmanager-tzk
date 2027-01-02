@@ -1,12 +1,13 @@
+import { ui } from "./i18n";
 import { score, split } from "./common";
 import type { Review } from "./common";
 
 export type Subset = "all" | "selected" | "flagged" | "unscored";
 export const subsetLabel = {
-  all: "全部",
-  selected: "已選",
-  flagged: "待複核",
-  unscored: "未評分",
+  all: ui.all,
+  selected: ui.selected,
+  flagged: ui.flagged,
+  unscored: ui.unrated,
 };
 
 export function libraryView<T extends { id: string | number }>(

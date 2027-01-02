@@ -31,12 +31,12 @@
 - 所有 Flickr 寫入以已連線帳號、已載入 ID、實際權限及最新核實為準。轉移先確認目標，後解除來源。缺頁、逾時、觸發限流、找不到相簿都不能推導成刪除成功。背景工作只重查，避免重送寫入。
 - 照片和影片都進批次清單。保護待刪除相簿的帳號隔離、每日批次上限、原始版本、確認與復原。快取只作加速，切勿用快取取代永久刪除前的版本檢查。
 - 原始金鑰、OAuth 回呼網址、含簽章的資訊、真實照片和本機資料不得放入對話、提交、測試資料或日誌。一般建置只用模擬資料。連線、付費、刪除、安裝或公開發行依當次及既有授權執行。開啟刪除權限連線可能觸發每日清理。
-- HELP 由 `README.md` 的 HELP 標記區產生。保留 01–12、每節一行原則與三欄表格，更新 `src/help.test.ts` 和 [操作指南](handbook/USAGE.md)。建置相關變更同步更新本手冊及 `scripts/package-local.zsh` 的來源清單。
+- 介面及 HELP 的中英文集中於 `src/messages.json`。修改後執行 `node scripts/help.mjs` 回寫 README。保留 01–12、每節一行原則與三欄表格，更新 `src/help.test.ts` 和 [操作指南](handbook/USAGE.md)。建置相關變更同步更新本手冊及 `scripts/package-local.zsh` 的來源清單。
 - 常規檢查用 `npm run build`、`npm test`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`git diff --check`。變更測試或跨平台腳本時也跑相應的交接驗收。既有例外或平台限制如實列出。
 
 ## 文件或交接工具異動
 
-- [README.md](README.md) 是產品入口，也是內嵌 HELP 的資料來源。交接文字放在 HELP 標記外。人員交辦用 [Agent.md](Agent.md)，倉庫工作規則統一放本檔。操作、建置、驗收及發行的細節各保留在對應手冊。
+- [README.md](README.md) 是產品入口，同步呈現內嵌 HELP 的中文內容。交接文字放在 HELP 標記外。人員交辦用 [Agent.md](Agent.md)，倉庫工作規則統一放本檔。操作、建置、驗收及發行的細節各保留在對應手冊。
 - 編輯後執行 [文件連結測試](src/handoff.test.ts)和 [HELP 測試](src/help.test.ts)。交接工具或來源清單變動時，從實際 ZIP 解壓至新目錄，確認不依賴 Git 紀錄、原機路徑或舊產物。更新文件不需改動產品版本。
 
 ## 分開處理的工作

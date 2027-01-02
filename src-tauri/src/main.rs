@@ -749,7 +749,36 @@ async fn usage() -> Result<usize> {
         .await
         .map_err(|_| "查詢用量失敗".to_string())?
 }
+#[cfg(target_os = "macos")]
+fn prefers_english() -> bool {
+    objc2_foundation::NSLocale::preferredLanguages()
+        .firstObject()
+        .is_some_and(|v| !v.to_string().to_ascii_lowercase().starts_with("zh"))
+}
+
+#[cfg(target_os = "windows")]
+fn prefers_english() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // SAFETY: This Win32 query takes no arguments and returns a LANGID by value.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    language & 0x03ff != 0x04
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn prefers_english() -> bool {
+    !std::env::var("LANG").unwrap_or_default().starts_with("zh")
+}
+
+#[tauri::command]
+fn display_language() -> &'static str {
+    flickr_core::locale::language()
+}
+
 fn main() {
+    flickr_core::locale::initialize(prefers_english());
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -787,6 +816,7 @@ fn main() {
         .manage(flickr_core::trash::Startup::default())
         .manage(album_admin::Stop::default())
         .invoke_handler(tauri::generate_handler![
+            display_language,
             upload::select_uploads,
             upload::forget_uploads,
             download::download_folder,

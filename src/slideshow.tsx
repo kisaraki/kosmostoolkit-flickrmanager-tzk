@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -45,15 +46,15 @@ export function SlideButton({
       className="tool"
       title={
         count < 2
-          ? "請先在膠片批次作業區選取至少 2 筆"
-          : "依膠片順序展示照片與影片封面"
+          ? ui.pleaseSelectAtLeast2Items
+          : ui.displayPhotosAndVideoCoversIn
       }
-      aria-label="幻燈片模式"
+      aria-label={ui.slideshow}
       disabled={count < 2 || busy}
       onClick={open}
     >
       <Presentation size={16} />
-      <span>幻燈片模式</span>
+      <span>{ui.slideshow}</span>
     </button>
   );
 }
@@ -128,14 +129,16 @@ export function SlideSettings({
     else close();
   }
   return (
-    <Modal title="幻燈片模式" close={cancel}>
+    <Modal title={ui.slideshow} close={cancel}>
       {playing ? (
         <div className="show-active">
           <Presentation size={36} />
-          <h3>正在獨立視窗展示 {items.length} 筆</h3>
-          <p>請在播放視窗操作。按 Esc 結束展示並返回膠片區。</p>
-          <button onClick={cancel} title="結束幻燈片並保留選片">
-            結束展示
+          <h3>
+            {ui.playingInASeparateWindow} {items.length} {ui.items3}
+          </h3>
+          <p>{ui.pleaseOperateInThePlaybackWindow}</p>
+          <button onClick={cancel} title={ui.endDisplayAndKeepSelected}>
+            {ui.endSlideshow}
           </button>
         </div>
       ) : (
@@ -155,7 +158,7 @@ export function SlideSettings({
                 }}
               >
                 {items[0]?.thumb ? (
-                  <CachedImage src={items[0].thumb} alt="第一張預覽" />
+                  <CachedImage src={items[0].thumb} alt={ui.firstPreview} />
                 ) : (
                   <Presentation size={20} />
                 )}
@@ -163,22 +166,22 @@ export function SlideSettings({
             </div>
             <div>
               <strong>
-                {photos} 張照片　{videos} 部影片
+                {photos} {ui.photos2}　{videos} {ui.videos}
               </strong>
-              <small>依膠片順序從第 0 張開始</small>
+              <small>{ui.startFromThe0thFilmstrip}</small>
               <small>
                 {s.fullscreen
-                  ? "全螢幕"
+                  ? ui.fullScreen
                   : valid
                     ? width + " × " + height + " px"
-                    : "自訂視窗"}
-                　·　{s.fit ? "符合視窗" : "原始尺寸"}
+                    : ui.customWindow}
+                　·　{s.fit ? ui.fitWindow : ui.originalSize}
               </small>
             </div>
           </div>
           <div className="show-fields">
             <label>
-              切換秒數
+              {ui.secondsPerSlide}
               <input
                 type="number"
                 min="0.1"
@@ -190,7 +193,7 @@ export function SlideSettings({
               />
             </label>
             <label>
-              循環播放次數
+              {ui.loopCount0Unlimited}
               <input
                 type="number"
                 inputMode="numeric"
@@ -205,25 +208,25 @@ export function SlideSettings({
               />
             </label>
             <label>
-              照片縮放
+              {ui.photoScaling}
               <select
                 value={s.fit ? "fit" : "actual"}
                 onChange={(e) => set({ fit: e.target.value === "fit" })}
               >
-                <option value="fit">符合視窗</option>
-                <option value="actual">原始尺寸</option>
+                <option value="fit">{ui.fitWindow}</option>
+                <option value="actual">{ui.originalSize}</option>
               </select>
             </label>
             <label>
-              展示來源
+              {ui.imageSource}
               <select
                 value={s.original ? "original" : "thumb"}
                 onChange={(e) =>
                   set({ original: e.target.value === "original" })
                 }
               >
-                <option value="thumb">縮圖</option>
-                <option value="original">下載原檔</option>
+                <option value="thumb">{ui.thumbnails}</option>
+                <option value="original">{ui.downloadOriginals}</option>
               </select>
             </label>
           </div>
@@ -234,7 +237,7 @@ export function SlideSettings({
                 checked={s.fullscreen}
                 onChange={(e) => set({ fullscreen: e.target.checked })}
               />
-              全螢幕
+              {ui.fullScreen}
             </label>
             <label>
               <input
@@ -251,14 +254,16 @@ export function SlideSettings({
                   )
                 }
               />
-              固定比例
+              {ui.lockRatio}
             </label>
-            <small id="slide-rounds-help">0 無限循環，1 播放一輪</small>
+            <small id="slide-rounds-help">
+              {ui.label0InfiniteLoop1PlayOne}
+            </small>
           </div>
           <fieldset className="show-fields sizes" disabled={s.fullscreen}>
             {(["width", "height"] as const).map((k) => (
               <label key={k}>
-                {k === "width" ? "寬度" : "高度"}（px）
+                {k === "width" ? ui.width : ui.height}（px）
                 <input
                   type="number"
                   min="1"
@@ -271,7 +276,7 @@ export function SlideSettings({
               </label>
             ))}
             <label>
-              比例
+              {ui.ratio}
               <select
                 value={s.ratio}
                 onChange={(e) =>
@@ -294,52 +299,48 @@ export function SlideSettings({
               </select>
             </label>
             <label>
-              方向
+              {ui.direction}
               <select
                 value={s.portrait ? "v" : "h"}
                 onChange={(e) => change(orient(s, e.target.value === "v"))}
               >
-                <option value="h">橫式</option>
-                <option value="v">直式</option>
+                <option value="h">{ui.landscape}</option>
+                <option value="v">{ui.portrait}</option>
               </select>
             </label>
           </fieldset>
           {rounds === undefined && (
-            <small role="alert">
-              循環播放次數請輸入 0 到 4,294,967,295 之間的整數。
-            </small>
+            <small role="alert">{ui.loopPlaybackCountInput0To}</small>
           )}
           {(!interval || !valid) && (
-            <small role="alert">
-              請使用 0.1 秒的倍數，寬高請填入 1 到 32,768 之間的整數。
-            </small>
+            <small role="alert">{ui.use01SecondsMultiplesWidth}</small>
           )}
           {s.original && !!photos && (
             <p className="show-warn">
-              開始時將在背景下載 {photos} 張照片中尚未快取的原檔。每張通常需 1
-              次 Flickr API 查詢，會使用網路流量與磁碟空間。原檔快取有效期 90
-              天，無法取得時改用縮圖。
+              {ui.atStartupTheAppWillDownload} {photos}{" "}
+              {ui.photosInTheBackgroundAllowAbout}
               {remaining !== undefined && photos > remaining && (
                 <strong>
                   {" "}
-                  本小時約剩 {remaining} 次查詢，可能無法下載全部原檔。
+                  {ui.approximatelyRemaining} {remaining}{" "}
+                  {ui.requestsSomeOriginalsMayBeUnavailable}
                 </strong>
               )}
             </p>
           )}
-          {videos > 0 && (
-            <small>
-              影片先顯示封面。5 秒內可選擇在 Flickr 播放，未回應會自動略過。
-            </small>
-          )}
+          {videos > 0 && <small>{ui.videosShowACoverChoosePlayback}</small>}
           <small className="show-hint">
-            ← → 或 PgUp / PgDn 切換　空白鍵暫停或繼續
+            {ui.orPgUpPgDnToNavigateSpace}
             <br />
-            Home / End 首張或末張　Esc 結束展示
+            {ui.homeEndForFirstOrLast}
           </small>
           <div className="buttons">
-            <button type="button" title="保留選片並返回圖庫" onClick={cancel}>
-              取消
+            <button
+              type="button"
+              title={ui.keepSelectedImagesAndReturnTo}
+              onClick={cancel}
+            >
+              {ui.cancel}
             </button>
             <button
               type="submit"
@@ -347,10 +348,10 @@ export function SlideSettings({
               disabled={
                 items.length < 2 || !interval || !valid || rounds === undefined
               }
-              title="從第 0 張開始展示"
+              title={ui.startFromThe0thImage}
             >
               <Play size={14} />
-              開始展示
+              {ui.startSlideshow}
             </button>
           </div>
         </form>
@@ -396,7 +397,8 @@ export function PlayerWindow() {
             try {
               await loadOriginal(id, false);
             } finally {
-              if (alive) setProgress("已處理 " + ++done + " / " + total);
+              if (alive)
+                setProgress(ui.processed2 + " " + ++done + " / " + total);
             }
           });
         window.removeEventListener("keydown", quit);
@@ -412,8 +414,8 @@ export function PlayerWindow() {
   if (!show || error)
     return (
       <main className="show-player">
-        <p>{error || "正在準備展示…"}</p>
-        <button onClick={exit}>結束展示</button>
+        <p>{error || ui.preparingToDisplay}</p>
+        <button onClick={exit}>{ui.endSlideshow}</button>
       </main>
     );
   return (
@@ -514,14 +516,14 @@ function Player({
     } catch (e) {
       if (cursorRef.current === index) {
         opened(false);
-        fail("無法開啟影片。" + String(e));
+        fail(ui.unableToOpenTheVideo + String(e));
       }
     }
   }
-  const ui = controls || paused || !!item.video;
+  const showControls = controls || paused || !!item.video;
   return (
     <main
-      className={"show-player" + (ui ? "" : " quiet")}
+      className={"show-player" + (showControls ? "" : " quiet")}
       onPointerMove={reveal}
     >
       <SlideFrame
@@ -532,34 +534,40 @@ function Player({
         ready={loaded}
       />
       {item.video && (
-        <section className="show-video" role="group" aria-label="影片播放">
+        <section
+          className="show-video"
+          role="group"
+          aria-label={ui.videoIsPlaying}
+        >
           <Film size={20} />
           <strong>
-            {videoOpened ? "已在 Flickr 開啟影片" : "要在 Flickr 播放影片嗎？"}
+            {videoOpened
+              ? ui.aVideoHasAlreadyBeenOpened
+              : ui.doYouWantToPlayThe}
           </strong>
           <small>
             {error ||
               (videoOpened
-                ? "回到此處後按「繼續展示」或空白鍵"
+                ? ui.returnHereAndClickResumeOr
                 : paused
-                  ? "已暫停，自動略過計時也會暫停"
-                  : "5 秒未回應將自動略過")}
+                  ? ui.pausedTheTimerWillAlsoBe
+                  : ui.willBeSkippedAfter5Seconds)}
           </small>
           <div>
             {!videoOpened && (
               <button
                 className="cta"
-                title="暫停展示，在瀏覽器開啟這部影片"
+                title={ui.pausedDisplayOpenTheVideoIn}
                 onClick={() => void playVideo()}
               >
-                在 Flickr 播放影片
+                {ui.playOnFlickr}
               </button>
             )}
             <button
-              title="略過影片封面"
+              title={ui.skipVideoCover}
               onClick={() => act(videoOpened ? "pause" : "next")}
             >
-              {videoOpened ? "繼續展示" : "略過"}
+              {videoOpened ? ui.resume : ui.skip}
             </button>
           </div>
         </section>
@@ -567,34 +575,36 @@ function Player({
       <div className="show-controls">
         <div
           className="show-title"
-          title={show.fullscreen ? undefined : "拖曳移動播放視窗"}
+          title={show.fullscreen ? undefined : ui.dragAndDropToMovePlayback}
           onMouseDown={(event) => {
             if (!show.fullscreen && event.button === 0)
               void invoke("move_slideshow").catch(() => {});
           }}
         >
-          <strong>第 {index} 張</strong>
+          <strong>
+            {ui.round} {index} {ui.photos3}
+          </strong>
           {show.rounds !== 1 && (
             <span className="show-round">
-              第 {cursor.round} / {show.rounds || "∞"} 輪　
+              {ui.round} {cursor.round} / {show.rounds || "∞"} {ui.cycle}　
             </span>
           )}
-          <span>{item.title || "未命名"}</span>
+          <span>{item.title || ui.untitled}</span>
         </div>
         {progress && <small>{progress}</small>}
-        <button title="上一張（← 或 PgUp）" onClick={() => act("prev")}>
+        <button title={ui.previousOrPgUp} onClick={() => act("prev")}>
           <ChevronLeft size={18} />
         </button>
         <button
-          title={paused ? "繼續展示（空白鍵）" : "暫停（空白鍵）"}
+          title={paused ? ui.resumeWithSpace : ui.pauseWithSpace}
           onClick={() => act("pause")}
         >
           {paused ? <Play size={16} /> : <Pause size={16} />}
         </button>
-        <button title="下一張（→ 或 PgDn）" onClick={() => act("next")}>
+        <button title={ui.nextOrPgDn} onClick={() => act("next")}>
           <ChevronRight size={18} />
         </button>
-        <button title="結束展示（Esc）" onClick={exit}>
+        <button title={ui.endDisplayEsc} onClick={exit}>
           <X size={17} />
         </button>
         <div
@@ -665,7 +675,7 @@ function SlideFrame({
           key={url + (waiting ? "-preview" : "")}
           src={url}
           className={fit ? "show-fit" : "show-actual"}
-          alt={item.title || "未命名"}
+          alt={item.title || ui.untitled}
           draggable={false}
           onLoad={(e) => {
             if (!fit) {
@@ -691,12 +701,14 @@ function SlideFrame({
       ) : (
         <div className="show-unavailable">
           <ImageOff size={24} />
-          {waiting ? "載入中…" : "無法顯示預覽"}
+          {waiting ? ui.loading2 : ui.previewNotAvailable}
         </div>
       )}
       {(waiting || failed) && (
         <small role="status" className="show-status">
-          {waiting ? "正在載入原檔…" : "原檔無法顯示，改用縮圖"}
+          {waiting
+            ? ui.loadingOriginalFile
+            : ui.originalFileNotDisplayableUsingThumbnail}
         </small>
       )}
     </>

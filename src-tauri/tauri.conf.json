@@ -1,6 +1,6 @@
 {
   "productName": "tzKflickrmanager",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "identifier": "local.personal.albumindex",
   "build": {
     "frontendDist": "../dist",
@@ -11,7 +11,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "tzKflickrmanager  ·  相簿管理",
+        "title": "tzKflickrmanager",
         "width": 1280,
         "height": 840,
         "minWidth": 900,
@@ -21,7 +21,7 @@
       {
         "label": "quick-upload",
         "url": "index.html#quick-upload",
-        "title": "隨手上傳區",
+        "title": "tzKflickrmanager",
         "width": 250,
         "height": 250,
         "minWidth": 210,

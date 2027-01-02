@@ -1,3 +1,4 @@
+import { ui, challenge, checkedAnswer } from "./i18n";
 import { info as cachedInfo } from "./localCache";
 import { CachedImage } from "./cachedImage";
 import { Problem } from "./problem";
@@ -63,7 +64,7 @@ export function PhotoEditor({
 }: Props) {
   const { id } = photo;
   const [info, setInfo] = useState<Info>();
-  const [busy, setBusy] = useState("核對照片與擁有者…");
+  const [busy, setBusy] = useState(ui.verifyPhotoWithOwner);
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [answer, setAnswer] = useState("");
@@ -121,14 +122,17 @@ export function PhotoEditor({
       setBusy("");
     }
   }
-  const expected = confirmText(id, op === "delete" ? "delete" : "replace");
+  const canonical = confirmText(id, op === "delete" ? "delete" : "replace");
   const revision = info?.revision;
   const token = preview?.token;
   const delta = changes(preview?.fields ?? {}, fields);
   const supported = !!info && ["jpg", "jpeg", "png"].includes(info.format);
+  const expected = challenge(canonical);
   const confirmation = (
     <label>
-      請輸入「{expected}」確認
+      {ui.enter}
+      {expected}
+      {ui.confirm}
       <input
         value={answer}
         onChange={(e) => setAnswer(e.target.value)}
@@ -141,19 +145,26 @@ export function PhotoEditor({
   const permission = (next: Access) => (
     <>
       <p>
-        此操作需要{next === "delete" ? "刪除" : "編輯"}權限。請在 Flickr
-        使用目前帳號重新授權，授權後仍需確認操作。
+        {ui.thisOperationRequires}
+        {next === "delete" ? ui.delete : ui.edit}
+        {ui.permissionPleaseReauthorizeUsingYourFlickr}
       </p>
       <div className="buttons">
-        <button title="返回並保留雲端原檔" onClick={cancel}>
-          {saved ? "只保留本機副本" : "取消"}
+        <button title={ui.returnAndKeepCloudOriginal} onClick={cancel}>
+          {saved ? ui.keepLocalCopyOnly : ui.cancel}
         </button>
         <button
-          title="重新授權以執行此操作"
-          onClick={() => run("請在瀏覽器完成授權…", () => changeAccess(next))}
+          title={ui.reauthorizeToPerformThisOperation}
+          onClick={() =>
+            run(ui.pleaseCompleteAuthorizationInTheBrowser, () =>
+              changeAccess(next),
+            )
+          }
         >
           <ShieldCheck size={14} />
-          切換為{next === "delete" ? "刪除" : "編輯"}權限
+          {ui.switchTo}
+          {next === "delete" ? ui.delete : ui.edit}
+          {ui.permission}
         </button>
       </div>
     </>
@@ -168,24 +179,24 @@ export function PhotoEditor({
             <Image size={24} />
           )}
           <div>
-            <strong>{(info?.title ?? photo.title) || "未命名"}</strong>
+            <strong>{(info?.title ?? photo.title) || ui.untitled}</strong>
             <small>
               Flickr ID　{id}　·　
-              {position ? "膠片批次作業區 " + position : "僅此一張"}
+              {position ? ui.filmstrip2 + " " + position : ui.onlyThisOne}
             </small>
             <small>
-              {info?.date || photo.date || "拍攝時間未知"}
+              {info?.date || photo.date || ui.unknownShootingTime}
               {info?.format ? " · " + info.format.toUpperCase() : ""}
             </small>
           </div>
         </div>
         {skip && (
           <button
-            title="跳至下一張，這張不會上傳"
+            title={ui.skipToNextThisWillNot}
             disabled={!!busy}
             onClick={skip}
           >
-            {saved ? "保留本機副本並處理下一張" : "略過此張"}
+            {saved ? ui.keepLocalCopyAndProcessNext : ui.skipThis}
           </button>
         )}
         {info && (
@@ -195,23 +206,21 @@ export function PhotoEditor({
             ) : op === "rename" ? (
               <>
                 <label>
-                  新標題
+                  {ui.newTitle}
                   <input
-                    aria-label="新標題"
+                    aria-label={ui.newTitle}
                     autoFocus
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                   />
                 </label>
-                <small>
-                  更改 Flickr 照片標題。原始檔名、照片說明和 EXIF 都會保留。
-                </small>
+                <small>{ui.changeFlickrPhotoTitleOriginalFilename}</small>
                 <div className="buttons">
-                  <button title="取消此步驟並返回" onClick={cancel}>
-                    取消
+                  <button title={ui.cancelThisStepAndReturn} onClick={cancel}>
+                    {ui.cancel}
                   </button>
                   <button
-                    title="更新 Flickr 標題，保留原檔與說明"
+                    title={ui.updateFlickrTitleKeepOriginalFilename}
                     className="cta"
                     disabled={
                       !title.trim() ||
@@ -220,7 +229,7 @@ export function PhotoEditor({
                     }
                     onClick={() =>
                       run(
-                        "正在更名…",
+                        ui.inProgressOfRenaming,
                         async () => {
                           const result = await invoke<string>("rename_photo", {
                             id,
@@ -233,34 +242,31 @@ export function PhotoEditor({
                       )
                     }
                   >
-                    儲存標題
+                    {ui.saveTitle}
                   </button>
                 </div>
               </>
             ) : op === "delete" ? (
               <>
-                <p className="risk">
-                  將從 Flickr
-                  帳號及所有相簿永久刪除這張照片。此操作無法復原。若只想從目前相簿移除，請取消並選「解除相簿」。
-                </p>
+                <p className="risk">{ui.deleteFromFlickrAccountAndAll}</p>
                 {confirmation}
                 <div className="buttons">
-                  <button title="取消此步驟並返回" onClick={cancel}>
-                    取消
+                  <button title={ui.cancelThisStepAndReturn} onClick={cancel}>
+                    {ui.cancel}
                   </button>
                   <button
-                    title="永久從 Flickr 和所有相簿刪除，無法復原"
+                    title={ui.permanentlyDeleteFromFlickrAndAll}
                     className="delete-final"
                     disabled={answer !== expected}
                     onClick={() =>
                       run(
-                        "正在刪除，請勿關閉程式…",
+                        ui.deletingPleaseDoNotCloseThe,
                         async () => {
                           await invoke("delete_media", {
                             video: false,
                             id,
                             revision,
-                            confirmation: answer,
+                            confirmation: checkedAnswer(canonical, answer),
                           });
                           finish({ kind: "delete" });
                         },
@@ -269,7 +275,7 @@ export function PhotoEditor({
                     }
                   >
                     <Trash2 size={14} />
-                    永久刪除這張照片
+                    {ui.permanentlyDeleteThisPhoto}
                   </button>
                 </div>
               </>
@@ -277,46 +283,44 @@ export function PhotoEditor({
               <>
                 {supported ? (
                   <>
-                    <p>
-                      編輯 EXIF 需要下載這張照片的原檔，最多 200
-                      MiB。瀏覽縮圖不會下載原檔。
-                    </p>
-                    <small>
-                      先儲存原檔備份與修改版，再決定是否傳回
-                      Flickr。原檔可能含位置等私人資訊。
-                    </small>
+                    <p>{ui.editingEXIFRequiresDownloadingTheOriginal}</p>
+                    <small>{ui.saveTheOriginalFileBackupAnd}</small>
                   </>
                 ) : (
-                  <p>此照片沒有可編輯的 JPEG 或 PNG 原檔。無法以縮圖代替。</p>
+                  <p>{ui.thisPhotoDoesNotHaveA}</p>
                 )}
                 <div className="buttons">
-                  <button title="取消此步驟並返回" onClick={cancel}>
-                    取消
+                  <button title={ui.cancelThisStepAndReturn} onClick={cancel}>
+                    {ui.cancel}
                   </button>
                   <button
-                    title="下載完整原檔以讀取 EXIF，會消耗傳輸流量"
+                    title={ui.downloadTheFullOriginalFileTo}
                     className="cta"
                     disabled={!supported}
                     onClick={() =>
-                      run("下載原檔並讀取 EXIF…", async () => {
-                        const data = await invoke<Preview>("download_exif", {
-                          id,
-                          revision,
-                        });
-                        prepare(data);
-                        edit(data.fields);
-                      })
+                      run(
+                        ui.downloadingOriginalFileAndReadingEXIF,
+                        async () => {
+                          const data = await invoke<Preview>("download_exif", {
+                            id,
+                            revision,
+                          });
+                          prepare(data);
+                          edit(data.fields);
+                        },
+                      )
                     }
                   >
                     <Download size={14} />
-                    下載原檔以編輯
+                    {ui.downloadingOriginalFileForEditing}
                   </button>
                 </div>
               </>
             ) : !saved ? (
               <>
                 <p>
-                  原檔 {size(preview.bytes)}　·　清空欄位會移除該 EXIF 標籤。
+                  {ui.originalFile} {size(preview.bytes)}　
+                  {ui.clearingTheFieldWillRemoveThe}
                 </p>
                 <div className="exif-fields">
                   {tags.map(([key, label, hint]) => (
@@ -336,26 +340,23 @@ export function PhotoEditor({
                     </label>
                   ))}
                 </div>
-                <small>
-                  拍攝時間請使用 YYYY:MM:DD HH:mm:ss。儲存在系統圖片資料夾的
-                  FlickrManager 子目錄，尚不會上傳。
-                </small>
+                <small>{ui.pleaseUseYYYYMMDDHH}</small>
                 <div className="buttons">
-                  <button title="取消此步驟並返回" onClick={cancel}>
-                    取消
+                  <button title={ui.cancelThisStepAndReturn} onClick={cancel}>
+                    {ui.cancel}
                   </button>
                   <button
-                    title="捨棄本次編輯，恢復下載時的欄位值"
+                    title={ui.cancelEditingRestoreTheFieldValues}
                     onClick={() => edit(preview.fields)}
                   >
-                    還原欄位
+                    {ui.restoreField}
                   </button>
                   <button
-                    title="另存原檔及修改版，不覆蓋 Flickr"
+                    title={ui.saveOriginalAndModifiedVersionsDo}
                     className="cta"
                     disabled={!Object.keys(delta).length}
                     onClick={() =>
-                      run("正在驗證影像並儲存本機副本…", async () => {
+                      run(ui.verifyingImageAndSavingLocalCopy, async () => {
                         store(
                           await invoke<Saved>("save_exif", {
                             id,
@@ -367,13 +368,13 @@ export function PhotoEditor({
                     }
                   >
                     <Save size={14} />
-                    儲存本機副本
+                    {ui.savingLocalCopy}
                   </button>
                 </div>
               </>
             ) : (
               <>
-                <p>已儲存原檔備份和修改版，影像資料核對一致。</p>
+                <p>{ui.savedOriginalAndModifiedVersionsImage}</p>
                 <small className="backup-path">{saved.path}</small>
                 <dl className="exif-review">
                   {tags
@@ -382,17 +383,15 @@ export function PhotoEditor({
                       <div key={k}>
                         <dt>{label}</dt>
                         <dd>
-                          {preview.fields[k] || "未設定"} →{" "}
-                          {saved.fields[k] || "已清除"}
+                          {preview.fields[k] || ui.notSet} →{" "}
+                          {saved.fields[k] || ui.deleted}
                         </dd>
                       </div>
                     ))}
                 </dl>
                 <p className="risk">
-                  替換會上傳 {size(saved.bytes)} 完整檔案，覆蓋 Flickr
-                  原檔。其餘 EXIF
-                  可能包含位置資訊，直接圖片網址也可能改變。Flickr
-                  顯示的拍攝時間可能與檔案不同。
+                  {ui.replaceWithUpload} {size(saved.bytes)}{" "}
+                  {ui.completeFileOverwriteFlickrOriginalOther}
                 </p>
                 {access === "read" ? (
                   permission("write")
@@ -401,22 +400,29 @@ export function PhotoEditor({
                     {confirmation}
                     <div className="buttons">
                       <button
-                        title="保留電腦上的修改版，不上傳"
+                        title={ui.keepLocalModifiedVersionDoNot}
                         onClick={cancel}
                       >
-                        只保留本機副本
+                        {ui.keepLocalCopyOnly}
                       </button>
                       <button
-                        title="上傳完整檔案並覆蓋雲端原檔，請先備份"
+                        title={ui.uploadCompleteFileAndOverwriteCloud}
                         disabled={answer !== expected}
                         className="danger"
                         onClick={() =>
                           run(
-                            "上傳並核對 Flickr 原檔版本，請勿關閉程式…",
+                            ui.uploadAndVerifyFlickrOriginalVersion,
                             async () => {
                               const result = await invoke<Info>(
                                 "replace_photo",
-                                { id, token, confirmation: answer },
+                                {
+                                  id,
+                                  token,
+                                  confirmation: checkedAnswer(
+                                    canonical,
+                                    answer,
+                                  ),
+                                },
                               );
                               finish({ kind: "exif", info: result });
                             },
@@ -425,7 +431,7 @@ export function PhotoEditor({
                         }
                       >
                         <Upload size={14} />
-                        替換 Flickr 原檔
+                        {ui.replaceFlickrOriginal}
                       </button>
                     </div>
                   </>
@@ -443,13 +449,13 @@ export function PhotoEditor({
         {error && (
           <p role="alert" className="bad">
             <Problem reason={error} />
-            {uncertain ? " 請關閉後使用「核對同步」，勿重送變更。" : ""}
+            {uncertain ? " " + ui.pleaseCloseAndUseVerifySync : ""}
           </p>
         )}
         {(uncertain || (!info && error)) && (
           <div className="buttons">
-            <button title="關閉此視窗" onClick={cancel}>
-              關閉
+            <button title={ui.closeWindow} onClick={cancel}>
+              {ui.close}
             </button>
           </div>
         )}

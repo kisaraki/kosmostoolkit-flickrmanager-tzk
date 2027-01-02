@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
@@ -69,7 +70,7 @@ export function DownloadDialog({
     if (lock.current || !folder) return;
     lock.current = true;
     setPhase("running");
-    busy("下載中，請勿關閉程式");
+    busy(ui.downloadingPleaseDoNotCloseThe);
     setError("");
     try {
       const queue = items.map((p) => ({ ...p, name: p.title || p.id }));
@@ -106,7 +107,7 @@ export function DownloadDialog({
               )
             ) {
               stop.current = true;
-              setError("已停止後續下載。" + result);
+              setError(ui.downloadStopped + result);
             }
           }
           setResults((before) => new Map(before).set(p.id, result));
@@ -120,7 +121,7 @@ export function DownloadDialog({
         () => stop.current,
       );
     } catch (e) {
-      setError("下載中斷，請核對已下載的項目。" + String(e));
+      setError(ui.downloadInterruptedPleaseCheckTheDownloaded + String(e));
     } finally {
       report([]);
       busy("");
@@ -130,24 +131,30 @@ export function DownloadDialog({
   }
   return (
     <Modal
-      title={done ? "下載結果" : running ? "正在下載" : "下載膠片選片"}
+      title={
+        done
+          ? ui.downloadResult
+          : running
+            ? ui.downloading
+            : ui.selectFilmstrip2
+      }
       close={close}
       locked={running || phase === "picking"}
     >
       <div className="downloads">
         <strong>
-          {photos} 張照片 · {items.length - photos} 部影片
+          {photos} {ui.photo3} {items.length - photos} {ui.videos}
         </strong>
         {!done && !running ? (
           <>
             <button disabled={phase === "picking"} onClick={pick}>
-              選擇下載資料夾…
+              {ui.selectDownloadFolder}
             </button>
-            <small>{folder?.[1] || "請先選擇存放位置"}</small>
+            <small>{folder?.[1] || ui.pleaseSelectAStorageLocation}</small>
             {photos > 0 && (
               <>
                 <label>
-                  Flickr 尺寸
+                  {ui.flickrSize}
                   <select
                     value={size}
                     onChange={(e) => {
@@ -155,30 +162,30 @@ export function DownloadDialog({
                       setAspect("native");
                     }}
                   >
-                    <option value="original">原圖（不修改）</option>
-                    <option value="sq75">正方形 75 × 75</option>
-                    <option value="sq150">正方形 150 × 150</option>
+                    <option value="original">{ui.originalUnmodified}</option>
+                    <option value="sq75">{ui.label75x75Square}</option>
+                    <option value="sq150">{ui.label150x150Square}</option>
                     {[
                       100, 240, 320, 400, 500, 640, 800, 1024, 1600, 2048, 3072,
                       4096, 5120, 6144,
                     ].map((px) => (
                       <option key={px} value={px}>
-                        長邊 {px} px
+                        {ui.longEdge} {px} px
                       </option>
                     ))}
                   </select>
                 </label>
                 {cropping && (
                   <label>
-                    輸出比例
+                    {ui.outputRatio}
                     <select
                       value={aspect}
                       onChange={(e) => setAspect(e.target.value)}
                     >
-                      <option value="native">Flickr 原比例</option>
+                      <option value="native">{ui.flickrOriginalRatio}</option>
                       {["1:1", "4:3", "3:2", "16:9"].map((r) => (
                         <option value={r} key={r}>
-                          {r} 置中裁切（JPEG）
+                          {r} {ui.centerCropJPEG}
                         </option>
                       ))}
                     </select>
@@ -191,52 +198,48 @@ export function DownloadDialog({
                       checked={cache}
                       onChange={(e) => setCache(e.target.checked)}
                     />
-                    將原圖另存至幻燈片快取（90 天）
+                    {ui.saveOriginalToSlideshowCache90}
                   </label>
                 )}
-                <small>
-                  只下載 Flickr 提供的指定尺寸。檔名包含媒體
-                  ID、尺寸與比例，比例用短橫線表示。原圖可能含定位資訊。
-                </small>
+                <small>{ui.downloadOnlySpecifiedSizeFromFlickr}</small>
               </>
             )}
             {photos < items.length && (
-              <small>
-                影片另取 Flickr 提供的原始或最高解析度
-                MP4，不套用照片裁切。沒有可用檔案時保留選片。
-              </small>
+              <small>{ui.downloadFromFlickrForOriginalOr}</small>
             )}
             <small>
-              最多 4 筆同時下載。每筆查詢一次 Flickr
-              尺寸，已驗證相同的檔案會略過，不覆寫同名檔。
+              {ui.upTo4DownloadsSimultaneouslyQuery}
               {remaining !== undefined &&
-                "本小時約剩 " + remaining + " 次 API 請求。"}
+                ui.approximatelyRemaining +
+                  " " +
+                  remaining +
+                  (" " + ui.apiRequests)}
             </small>
             {remaining !== undefined && remaining < items.length && (
-              <strong>剩餘額度可能不足，建議縮小選取範圍。</strong>
+              <strong>{ui.remainingQuotaMayBeInsufficientRecommend}</strong>
             )}
             {error && <span role="alert">{error}</span>}
             <div className="buttons">
               <button onClick={close} disabled={phase === "picking"}>
-                取消
+                {ui.cancel}
               </button>
               <button
                 disabled={!folder || phase === "picking" || remaining === 0}
                 onClick={start}
               >
-                開始下載
+                {ui.startDownload}
               </button>
             </div>
           </>
         ) : (
           <>
             <div role="status">
-              已處理 {results.size} / {items.length} 筆 · 已下載{" "}
-              {success.size - skipped} · 相同略過 {skipped} · 失敗{" "}
-              {results.size - success.size}
+              {ui.processed2} {results.size} / {items.length}{" "}
+              {ui.itemDownloaded} {success.size - skipped} {ui.skipped}{" "}
+              {skipped} {ui.failed} {results.size - success.size}
               {done &&
                 items.length > results.size &&
-                " · 未下載 " + (items.length - results.size)}
+                " " + ui.notDownloaded2 + " " + (items.length - results.size)}
             </div>
             {error && <span role="alert">{error}</span>}
             <small>{folder?.[1]}</small>
@@ -249,12 +252,14 @@ export function DownloadDialog({
                     {typeof r === "string"
                       ? r
                       : r
-                        ? (r.skipped ? "已核對相同 · " : "") +
+                        ? (r.skipped ? ui.verifiedSame + " " : "") +
                           r.name +
-                          (r.warning ? "（已存檔，快取或核對紀錄未寫入）" : "")
+                          (r.warning
+                            ? ui.savedCacheOrVerificationRecordNot
+                            : "")
                         : done
-                          ? "未下載"
-                          : "等待結果"}
+                          ? ui.notDownloaded
+                          : ui.waitingForResults}
                   </div>
                 );
               })}
@@ -264,26 +269,25 @@ export function DownloadDialog({
                 disabled={!!error}
                 onClick={() => {
                   stop.current = true;
-                  setError("已停止後續下載，已開始的檔案會繼續處理。");
+                  setError(ui.stoppedSubsequentDownloadsOngoingFilesWill);
                 }}
               >
-                {error ? "正在等候已開始的下載…" : "停止後續下載"}
+                {error
+                  ? ui.waitingForStartedDownloads
+                  : ui.stopSubsequentDownloads}
               </button>
             ) : (
               <>
                 <strong>
                   {success.size === items.length && whole
-                    ? "是否清空膠片批次作業區？"
+                    ? ui.clearFilmstripArea
                     : success.size
-                      ? "是否移出已確認的選片？"
-                      : "未完成下載，已保留選片。"}
+                      ? ui.removeConfirmedSelections
+                      : ui.incompleteDownloadSelectionsPreserved}
                 </strong>
-                <small>
-                  只移出已下載及核對相同的項目。失敗、未下載及範圍外的選片會保留。電腦和
-                  Flickr 上的檔案不受影響。
-                </small>
+                <small>{ui.removeDownloadedAndVerifiedItemsFailed}</small>
                 <div className="buttons">
-                  <button onClick={close}>保留選片</button>
+                  <button onClick={close}>{ui.keepSelectedItems}</button>
                   {success.size > 0 && (
                     <button
                       onClick={() => {
@@ -292,8 +296,8 @@ export function DownloadDialog({
                       }}
                     >
                       {success.size === items.length && whole
-                        ? "清空作業區"
-                        : "移出已確認項目"}
+                        ? ui.clearFilmstrip
+                        : ui.removeVerifiedItems}
                     </button>
                   )}
                 </div>

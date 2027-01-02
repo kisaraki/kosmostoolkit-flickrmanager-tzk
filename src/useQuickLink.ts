@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useEffect, useMemo, useRef } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import type { TransferLane } from "./transferQueue";
@@ -65,7 +66,7 @@ export function useQuickLink({
         return;
       }
       if (document.querySelector("dialog[open]"))
-        return publish("請先關閉工作視窗的對話框");
+        return publish(ui.pleaseCloseTheDialogBoxOf);
       if (action.type === "readonly") return changeReadOnly(action.value);
       if (!canChange(flags, action.revision)) return;
       if (action.type === "start") start();
@@ -77,7 +78,7 @@ export function useQuickLink({
     drop(id) {
       if (readOnly || confirm) return;
       if (document.querySelector("dialog[open]"))
-        return publish("請先關閉工作視窗的對話框");
+        return publish(ui.pleaseCloseTheDialogBoxOf);
       stage(id);
     },
   };

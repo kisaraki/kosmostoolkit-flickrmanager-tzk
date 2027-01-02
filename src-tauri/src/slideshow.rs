@@ -125,7 +125,7 @@ async fn play(window: &WebviewWindow, show: &Show) -> Result<()> {
         PLAYER,
         WebviewUrl::App("index.html#slideshow".into()),
     )
-    .title("tzKflickrmanager  ·  幻燈片模式")
+    .title(flickr_core::locale::label("slideTitle"))
     .decorations(false)
     .visible(false)
     .resizable(false);

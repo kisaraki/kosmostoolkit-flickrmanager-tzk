@@ -1,3 +1,4 @@
+import { ui, language } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { listen, emitTo } from "@tauri-apps/api/event";
@@ -19,10 +20,10 @@ import "./quickPanel.css";
 
 const panel = getCurrentWindow();
 const statuses = {
-  waiting: "待上傳",
-  sending: "上傳中",
-  done: "已上傳",
-  error: "未確認",
+  waiting: ui.queued,
+  sending: ui.uploading,
+  done: ui.uploaded,
+  error: ui.notConfirmed,
 };
 const two = (n: number) => String(n).padStart(2, "0");
 function time(at: number) {
@@ -52,7 +53,7 @@ function QuickPanel() {
   const done = rows.filter((r) => r.status === "done").length;
   function send(action: QuickAction) {
     void emitTo("main", "quick-action", action).catch(() =>
-      warn("無法連線至工作視窗"),
+      warn(ui.unableToConnectToWorkWindow),
     );
   }
   function cancel() {
@@ -60,7 +61,7 @@ function QuickPanel() {
     mark(undefined);
   }
   useEffect(() => {
-    void setupFrame().catch(() => warn("無法還原視窗設定，請按右鍵選「預設」"));
+    void setupFrame().catch(() => warn(ui.unableToRestoreWindowSettingsPlease));
     const off = listen<QuickView | null>(
       "quick-state",
       ({ payload }) => {
@@ -72,7 +73,7 @@ function QuickPanel() {
       { target: "quick-upload" },
     );
     const refresh = () => send({ type: "refresh" });
-    void off.then(refresh).catch(() => warn("無法接收清單"));
+    void off.then(refresh).catch(() => warn(ui.unableToReceiveList));
     const close = () => {
       pop(undefined);
       cancel();
@@ -118,27 +119,27 @@ function QuickPanel() {
       }
       warn("");
     } catch {
-      warn("視窗設定未完成，請再試一次");
+      warn(ui.windowSettingsIncompletePleaseTryAgain);
     }
   }
   const hint =
     warning ||
     (!view
-      ? "請先以編輯權限連接 Flickr"
+      ? ui.pleaseConnectWithEditingPermissionsFirst
       : view.readOnly
-        ? "唯讀 · 右鍵可解除"
+        ? ui.readOnlyRightClickToRemove
         : dragging !== undefined
-          ? "拖到視窗外放開，移出清單"
+          ? ui.dragToOutsideWindowReleaseTo
           : sending
-            ? `上傳中 ${sending} 筆 · 完成 ${done}/${rows.length}`
+            ? `${ui.uploading} ${sending} ${ui.uploadCompletedCount} ${done}/${rows.length}`
             : view.message ||
               (view.busy
-                ? "工作視窗忙碌中"
+                ? ui.workWindowBusy
                 : pending
-                  ? `待上傳 ${pending} 筆 · 右鍵開始上傳`
+                  ? `${ui.queued} ${pending} ${ui.queuedUploadHint}`
                   : done
-                    ? `已上傳 ${done} 筆`
-                    : "拖入照片或影片"));
+                    ? `${ui.uploaded} ${done} ${ui.items3}`
+                    : ui.dragPhotosOrVideos));
   return (
     <main
       className={over && !disabled ? "over" : ""}
@@ -159,7 +160,7 @@ function QuickPanel() {
     >
       <header
         className={fixed ? "fixed" : ""}
-        title={fixed ? "位置與尺寸已鎖定" : "拖曳移動，拉動邊框調整大小"}
+        title={fixed ? ui.positionAndSizeLocked : ui.dragAndDropDragTheBorder}
         onMouseDown={(e) => {
           if (
             !fixed &&
@@ -168,17 +169,17 @@ function QuickPanel() {
             !(e.target as HTMLElement).closest("button")
           ) {
             e.preventDefault();
-            void panel.startDragging().catch(() => warn("無法移動視窗"));
+            void panel.startDragging().catch(() => warn(ui.cannotMoveWindow));
           }
         }}
       >
         {fixed ? <LockKeyhole size={14} /> : <GripHorizontal size={16} />}
-        <strong>隨手上傳區</strong>
+        <strong>{ui.quickUpload}</strong>
         <span>{rows.length}</span>
-        {view?.readOnly && <ShieldCheck size={14} aria-label="唯讀" />}
+        {view?.readOnly && <ShieldCheck size={14} aria-label={ui.scopeRead} />}
         <button
-          aria-label="隱藏隨手上傳區"
-          title="隱藏，保留清單"
+          aria-label={ui.hideQuickUploadArea}
+          title={ui.hideKeepList}
           onClick={() => void panel.close()}
         >
           <X size={15} />
@@ -207,10 +208,15 @@ function QuickPanel() {
         {rows.length > 0 && (
           <>
             <div className="labels">
-              <span>檔名</span>
-              <span>拖入時間</span>
+              <span>{ui.filename}</span>
+              <span>{ui.addedAt}</span>
             </div>
-            <div className="files" ref={list} role="list" aria-label="上傳清單">
+            <div
+              className="files"
+              ref={list}
+              role="list"
+              aria-label={ui.uploadList}
+            >
               {rows.map((row) => (
                 <div
                   key={row.id}
@@ -221,10 +227,10 @@ function QuickPanel() {
                   title={
                     row.name +
                     " · " +
-                    new Date(row.addedAt).toLocaleString("zh-TW") +
+                    new Date(row.addedAt).toLocaleString(language) +
                     " · " +
                     statuses[row.status] +
-                    (disabled ? "" : " · 拖出移除")
+                    (disabled ? "" : " " + ui.dragOutAndRemove)
                   }
                   onPointerDown={(e) => {
                     if (disabled || !view || e.button !== 0 || !e.isPrimary)
@@ -291,16 +297,16 @@ function QuickPanel() {
       </section>
       {view?.confirm ? (
         <footer className="confirm">
-          全部完成，清空清單？
+          {ui.allCompleteClearList}
           <button
             onClick={() => send({ type: "keep", revision: view.revision })}
           >
-            保留
+            {ui.keep}
           </button>
           <button
             onClick={() => send({ type: "clear", revision: view.revision })}
           >
-            清空
+            {ui.clear}
           </button>
         </footer>
       ) : (
@@ -312,26 +318,27 @@ function QuickPanel() {
         <div role="menu" style={menu}>
           <button
             role="menuitem"
-            title="恢復右下角及 250 × 250 大小"
+            title={ui.restoreBottomRightCornerAnd250}
             onClick={() => void changeFrame(true)}
           >
             <Maximize size={14} />
-            預設
+            {ui.reset2}
           </button>
           <button
             role="menuitemcheckbox"
             aria-checked={fixed}
-            title="鎖定位置及大小"
+            title={ui.lockPositionAndSize}
             onClick={() => void changeFrame(false)}
           >
             <LockKeyhole size={14} />
-            鎖定{fixed && <Check size={15} />}
+            {ui.lock}
+            {fixed && <Check size={15} />}
           </button>
           <button
             role="menuitemcheckbox"
             aria-checked={readOnly}
             disabled={!view || view.busy || view.confirm}
-            title="禁止兩個視窗變更清單或開始上傳"
+            title={ui.prohibitTwoWindowsChangingListOr}
             onClick={() => {
               pop(undefined);
               if (view)
@@ -343,24 +350,25 @@ function QuickPanel() {
             }}
           >
             <ShieldCheck size={14} />
-            唯讀{readOnly && <Check size={15} />}
+            {ui.scopeRead}
+            {readOnly && <Check size={15} />}
           </button>
           <button
             role="menuitem"
             disabled={disabled || !pending}
-            title="上傳全部待上傳原檔，僅自己可見，可能含定位資訊。使用流量和 API 額度。"
+            title={ui.uploadAllUploadedFilesVisibleOnly}
             onClick={() => {
               pop(undefined);
               if (view) send({ type: "start", revision: view.revision });
             }}
           >
             <Upload size={14} />
-            開始上傳
+            {ui.startUpload}
           </button>
         </div>
       )}
     </main>
   );
 }
-document.title = "隨手上傳區";
+document.title = ui.quickUpload;
 createRoot(document.getElementById("root")!).render(<QuickPanel />);

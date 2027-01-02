@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { weeklyStore } from "./localCache";
 import { monday, rebuild, type CacheStatus } from "./weekly";
@@ -39,14 +40,14 @@ export function startWeekly(
       signal.throwIfAborted();
       if (host.busy() || host.paused() || !navigator.onLine) {
         if (!navigator.onLine)
-          status({ waiting: true, text: "每週快取 · 等候網路恢復" });
+          status({ waiting: true, text: ui.weeklyQuickFetchWaitingForNetwork });
         await sleep(400);
         continue;
       }
       if (api && (await invoke<number>("usage")) >= 2800) {
         status({
           waiting: true,
-          text: "每週快取 · 保留 200 次 API 額度，稍後接續",
+          text: ui.weeklyQuickFetchReserved200API,
         });
         await sleep(60000);
         continue;
@@ -83,49 +84,51 @@ export function startWeekly(
         if (/QuotaExceeded|空間不足/.test(message)) {
           status({
             error: true,
-            text: "每週快取 · 儲存空間不足，請釋放空間後重新連線。",
+            text: ui.weeklyQuickFetchStorageSpaceInsufficient,
           });
           return;
         }
         if (/分頁|相簿張數已變動/.test(message)) {
           status({
             error: true,
-            text:
-              "每週快取 · 已保存進度，下次連線接續。仍可瀏覽相簿。" + message,
+            text: ui.weeklyQuickFetchSavedProgressWill + message,
           });
           return;
         }
         if (/HTTP 429|限流|每小時最多/.test(message)) {
           status({
             waiting: true,
-            text: "每週快取 · Flickr 限流，稍後自動接續",
+            text: ui.weeklyQuickFetchFlickrRateLimiting,
           });
           await sleep(60000);
         } else if (
           /清單變動|快取版本已變動/.test(message) &&
           !message.includes("分頁")
         ) {
-          status({ waiting: true, text: "每週快取 · 等候相簿更新" });
+          status({ waiting: true, text: ui.weeklyCacheAlbumUpdatePending });
           await sleep(5000);
         } else if (attempt < 2) {
-          status({ waiting: true, text: "每週快取 · 稍後接續。" + message });
+          status({
+            waiting: true,
+            text: ui.weeklyCacheContinueLater + message,
+          });
           await sleep(30000 * (attempt + 1));
         } else {
           status({
             error: true,
-            text: "每週快取未完成，下次連線接續。" + message,
+            text: ui.weeklyCacheNotCompletedContinueNext + message,
           });
           return;
         }
       }
     }
   }
-  status({ waiting: true, text: "每週快取 · 等候圖庫載入" });
+  status({ waiting: true, text: ui.weeklyCacheLibraryLoadingPending });
   const task = navigator.locks
     ? navigator.locks.request("tzk-weekly-" + owner, { signal }, run)
     : run();
   void task.catch((e) =>
-    status({ error: true, text: "每週快取未完成。" + String(e) }),
+    status({ error: true, text: ui.weeklyCacheNotCompleted + String(e) }),
   );
   return () => control.abort();
 }

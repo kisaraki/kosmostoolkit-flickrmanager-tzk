@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useControlClick } from "./controlClick";
 import { NearViewport } from "./nearViewport";
 import appIcon from "../icon.svg";
@@ -99,7 +100,7 @@ function Thumb({ src, name }: { src?: string; name: string }) {
   const [bad, failed] = useState("");
   if (src === undefined) return <span className="loading" />;
   if (!src || bad === src)
-    return <ImageOff size={20} aria-label="無法讀取縮圖" />;
+    return <ImageOff size={20} aria-label={ui.unableToReadThumbnail} />;
   return (
     <CachedImage
       src={src}
@@ -158,7 +159,7 @@ function Histogram({ src }: { src: string }) {
       height="140"
       className="plot"
       role="img"
-      aria-label="縮圖 RGB 直方圖"
+      aria-label={ui.thumbnailRGBHistogram}
     />
   );
 }
@@ -172,13 +173,18 @@ function Rating({
   change: (v: number) => void;
 }) {
   return (
-    <div className="stars" title="手動星等不影響原檔或 AI 評分">
-      <span>星等</span>
+    <div className="stars" title={ui.manualStarRatingDoesNotAffect}>
+      <span>{ui.starRating}</span>
       {[1, 2, 3, 4, 5].map((n) => (
         <button
-          title={"設定手動星等為 " + n + " 星，不改原檔"}
+          title={
+            ui.setManualStarRatingTo +
+            " " +
+            n +
+            (" " + ui.starDoNotChangeOriginalFile)
+          }
           disabled={disabled}
-          aria-label={n + " 星"}
+          aria-label={n + (" " + ui.star)}
           key={n}
           aria-pressed={value >= n}
           onClick={() => change(value === n ? 0 : n)}
@@ -187,7 +193,7 @@ function Rating({
         </button>
       ))}
       <Tool
-        label="清除星等 (0)"
+        label={ui.clearStarRating0}
         disabled={disabled || !value}
         click={() => change(0)}
       >
@@ -414,7 +420,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
   const flagged = p.batchStrip
     ? selected.size > 0 && [...selected].every((id) => library.flags.has(id))
     : !!item && library.flags.has(item.id);
-  const flagTitle = flagged ? "取消待複核" : "標為待複核";
+  const flagTitle = flagged ? ui.unflag : ui.flagForReview;
   const ratings = p.batchStrip
     ? new Set([...selected].map((id) => options.stars[String(id)] || 0))
     : undefined;
@@ -680,10 +686,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
     return () => window.removeEventListener("keydown", handle);
   });
   const modes: [Mode, string, ReactNode][] = [
-    ["grid", "縮圖 (G)", <LayoutGrid size={15} />],
-    ["list", "詳細資料", <List size={17} />],
-    ["view", "單張檢視 (E)", <Picture size={16} />],
-    ["compare", "雙張比較 (C)", <Columns2 size={16} />],
+    ["grid", ui.thumbnailG, <LayoutGrid size={15} />],
+    ["list", ui.details, <List size={17} />],
+    ["view", ui.viewSingleImageE, <Picture size={16} />],
+    ["compare", ui.compareTwoImagesC, <Columns2 size={16} />],
   ];
   const [previewOpen, setPreviewOpen] = useState(true);
   const marks = (
@@ -697,8 +703,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
         className="inspector-flag"
         title={
           p.batchStrip
-            ? "切換作業區全部選片的待複核旗標（P），不影響雲端"
-            : "切換這張照片的待複核旗標（P）"
+            ? ui.toggleFlagForAllSelectedItems
+            : ui.toggleFlagForThisImageP
         }
         aria-pressed={flagged}
         disabled={busy || emptyBasket}
@@ -714,8 +720,8 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
   const showLeft = side && !trueWide,
     showRight = inspect && !trueWide;
   const d = item ? item.date + (item.fallback ? " *" : "") : "";
-  const label = item?.title || "未命名";
-  const modeInfo = local ? "本機圖庫" : "Flickr";
+  const label = item?.title || ui.untitled;
+  const modeInfo = local ? ui.localLibrary : "Flickr";
   return (
     <div
       className={"shell" + (local ? " jury" : "") + (trueWide ? " full" : "")}
@@ -752,12 +758,12 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 {icon}
                 <span>
                   {m === "grid"
-                    ? "縮圖"
+                    ? ui.thumbnails
                     : m === "list"
-                      ? "清單"
+                      ? ui.list
                       : m === "compare"
-                        ? "比較"
-                        : "單張"}
+                        ? ui.compare
+                        : ui.single}
                 </span>
               </Tool>
               {m === "view" && !uploading && p.slideshow}
@@ -765,7 +771,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           ))}
           {p.upload && (
             <Tool
-              label="上傳"
+              label={ui.upload}
               disabled={busy}
               active={uploading}
               click={() => {
@@ -776,7 +782,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               }}
             >
               <CloudUpload size={17} className="upload-mode" />
-              <span>上傳</span>
+              <span>{ui.upload}</span>
             </Tool>
           )}
         </div>
@@ -786,7 +792,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             <>
               <i className="sep" />
               <Tool
-                label="顯示或隱藏資料夾"
+                label={ui.showOrHideFolder}
                 active={showLeft}
                 click={() => {
                   expand(false);
@@ -797,7 +803,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
               </Tool>
               <Tool
                 label={
-                  p.batchStrip ? "顯示或隱藏膠片批次作業區" : "顯示或隱藏膠卷列"
+                  p.batchStrip
+                    ? ui.showOrHideFilmstrip2
+                    : ui.showOrHideFilmstrip
                 }
                 active={film && !trueWide}
                 click={() => {
@@ -808,7 +816,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <Film size={16} />
               </Tool>
               <Tool
-                label="顯示或隱藏資訊面板"
+                label={ui.showOrHideInfoPanel}
                 active={showRight}
                 click={() => {
                   expand(false);
@@ -821,7 +829,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           )}
           <Tool
             label={
-              local ? "鍵盤快捷鍵與操作說明 (?)" : "HELP 使用說明 (? / F1)"
+              local
+                ? ui.keyboardShortcutsAndOperationGuide
+                : ui.helpUsageGuideF1
             }
             click={() => tips(true)}
           >
@@ -842,15 +852,22 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <strong title={p.title}>{p.title}</strong>
                 {!p.hideCount && (
                   <small>
-                    {items.length.toLocaleString()} {local ? "張" : "筆"}
+                    {items.length.toLocaleString()}{" "}
+                    {local ? ui.photos3 : ui.items3}
                   </small>
                 )}
                 <div className="grow" />
                 {ranked ? (
-                  <span className="badge">{p.info} · 評審排名</span>
+                  <span className="badge">
+                    {p.info} {ui.reviewRanking}
+                  </span>
                 ) : (
                   p.ready && (
-                    <div className="subsets" role="group" aria-label="快速篩選">
+                    <div
+                      className="subsets"
+                      role="group"
+                      aria-label={ui.quickFilter}
+                    >
                       {(
                         [
                           "selected",
@@ -866,14 +883,18 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               : CircleDashed;
                         const active = library.subset === key;
                         const label =
-                          (active ? "取消篩選" : "只看") + subsetLabel[key];
+                          (active ? ui.cancelFilter : ui.onlyView) +
+                          subsetLabel[key];
                         return (
                           <button
                             key={key}
                             disabled={busy || (!active && !library.counts[key])}
                             title={label}
                             aria-label={
-                              label + " " + library.counts[key] + " 張"
+                              label +
+                              " " +
+                              library.counts[key] +
+                              (" " + ui.photos3)
                             }
                             aria-pressed={active}
                             onClick={() => library.switchTo(key)}
@@ -894,15 +915,15 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <div className="controls">
                   {only ? (
                     <>
-                      <b>只看已選</b>
-                      <span>點選可瀏覽，取消勾選即可移出</span>
+                      <b>{ui.onlyViewSelected}</b>
+                      <span>{ui.selectToBrowseUncheckToRemove}</span>
                       <div className="grow" />
                       <button
-                        title="返回快速篩選前的範圍"
+                        title={ui.returnToThePreviousRange}
                         disabled={busy}
                         onClick={() => library.switchTo("all")}
                       >
-                        返回原範圍
+                        {ui.returnToOriginalRange}
                       </button>
                     </>
                   ) : !ranked ? (
@@ -911,14 +932,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         <Search size={14} />
                         <input
                           disabled={busy}
-                          aria-label="搜尋相片檔名"
-                          placeholder={local ? "搜尋檔名" : "搜尋標題"}
+                          aria-label={ui.searchByFileName}
+                          placeholder={
+                            local ? ui.searchByName : ui.searchByTitle
+                          }
                           value={options.text}
                           onChange={(e) => alter({ text: e.target.value })}
                         />
                         {options.text && (
                           <Tool
-                            label="清除搜尋"
+                            label={ui.clearSearch}
                             disabled={busy}
                             click={() => alter({ text: "" })}
                           >
@@ -927,41 +950,45 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         )}
                       </label>
                       <select
-                        aria-label="排序方式"
+                        aria-label={ui.sortMethod}
                         disabled={busy}
                         value={options.order}
                         onChange={(e) => alter({ order: e.target.value })}
                       >
-                        <option value="natural">原始順序</option>
-                        <option value="name">名稱 A–Z</option>
-                        <option value="new">拍攝由新到舊</option>
-                        <option value="old">拍攝由舊到新</option>
-                        <option value="stars">星等由高到低</option>
-                        {local && <option value="size">檔案由大到小</option>}
+                        <option value="natural">{ui.originalOrder}</option>
+                        <option value="name">{ui.nameAZ2}</option>
+                        <option value="new">{ui.shotFromNewToOld}</option>
+                        <option value="old">{ui.shotFromOldToNew}</option>
+                        <option value="stars">{ui.starsFromHighToLow}</option>
+                        {local && (
+                          <option value="size">
+                            {ui.fileSizeFromLargeToSmall}
+                          </option>
+                        )}
                       </select>
                       <select
-                        aria-label="篩選手動星等"
+                        aria-label={ui.manualStarFilter}
                         disabled={busy}
                         value={options.min}
                         onChange={(e) => alter({ min: Number(e.target.value) })}
                       >
-                        <option value="0">全部星等</option>
+                        <option value="0">{ui.allStars}</option>
                         {[5, 4, 3, 2, 1].map((s) => (
                           <option key={s} value={s}>
-                            {s + " ★ 以上"}
+                            {s + (" " + ui.above)}
                           </option>
                         ))}
                       </select>
                       <div className="grow" />
                       <Tool
-                        label="全選篩選結果 (⌘/Ctrl+A)"
+                        label={ui.selectAllFilteredResultsCtrlA}
                         disabled={!canSelect}
                         click={chooseAll}
                       >
                         <CheckCheck size={16} />
                       </Tool>
                       <Tool
-                        label="反向選取 (⌘/Ctrl+I)"
+                        label={ui.inverseSelectionCtrlI}
                         disabled={!canSelect}
                         click={reverse}
                       >
@@ -969,7 +996,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       </Tool>
                       {!p.batchStrip && (
                         <Tool
-                          label="清除選取 (Esc)"
+                          label={ui.clearSelectionEsc}
                           disabled={!canSelect || !selected.size}
                           click={clear}
                         >
@@ -986,35 +1013,35 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 p.empty
               ) : !items.length && p.pending ? (
                 <div className="empty" role="status">
-                  正在整理照片…
+                  {ui.organizingPhotos}
                 </div>
               ) : !items.length ? (
                 <div className="empty">
                   <Search size={32} />
-                  <strong>沒有符合條件的項目</strong>
+                  <strong>{ui.noItemsFound}</strong>
                   {ranked ? (
                     <button
-                      title="取消篩選並查看所有評審結果"
+                      title={ui.cancelFilterAndViewAllReview}
                       disabled={busy}
                       onClick={p.clearResults}
                     >
-                      顯示全部評審結果
+                      {ui.showAllReviewResults}
                     </button>
                   ) : library.subset !== "all" ? (
                     <button
-                      title="返回快速篩選前的瀏覽範圍"
+                      title={ui.returnToBrowsingRangeBeforeQuick}
                       disabled={busy}
                       onClick={() => library.switchTo("all")}
                     >
-                      取消快速篩選
+                      {ui.cancelQuickFilter}
                     </button>
                   ) : (
                     <button
-                      title="取消標題及星等篩選"
+                      title={ui.cancelTitleAndStarFilter}
                       disabled={busy}
                       onClick={() => alter({ text: "", min: 0 })}
                     >
-                      清除搜尋與星等條件
+                      {ui.clearSearchAndStarConditions}
                     </button>
                   )}
                 </div>
@@ -1079,19 +1106,19 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     </div>
                   </div>
                   <button
-                    title="瀏覽上一張照片"
+                    title={ui.viewPreviousPhoto}
                     className="prev"
                     disabled={index === 0 || busy}
-                    aria-label="上一張"
+                    aria-label={ui.previous2}
                     onClick={() => navigate(destination(-1))}
                   >
                     <ChevronLeft size={24} />
                   </button>
                   <button
-                    title="瀏覽下一張照片"
+                    title={ui.nextPhoto}
                     className="next"
                     disabled={index === items.length - 1 || busy}
-                    aria-label="下一張"
+                    aria-label={ui.next3}
                     onClick={() => navigate(destination(1))}
                   >
                     <ChevronRight size={24} />
@@ -1105,7 +1132,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <b>{label}</b>
                     {!ranked && (
                       <button
-                        title="切換目前照片的選取狀態（空白鍵）"
+                        title={ui.toggleSelectionStatusOfTheCurrent}
                         disabled={busy}
                         onClick={() => pick(index, true)}
                         className={active ? "mark" : ""}
@@ -1115,7 +1142,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                         ) : (
                           <SquareDashed size={14} />
                         )}
-                        {active ? "已選取" : "選取"}
+                        {active ? ui.selected3 : ui.select2}
                       </button>
                     )}
                   </div>
@@ -1129,16 +1156,18 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   {mode === "list" && (
                     <div className="listhead">
                       <span></span>
-                      <span>檔名 / 標題</span>
-                      <span>拍攝時間</span>
-                      <span>{ranked ? "分數" : local ? "大小" : "星等"}</span>
+                      <span>{ui.filenameTitle}</span>
+                      <span>{ui.dateTaken2}</span>
+                      <span>
+                        {ranked ? ui.score : local ? ui.size : ui.starRating}
+                      </span>
                     </div>
                   )}
                   <div className={"grid " + mode} ref={grid}>
                     {visible.map((it, k) => {
                       const n = start + k,
                         checked = !ranked && selected.has(it.id),
-                        name = it.title || "未命名",
+                        name = it.title || ui.untitled,
                         src = p.image(it),
                         rating = options.stars[it.id] || 0;
                       return (
@@ -1166,11 +1195,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             title={
                               name +
                               (it.video
-                                ? " · 雙擊在 Flickr 播放影片"
-                                : " · 雙擊看單張，右鍵開啟操作選單")
+                                ? " " + ui.doubleClickToPlayVideoOn
+                                : " " + ui.doubleClickToViewSingleImage)
                             }
                             className="photo"
-                            aria-label={it.video ? "影片 · " + name : name}
+                            aria-label={
+                              it.video ? ui.video2 + " " + name : name
+                            }
                             aria-pressed={checked}
                             disabled={busy}
                             onFocus={() => {
@@ -1194,7 +1225,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               <Thumb src={src} name={name} />
                             )}
                             {it.video && (
-                              <span className="video-label">▶ 影片</span>
+                              <span className="video-label">{ui.video4}</span>
                             )}
                           </button>
                           {mode === "grid" && (
@@ -1206,13 +1237,15 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             <button
                               title={
                                 checked
-                                  ? "取消選取，保留原檔"
-                                  : "將這個項目加入選取"
+                                  ? ui.cancelSelectionKeepOriginalFile
+                                  : ui.addThisItemToSelection
                               }
                               className="tick"
                               disabled={busy}
                               aria-label={
-                                (checked ? "取消選取 " : "加入選取 ") + name
+                                (checked
+                                  ? ui.cancelSelection2 + " "
+                                  : ui.addToSelection + " ") + name
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1228,7 +1261,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               <span
                                 className="review-flag marked"
                                 role="img"
-                                aria-label="待複核"
+                                aria-label={ui.flagged}
                               >
                                 <Flag size={12} fill="currentColor" />
                               </span>
@@ -1241,13 +1274,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                               }
                               title={
                                 (library.flags.has(it.id)
-                                  ? "取消待複核"
-                                  : "標為待複核") + " (P)"
+                                  ? ui.unflag
+                                  : ui.flagForReview) + " (P)"
                               }
                               aria-label={
                                 (library.flags.has(it.id)
-                                  ? "取消待複核 "
-                                  : "標為待複核 ") + name
+                                  ? ui.unflag + " "
+                                  : ui.flagForReview + " ") + name
                               }
                               aria-pressed={library.flags.has(it.id)}
                               disabled={busy}
@@ -1327,21 +1360,21 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   {reviewing ? (
                     <>
                       <Tool
-                        label="縮小"
+                        label={ui.zoomOut}
                         disabled={zoom <= 1}
                         click={() => magnify(zoom - 0.5)}
                       >
                         <ZoomOut size={15} />
                       </Tool>
                       <button
-                        title="將預覽縮放重設為符合視窗"
+                        title={ui.setPreviewZoomToFitWindow}
                         className="plain"
                         onClick={() => magnify(1)}
                       >
-                        {zoom === 1 ? "符合視窗" : zoom + "×"}
+                        {zoom === 1 ? ui.fitWindow : zoom + "×"}
                       </button>
                       <Tool
-                        label="放大縮圖"
+                        label={ui.zoomIn}
                         disabled={zoom >= 4}
                         click={() => magnify(zoom + 0.5)}
                       >
@@ -1352,7 +1385,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     <>
                       <LayoutGrid size={12} />
                       <input
-                        aria-label="縮圖大小"
+                        aria-label={ui.imageSize}
                         type="range"
                         value={width}
                         min={105}
@@ -1364,7 +1397,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     </>
                   ) : null}
                   <Tool
-                    label={trueWide ? "離開專注檢視 (F)" : "專注檢視 (F)"}
+                    label={trueWide ? ui.exitFocusedViewF : ui.focusedViewF}
                     disabled={!item}
                     click={() => {
                       if (!reviewing) change("view");
@@ -1384,7 +1417,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                   onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
                   className="fold"
                 >
-                  <summary>相片預覽</summary>
+                  <summary>{ui.photoPreview}</summary>
                   {previewOpen && (
                     <div className="inside photo-preview">
                       {item ? (
@@ -1395,14 +1428,16 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                             }
                             data-media={item.video ? "video" : "photo"}
                             title={
-                              item.video ? "在 Flickr 播放影片" : "切換單張檢視"
+                              item.video
+                                ? ui.playOnFlickr
+                                : ui.switchToSingleImageView
                             }
                             onClick={open}
                           >
                             <Thumb src={thumb} name={label} />
                             {item.video && (
                               <span className="video-label">
-                                ▶ 在 Flickr 播放
+                                {ui.playOnFlickr2}
                               </span>
                             )}
                           </button>
@@ -1413,21 +1448,25 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                           <dl>
                             {item.album && (local || !p.memberships) && (
                               <>
-                                <dt>{local ? "資料夾" : "相簿歸屬"}</dt>
+                                <dt>
+                                  {local ? ui.folder : ui.albumMembership3}
+                                </dt>
                                 <dd>{item.album}</dd>
                               </>
                             )}
-                            <dt>{item.fallback ? "修改時間" : "拍攝時間"}</dt>
+                            <dt>
+                              {item.fallback ? ui.modifiedTime : ui.dateTaken2}
+                            </dt>
                             <dd>{d || "—"}</dd>
                             {item.size != null && (
                               <>
-                                <dt>檔案大小</dt>
+                                <dt>{ui.fileSize}</dt>
                                 <dd>{sizes(item.size)}</dd>
                               </>
                             )}
                             {item.uploaded && (
                               <>
-                                <dt>上傳時間</dt>
+                                <dt>{ui.dateUploaded}</dt>
                                 <dd>{item.uploaded}</dd>
                               </>
                             )}
@@ -1445,7 +1484,7 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                       ) : (
                         <div className="vacant">
                           <Picture size={26} strokeWidth={1.35} />
-                          <span>選取項目後預覽</span>
+                          <span>{ui.previewAfterSelectingItems}</span>
                         </div>
                       )}
                     </div>
@@ -1464,10 +1503,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           (item && (
             <div className="filmrow">
               <button
-                title="瀏覽上一張"
+                title={ui.goToPreviousImage}
                 className="filmarrow"
                 disabled={busy || destination(-1) === index}
-                aria-label="膠卷上一張"
+                aria-label={ui.filmstripPrevious}
                 onClick={() => navigate(destination(-1))}
               >
                 <ChevronLeft size={17} />
@@ -1478,7 +1517,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                     title={it.title}
                     key={it.id}
                     data-media={it.video ? "video" : "photo"}
-                    aria-label={"膠卷第 " + (start + k + 1) + " 張"}
+                    aria-label={
+                      ui.filmstrip3 + " " + (start + k + 1) + (" " + ui.photos3)
+                    }
                     className={
                       (comparing && start + k === reference
                         ? "reference "
@@ -1512,10 +1553,10 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 ))}
               </div>
               <button
-                title="瀏覽下一張"
+                title={ui.viewNext}
                 className="filmarrow"
                 disabled={busy || destination(1) === index}
-                aria-label="膠卷下一張"
+                aria-label={ui.nextFilmstrip}
                 onClick={() => navigate(destination(1))}
               >
                 <ChevronRight size={17} />
@@ -1540,62 +1581,68 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           >
             <button
               title={
-                item?.video
-                  ? "在 Flickr 播放影片（Enter）"
-                  : "切換單張及瀏覽畫面（Enter）"
+                item?.video ? ui.playFilmEnter : ui.switchSingleAndBrowseEnter
               }
               onClick={open}
             >
               {item.video
-                ? "在 Flickr 播放影片"
+                ? ui.playOnFlickr
                 : reviewing
-                  ? "回到瀏覽"
-                  : "單張檢視"}
+                  ? ui.backToBrowse
+                  : ui.viewSingle}
               <kbd>Enter</kbd>
             </button>
             {items.length >= 2 && (
-              <button title="切換左右雙張比較（C）" onClick={enterCompare}>
-                {comparing ? "退出比較" : "雙張比較"}
+              <button title={ui.compareLeftAndRightC} onClick={enterCompare}>
+                {comparing ? ui.exitComparison : ui.compareTwoPhotos}
                 <kbd>C</kbd>
               </button>
             )}
             {!ranked && (
               <>
                 <button
-                  title="切換這張照片的選取狀態"
+                  title={ui.toggleSelectionStatusOfThisPhoto}
                   onClick={() => pick(index, true)}
                 >
-                  {active ? "取消這張" : "加入選取"}
+                  {active ? ui.cancelThisPhoto : ui.addToSelection}
                   <kbd>Space</kbd>
                 </button>
                 {!p.batchStrip && !only && (
                   <button
-                    title="選取目前篩選結果，包括其他分頁"
+                    title={ui.selectCurrentFilteredResultsIncludingOther}
                     onClick={chooseAll}
                   >
-                    全選篩選結果<kbd>⌘ / Ctrl A</kbd>
+                    {ui.selectAllFilteredResults}
+                    <kbd>⌘ / Ctrl A</kbd>
                   </button>
                 )}
                 {!p.batchStrip && !only && (
-                  <button title="交換篩選範圍內的勾選狀態" onClick={reverse}>
-                    反向選取<kbd>⌘ / Ctrl I</kbd>
+                  <button
+                    title={ui.toggleSelectionStatusOfCheckedItems}
+                    onClick={reverse}
+                  >
+                    {ui.reverseSelect}
+                    <kbd>⌘ / Ctrl I</kbd>
                   </button>
                 )}
               </>
             )}
             {p.batchStrip ? (
               <button
-                title="顯示膠片批次作業區，不變更選片"
+                title={ui.showFilmstripDoNotChangeSelection}
                 onClick={() => {
                   focusBatch.current = true;
                   expand(false);
                   reel(true);
                 }}
               >
-                前往作業區 · {selected.size} 筆
+                {ui.goToFilmstrip} {selected.size} {ui.items3}
               </button>
             ) : (
-              <button title="切換手動待複核旗標" onClick={() => flag(item.id)}>
+              <button
+                title={ui.toggleManualFlaggedStatus}
+                onClick={() => flag(item.id)}
+              >
                 {flagTitle}
                 <kbd>P</kbd>
               </button>
@@ -1603,11 +1650,13 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             {p.openDetails && !item.video && (
               <button
                 title={
-                  local ? "查看這張照片的評分細節" : "在瀏覽器查看這張照片"
+                  local
+                    ? ui.viewRatingDetailsForThisPhoto
+                    : ui.viewPhotoInBrowser
                 }
                 onClick={() => p.openDetails?.(item, index)}
               >
-                {local ? "評分明細" : "在 Flickr 開啟"}
+                {local ? ui.viewRatingDetails : ui.openInFlickr}
               </button>
             )}
             {!p.batchStrip && <Rating value={ratingValue} change={rate} />}
@@ -1616,32 +1665,34 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
       )}
       {help && !local && <HelpDialog close={() => tips(false)} />}
       {help && local && (
-        <Modal title="瀏覽與選片" close={() => tips(false)}>
+        <Modal title={ui.browseAndSelect} close={() => tips(false)}>
           <dl className="keylist">
             {[
               [
-                "單擊 / 雙擊",
+                ui.clickDoubleClick,
                 p.batchStrip
-                  ? "加入或移出膠片批次作業區 / 切換單張檢視"
-                  : "單選 / 切換單張檢視",
+                  ? ui.addOrRemoveFromFilmstripView
+                  : ui.selectToggleSinglePhoto,
               ],
               [
-                local ? "⌘ 或 Ctrl 點擊" : "Control／Ctrl 或 ⌘ 點擊",
-                "加入或取消個別照片",
+                local ? ui.cmdOrCtrlClick : ui.ctrlOrCmdClick,
+                ui.addOrRemoveIndividualPhotos,
               ],
-              ["Shift 點擊", "從上次位置連續選取，可跨頁"],
-              ["⌘ / Ctrl + A、I", "全選篩選結果、反向選取"],
-              ...(local ? [["⌘ / Ctrl + S", "儲存此資料夾的挑片進度"]] : []),
-              ["← ↑ ↓ →", "瀏覽相片，按住 Shift 可連選"],
-              ["Home / End", "第一張 / 最後一張"],
-              ["Page Up / Down", "前後翻頁"],
-              ["空白鍵", "切換目前照片的選取狀態"],
-              ["0 – 5", "清除或指定目前照片星等"],
-              ["P", "標記或取消待複核，與勾選分開"],
-              ["G / E / F", "縮圖 / 單張 / 專注檢視"],
-              ["C / X", "進出雙張比較 / 交換 A 和 B"],
-              ["＋ / －", "調整預覽縮放，放大後可同步拖曳雙圖"],
-              ["Enter / Esc", "切換檢視 / 返回或清除選取"],
+              [ui.shiftClick, ui.fromLastPositionSelectContinuouslyCross],
+              ["⌘ / Ctrl + A、I", ui.selectAllFilterResultsReverseSelect],
+              ...(local
+                ? [["⌘ / Ctrl + S", ui.saveTheSelectionProgressOfThe]]
+                : []),
+              ["← ↑ ↓ →", ui.browsePhotosHoldShiftToSelect],
+              ["Home / End", ui.firstLastPhoto],
+              ["Page Up / Down", ui.previousNextPage],
+              [ui.enter2, ui.toggleSelectionStatusOfCurrentPhoto],
+              ["0 – 5", ui.clearOrSpecifyCurrentPhotoRating],
+              ["P", ui.markOrUnflagSeparateFromCheck],
+              ["G / E / F", ui.thumbnailSingleFocusView],
+              ["C / X", ui.compareDoublePhotosSwapAAnd],
+              ["＋ / －", ui.adjustPreviewZoomDragBothImages],
+              ["Enter / Esc", ui.switchViewReturnOrClearSelection],
             ].map(([a, b]) => (
               <div key={a}>
                 <dt>{a}</dt>
@@ -1651,10 +1702,9 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
           </dl>
           <p>
             {local
-              ? "開啟「挑片進度」可在本機保留星等及評語。"
-              : "星等只保留於本次瀏覽。"}
-            手動星等不影響原檔、Flickr 或 AI
-            評分。篩選及排序會重設選取。單張預覽使用縮圖。
+              ? ui.openSelectionProgressToRetainRatings
+              : ui.starsAreOnlyRetainedForThis}
+            {ui.manualStarRatingsDoNotAffect}
           </p>
         </Modal>
       )}

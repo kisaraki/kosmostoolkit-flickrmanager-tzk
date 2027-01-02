@@ -4,6 +4,7 @@ pub mod auth;
 pub mod cover;
 pub mod download;
 pub mod edits;
+pub mod locale;
 pub mod metadata;
 pub mod slides;
 pub mod trash;

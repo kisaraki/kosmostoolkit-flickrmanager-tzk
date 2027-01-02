@@ -1,17 +1,18 @@
+import { ui } from "./i18n";
 import type { PhotoAction } from "./photoActions";
 import type { Basket } from "./basket";
 
 export const albumActions: Record<string, string> = {
-  add: "加入相簿",
-  create: "新增相簿",
-  move: "轉移相簿",
-  remove: "解除相簿",
+  add: ui.addToAlbum,
+  create: ui.createAlbum,
+  move: ui.moveToAlbum,
+  remove: ui.removeFromAlbum,
 };
 const hints: Record<string, string> = {
-  add: "加入目標相簿，保留原歸屬",
-  create: "以作業區選片建立 Flickr 相簿並指定封面",
-  move: "轉移至既有或新建相簿，核實全部選片後才解除來源",
-  remove: "只解除符合來源的選片，保留原檔及其他相簿",
+  add: ui.addToTargetAlbumKeepOriginal,
+  create: ui.createAnAlbumInTheFilmstrip,
+  move: ui.moveToAnExistingOrNew,
+  remove: ui.removeOnlyItemsMatchingTheSource,
 };
 
 export type BatchCommands = {
@@ -47,10 +48,14 @@ export function BatchActions({
   const save = (
     <button
       disabled={busy || browseOnly || !basket.size}
-      title={marked.size ? "下載連選範圍" : "下載作業區的照片與影片"}
+      title={
+        marked.size
+          ? ui.downloadSelectedRange
+          : ui.downloadPhotosAndVideosFromThe
+      }
       onClick={() => download(marked.size ? marked : undefined)}
     >
-      下載
+      {ui.download}
     </button>
   );
   // A strip range replaces the whole-basket commands, never changes their scope.
@@ -58,35 +63,35 @@ export function BatchActions({
     return (
       <div className={"batch-ops range-ops" + (restore ? " trash-ops" : "")}>
         <button
-          title="只取消這段選片，不會刪除原檔或解除相簿"
+          title={ui.cancelSelectionDoNotDeleteOriginal}
           disabled={busy}
           onClick={() => remove(marked)}
         >
-          移出 {marked.size} 筆
+          {ui.remove} {marked.size} {ui.items3}
         </button>
         <button
           className="danger"
-          title="只核對連選範圍內的照片與影片，範圍外的選片會保留"
+          title={ui.verifySelectedItemsWithinTheRange}
           disabled={busy || browseOnly}
           onClick={() => run("delete", marked)}
         >
-          {restore ? "永久刪除選取項目…" : "刪除選取項目…"}
+          {restore ? ui.permanentlyDeleteSelectedItems : ui.deleteSelectedItems}
         </button>
         {restore ? (
           <button
-            title="復原連選範圍並補回原相簿"
+            title={ui.restoreSelectedRangeAndReturnTo}
             disabled={busy}
             onClick={() => restore(marked)}
           >
-            復原
+            {ui.restore}
           </button>
         ) : null}
         {save}
         <button
-          title="取消範圍，保留作業區全部選片（Esc）"
+          title={ui.cancelRangeKeepAllSelectedItems}
           onClick={cancelRange}
         >
-          取消連選
+          {ui.clearRange}
         </button>
       </div>
     );
@@ -98,7 +103,7 @@ export function BatchActions({
         <div
           className="batch-ops batch-albums"
           role="group"
-          aria-label="相簿管理"
+          aria-label={ui.albumManagement}
         >
           {Object.entries(albumActions).map(([mode, title]) => (
             <button
@@ -106,7 +111,7 @@ export function BatchActions({
               disabled={unavailable || !!albumBlock}
               title={
                 albumBlock ||
-                (!basket.size ? "請先將選片加入膠片批次作業區" : hints[mode])
+                (!basket.size ? ui.pleaseFirstAddSelectedFilmsTo : hints[mode])
               }
               onClick={() => begin(mode)}
             >
@@ -118,35 +123,35 @@ export function BatchActions({
       <div
         className="batch-ops batch-media"
         role="group"
-        aria-label={restore ? "待刪除選片" : "媒體管理"}
+        aria-label={restore ? ui.selectedForDeletion : ui.mediaManagement}
       >
         {restore ? (
           <button
             style={{ gridColumn: "1/-1" }}
-            title="補回原相簿並解除待刪除標記"
+            title={ui.restoreToOriginalAlbumAndRemove}
             disabled={unavailable}
             onClick={() => restore()}
           >
-            復原
+            {ui.restore}
           </button>
         ) : (
           <>
             <button
               title={
                 photoLocked
-                  ? "請先移出作業區內的影片"
-                  : "修改作業區照片的 Flickr 標題（F2）"
+                  ? ui.pleaseFirstRemoveFilmsFromThe
+                  : ui.editTheFlickrTitleOfThe
               }
               disabled={unavailable || photoLocked}
               onClick={() => run("rename")}
             >
-              更名
+              {ui.rename}
             </button>
             <button
               title={
                 photoLocked
-                  ? "請先移出作業區內的影片"
-                  : "逐張編輯原檔的 EXIF，可只保留本機副本"
+                  ? ui.pleaseFirstRemoveFilmsFromThe
+                  : ui.editEXIFOfEachOriginalFile
               }
               disabled={unavailable || photoLocked}
               onClick={() => run("exif")}
@@ -158,28 +163,28 @@ export function BatchActions({
         <button
           title={
             restore
-              ? "從 Flickr 永久刪除作業區的選片"
-              : "選擇移入待刪除相簿或直接永久刪除"
+              ? ui.permanentlyDeleteSelectedFilmsFromThe
+              : ui.moveToTheTrashOrPermanently
           }
           className="danger"
           disabled={unavailable}
           onClick={() => run("delete")}
         >
           {restore
-            ? "永久刪除"
+            ? ui.permanentlyDelete
             : photoLocked
               ? photoCount
-                ? "刪除媒體"
-                : "刪除影片"
-              : "刪除照片"}
+                ? ui.deleteMedia
+                : ui.deleteVideo
+              : ui.deletePhoto}
         </button>
         {save}
         <button
-          title="清空作業區的全部選片，不刪除原檔（Esc）"
+          title={ui.clearAllSelectedFilmsFromThe}
           disabled={busy || !basket.size}
           onClick={() => remove(new Set(basket.keys()))}
         >
-          {restore ? "取消選片" : "清空"}
+          {restore ? ui.cancelSelection : ui.clear}
         </button>
       </div>
     </>

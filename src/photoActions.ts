@@ -1,23 +1,24 @@
+import { ui } from "./i18n";
 export type Access = "read" | "write" | "delete";
 export type PhotoAction = "rename" | "exif" | "delete";
 export type Fields = Record<string, string>;
 export const actionNames = {
-  rename: "照片更名",
-  exif: "修改 EXIF",
-  delete: "刪除照片",
+  rename: ui.renamePhoto,
+  exif: ui.modifyEXIF,
+  delete: ui.deletePhoto,
 };
 export const tags = [
-  ["DateTimeOriginal", "拍攝時間", "2026:03:15 09:30:00"],
-  ["Artist", "作者", "作者姓名"],
-  ["Copyright", "版權", "版權聲明"],
-  ["ImageDescription", "影像說明", "EXIF 說明"],
-  ["Make", "相機廠牌", "Nikon"],
-  ["Model", "相機型號", "Z 8"],
-  ["LensModel", "鏡頭型號", "NIKKOR Z 35mm"],
+  ["DateTimeOriginal", ui.dateTaken2, "2026:03:15 09:30:00"],
+  ["Artist", ui.author, ui.authorSName],
+  ["Copyright", ui.copyright, ui.copyrightStatement],
+  ["ImageDescription", ui.imageDescription, ui.exifExplanation],
+  ["Make", ui.cameraBrand, "Nikon"],
+  ["Model", ui.cameraModel, "Z 8"],
+  ["LensModel", ui.lensModel, "NIKKOR Z 35mm"],
   ["ISO", "ISO", "100"],
-  ["FNumber", "光圈 F 值", "2.8"],
-  ["ExposureTime", "曝光時間（秒）", "1/125 或 0.008"],
-  ["FocalLength", "焦距（mm）", "35"],
+  ["FNumber", ui.fStopValue, "2.8"],
+  ["ExposureTime", ui.exposureTimeSeconds, ui.label1125Or0008],
+  ["FocalLength", ui.focalLengthMm, "35"],
 ] as const;
 export function changes(before: Fields, after: Fields): Fields {
   return Object.fromEntries(

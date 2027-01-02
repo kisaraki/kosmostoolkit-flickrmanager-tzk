@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import type { Photo } from "./reload";
 import type { Album } from "./albumAdmin";
 import {
@@ -103,7 +104,7 @@ export function matchingCheckpoint(
 }
 export async function rebuild(week: string, h: Host) {
   if ((await h.get<string>("complete")) === week) {
-    h.status({ done: true, text: "本週快取已完成" });
+    h.status({ done: true, text: ui.weeklyCacheCompleted });
     return;
   }
   await h.ready(false);
@@ -115,7 +116,9 @@ export async function rebuild(week: string, h: Host) {
       // Replace the partial result wholesale, never splice across snapshots.
       const complete = h.inventory();
       if (complete) return { complete };
-      h.status({ text: "每週快取 · 讀取所有照片第 " + n + " 頁" });
+      h.status({
+        text: ui.weeklyCacheReadAllPhotos + " " + n + (" " + ui.page),
+      });
       return h.page(n);
     }));
   const missing: Photo[] = [];
@@ -147,13 +150,14 @@ export async function rebuild(week: string, h: Host) {
       if (i % 40 === 0 || i + 4 >= list.length)
         h.status({
           text:
-            "每週快取 · " +
-            (retry ? "補載" : "縮圖") +
+            ui.weeklyCache +
+            " " +
+            (retry ? ui.reload2 : ui.thumbnails) +
             " " +
             processed +
             " / " +
             list.length +
-            " 張",
+            (" " + ui.photos3),
         });
     }
   }
@@ -180,13 +184,14 @@ export async function rebuild(week: string, h: Host) {
             if (version !== h.version()) throw Error("快取版本已變動");
             h.status({
               text:
-                "每週快取 · 相簿 " +
+                ui.weeklyQuickFetchAlbum +
+                " " +
                 (i + 1) +
                 " / " +
                 albums.length +
-                " · 第 " +
+                (" " + ui.first + " ") +
                 n +
-                " 頁",
+                (" " + ui.page),
             });
             const page = await h.members(album.id, n);
             return [
@@ -241,12 +246,13 @@ export async function rebuild(week: string, h: Host) {
       // Keep thumbnail/basic data and the other albums' resumable checkpoints.
       publishing = true;
       await h.publish(photos, deferred ? null : memberships, version);
-      if (missing.length) throw Error(missing.length + " 張縮圖未完成");
+      if (missing.length)
+        throw Error(missing.length + (" " + ui.thumbnailNotCompleted));
       if (version !== h.version()) throw Error("清單變動，將重新核對相簿");
       if (deferred) {
         h.status({
           deferred: true,
-          text: `每週快取 · 已保存進度，${deferred} 本相簿清單待確認，下次連線接續。`,
+          text: `${ui.weeklyQuickFetchSavedProgress}${deferred} ${ui.listOfThisAlbumPendingVerification}`,
         });
         return;
       }
@@ -254,11 +260,12 @@ export async function rebuild(week: string, h: Host) {
       h.status({
         done: true,
         text:
-          "本週快取完成 · " +
+          ui.weeklyQuickFetchCompleted +
+          " " +
           photos.length +
-          " 筆，" +
+          (" " + ui.item4) +
           albums.length +
-          " 本相簿",
+          (" " + ui.thisAlbum),
       });
       return;
     } catch (e) {

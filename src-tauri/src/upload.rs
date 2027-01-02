@@ -159,8 +159,8 @@ pub async fn select_uploads(
             let extensions = [IMAGES, VIDEOS].concat();
             app.dialog()
                 .file()
-                .set_title("開啟檔案")
-                .add_filter("照片與影片", &extensions)
+                .set_title(flickr_core::locale::label("openFiles"))
+                .add_filter(flickr_core::locale::label("photosVideos"), &extensions)
                 .blocking_pick_files()
                 .unwrap_or_default()
                 .into_iter()

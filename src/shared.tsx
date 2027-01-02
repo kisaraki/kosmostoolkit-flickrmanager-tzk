@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { pageCount } from "./common";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
@@ -43,27 +44,27 @@ export function Dates({
       <CalendarDays size={17} />
       {children}
       <input
-        aria-label="開始時間"
+        aria-label={ui.startTime}
         type="datetime-local"
         value={range[0]}
         onChange={(e) => onChange([e.target.value, range[1]])}
       />
-      至
+      {ui.to}
       <input
-        aria-label="結束時間"
+        aria-label={ui.endTime}
         type="datetime-local"
         value={range[1]}
         onChange={(e) => onChange([range[0], e.target.value])}
       />
       <button
-        title="取消起訖時間限制"
+        title={ui.cancelTimeRangeRestriction}
         className="plain"
         onClick={() => onChange(["", ""])}
       >
-        清除日期
+        {ui.clearDate}
       </button>
       {range[0] && range[1] && range[0] > range[1] && (
-        <b className="bad">起訖順序有誤</b>
+        <b className="bad">{ui.incorrectOrderOfStartAndEnd}</b>
       )}
     </div>
   );
@@ -83,8 +84,8 @@ export function Pages({
   return (
     <div className="pager">
       <button
-        title="顯示上一頁"
-        aria-label="上一頁"
+        title={ui.showPreviousPage}
+        aria-label={ui.previous}
         disabled={page <= 1}
         onClick={() => go(page - 1)}
       >
@@ -92,8 +93,8 @@ export function Pages({
       </button>
       {page} / {n}
       <button
-        title="顯示下一頁"
-        aria-label="下一頁"
+        title={ui.showNextPage}
+        aria-label={ui.next}
         disabled={page >= n}
         onClick={() => go(page + 1)}
       >
@@ -128,8 +129,8 @@ export function Modal({
       <div className="row">
         <h2>{title}</h2>
         <button
-          title="關閉對話框（Esc）"
-          aria-label="關閉"
+          title={ui.closeDialogBoxEsc}
+          aria-label={ui.close}
           disabled={locked}
           onClick={close}
         >
@@ -261,9 +262,9 @@ export function Message({ text, clear }: { text: string; clear: () => void }) {
     <div className="note" role="status">
       <span>{text}</span>
       <button
-        title="收起這則訊息"
+        title={ui.hideThisMessage}
         className="plain"
-        aria-label="關閉提示"
+        aria-label={ui.closePrompt}
         onClick={clear}
       >
         <X size={14} />

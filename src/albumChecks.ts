@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import type { Photo } from "./reload";
 
 export type AlbumIntent = {
@@ -32,15 +33,17 @@ export type MembershipRead =
 function mismatch(plan: AlbumIntent, row: MembershipRead, id: string) {
   if (row.warning) return row.warning;
   if (!row.info && (row.kind !== "contexts" || plan.mode === "remove"))
-    return "查無照片";
-  if (!row.albums) return "無法讀取相簿歸屬";
+    return ui.noPhotosFound;
+  if (!row.albums) return ui.cannotReadAlbumMembership;
   if (plan.mode !== "remove" && (!plan.to || !row.albums.includes(plan.to)))
-    return "目標相簿尚未列出照片";
+    return ui.targetAlbumNotListedWithPhotos;
   if (plan.mode === "remove" || plan.mode === "move") {
     const from = plan.fromById?.get(id) ?? plan.from;
-    if (!from) return "缺少來源相簿 ID";
+    if (!from) return ui.missingSourceAlbumID;
     if (row.albums.includes(from))
-      return plan.mode === "move" ? "已在目標，仍在來源" : "仍在來源相簿";
+      return plan.mode === "move"
+        ? ui.alreadyInTargetStillInSource
+        : ui.stillInSourceAlbum;
   }
   return "";
 }
@@ -70,7 +73,7 @@ export async function recheck(
       const reason = mismatch(plan, row, id);
       if (reason) {
         retry.push(id);
-        problem ||= "照片 " + id + " " + reason + "。";
+        problem ||= ui.photo + " " + id + " " + reason + "。";
       } else onVerified(id);
       if (row.warning) {
         failure = row.warning;
@@ -79,19 +82,20 @@ export async function recheck(
     } catch (error) {
       retry.push(id);
       failure = String(error);
-      problem = "讀取失敗。" + failure;
+      problem = ui.failedToRead + failure;
       break;
     }
   }
   const remaining = [...plan.remaining.slice(attempted), ...retry];
   const text = remaining.length
-    ? "已核實 " +
+    ? ui.verified +
+      " " +
       (plan.ids.size - remaining.length) +
       " / " +
       plan.ids.size +
-      " 張。" +
+      (" " + ui.photos) +
       problem +
-      "正在自動核實，不會重送變更。"
+      ui.automaticallyVerifyingChangesWillNotBe
     : "";
   return {
     attempted,

@@ -1,3 +1,4 @@
+import { ui, challenge, checkedAnswer } from "./i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Modal } from "./shared";
@@ -47,20 +48,24 @@ export function trashRequest(
   });
 }
 function names(item: TrashItem) {
-  return item.originals.map((a) => a.title || a.id).join("、") || "無原相簿";
+  return (
+    item.originals.map((a) => a.title || a.id).join("、") || ui.noOriginalAlbum
+  );
 }
 export function TrashDetails({ item }: { item?: TrashItem }) {
   if (!item) return null;
   return (
     <div style={{ overflowWrap: "anywhere" }}>
       <p>
-        {item.first_seen ? "首次讀取" : "移入於"}{" "}
+        {item.first_seen ? ui.firstRead : ui.moveTo}{" "}
         {new Date(item.added).toLocaleString()}
       </p>
-      {item.first_seen && <p>依本機首次讀取的時間及版本排隊，最快隔天清理。</p>}
-      <p>原相簿　{names(item)}</p>
+      {item.first_seen && <p>{ui.queueByLocalFirstReadTime}</p>}
+      <p>
+        {ui.originalAlbum}　{names(item)}
+      </p>
       {item.held && (
-        <p className="risk">已暫停自動刪除，請先核對 Flickr 現況。</p>
+        <p className="risk">{ui.pausedAutoDeletePleaseCheckFlickr}</p>
       )}
     </div>
   );
@@ -89,7 +94,7 @@ export function TrashMenu({
     <dialog
       ref={ref}
       className="context album-menu"
-      aria-label="管理待刪除相簿"
+      aria-label={ui.manageTrash}
       onCancel={close}
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
@@ -99,9 +104,9 @@ export function TrashMenu({
         className="danger"
         disabled={disabled}
         onClick={empty}
-        title="列出所有待刪除項目，確認後從 Flickr 永久刪除"
+        title={ui.reviewAllItemsBeforePermanentlyDeleting}
       >
-        清空待刪除相簿
+        {ui.emptyTrash}
       </button>
     </dialog>
   );
@@ -123,52 +128,43 @@ export function TrashDialog({
   const n = rows.length;
   const purge = kind === "purge" || kind === "empty";
   const importing = kind === "import";
-  const phrase =
+  const canonical =
     (importing ? "移入" : kind === "empty" ? "清空" : "永久刪除") +
     " " +
     n +
     " 筆";
+  const phrase = challenge(canonical);
   const title = {
-    choose: "刪除方式",
-    import: "移入舊版清單",
-    empty: "清空待刪除相簿",
-    purge: "永久刪除選取項目",
-    restore: "復原選取項目",
+    choose: ui.deletionOptions,
+    import: ui.importLegacyList2,
+    empty: ui.emptyTrash,
+    purge: ui.permanentlyDeleteSelectedItems2,
+    restore: ui.restoreSelectedItems,
   }[kind];
   return (
     <Modal title={title} close={close}>
       <p>
-        <strong>{mediaCounts(n, rows.filter((p) => p.video).length)}</strong>
-        　共 {n} 筆
+        <strong>{mediaCounts(n, rows.filter((p) => p.video).length)}</strong>　
+        {ui.total2} {n} {ui.items3}
       </p>
       {kind === "choose" || importing ? (
         <>
           <p>
-            {importing &&
-              "這些是舊版留在本機的標記。確認前不會寫入 Flickr 或自動清理。"}
-            移入後會加入 Flickr
-            實體「待刪除相簿」，保留原檔、原相簿歸屬與可見權限。其他裝置也能在
-            Flickr 看到有權瀏覽的項目。
+            {importing && ui.theseAreMarkedItemsLeftOn}
+            {ui.movingItemsToTheFlickrTrash}
           </p>
-          <p className="risk">
-            每天首次啟動並取得刪除權限後，永久刪除最早移入的最多 50 筆，不足 50
-            筆全部刪除。其他裝置加入的項目從本機首次讀取起排隊，最快隔天清理。
-          </p>
+          <p className="risk">{ui.onTheFirstConnectionWithDelete}</p>
           <small>
-            移入需讀取相簿、核對版本、加入並確認歸屬，約 {n * 4} 次 API
-            請求另加相簿分頁。
+            {ui.readingAlbumsCheckingVersionsAddingItems} {n * 4}{" "}
+            {ui.apiRequestsPlusAlbumPages}
           </small>
         </>
       ) : kind === "restore" ? (
-        <p>
-          補回缺少的原相簿歸屬，原相簿已不存在時會以原名稱重建。核實後才從
-          Flickr「待刪除相簿」移出，保留原檔。
-        </p>
+        <p>{ui.missingOriginalMembershipsAreRestoredMissing}</p>
       ) : (
         <p className="risk">
-          {kind === "empty" ? "包括未選取及被篩選隱藏的所有項目。" : ""}將從
-          Flickr
-          圖庫和所有相簿永久刪除下列原檔，無法復原。若移入後檔案版本有變動，會停止刪除。
+          {kind === "empty" ? ui.thisIncludesAllUnselectedAndFiltered : ""}
+          {ui.theseOriginalsWillBePermanentlyDeleted}
         </p>
       )}
       <ol
@@ -181,13 +177,15 @@ export function TrashDialog({
       >
         {rows.map((p, i) => (
           <li key={p.id}>
-            {p.video ? "影片" : "照片"}　{p.title || "未命名"}　·　{p.id}
+            {p.video ? ui.video : ui.photo}　{p.title || ui.untitled}　·　{p.id}
             {prompt.kind !== "choose" && (
               <small style={{ display: "block" }}>
-                {prompt.items[i].first_seen ? "首次讀取 " : "移入 "}
+                {prompt.items[i].first_seen
+                  ? ui.firstRead + " "
+                  : ui.move2 + " "}
                 {new Date(prompt.items[i].added).toLocaleString()}　·　
                 {names(prompt.items[i])}
-                {prompt.items[i].held ? "　·　待核對" : ""}
+                {prompt.items[i].held ? ui.pendingVerification : ""}
               </small>
             )}
           </li>
@@ -195,7 +193,9 @@ export function TrashDialog({
       </ol>
       {(purge || importing) && (
         <label>
-          請輸入「{phrase}」確認
+          {ui.enter}
+          {phrase}
+          {ui.confirm}
           <input
             placeholder={phrase}
             value={text}
@@ -205,16 +205,16 @@ export function TrashDialog({
         </label>
       )}
       <div className="buttons">
-        <button title="關閉並保留選片" onClick={close}>
-          取消
+        <button title={ui.closeAndKeepSelection} onClick={close}>
+          {ui.cancel}
         </button>
         {prompt.kind === "choose" && (
           <button
-            title="進入 Flickr 永久刪除核對流程"
+            title={ui.reviewPermanentDeletionFromFlickr}
             className="danger"
             onClick={() => direct(prompt.plan)}
           >
-            直接永久刪除…
+            {ui.deletePermanently}
           </button>
         )}
         <button
@@ -222,17 +222,17 @@ export function TrashDialog({
           disabled={!n || ((purge || importing) && text !== phrase)}
           title={
             purge
-              ? "確認永久刪除原檔"
+              ? ui.confirmPermanentDeletionOfOriginals
               : kind === "restore"
-                ? "核對並補回原相簿"
-                : "保留原相簿歸屬，加入 Flickr 待刪除相簿"
+                ? ui.checkAndRestoreOriginalAlbums
+                : ui.keepOriginalMembershipsAndAddTo
           }
-          onClick={() => commit(text)}
+          onClick={() => commit(checkedAnswer(canonical, text))}
         >
           {kind === "choose"
-            ? "移入待刪除相簿"
+            ? ui.moveToTrash
             : kind === "restore"
-              ? "復原"
+              ? ui.restore
               : title}
         </button>
       </div>

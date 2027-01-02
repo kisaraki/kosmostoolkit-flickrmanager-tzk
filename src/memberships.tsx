@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Folder } from "lucide-react";
 import { grace, needsRefresh } from "./membershipIndex";
@@ -56,35 +57,42 @@ export function Memberships({
     [names, current],
   );
   return (
-    <section className="memberships" aria-label="所屬相簿">
-      <strong>所屬相簿{current && " · " + current.ids.length}</strong>
+    <section className="memberships" aria-label={ui.albumMembership2}>
+      <strong>
+        {ui.albumMembership2}
+        {current && " · " + current.ids.length}
+      </strong>
       {error && (
         <div role="alert">
           <small>
-            {current ? "更新失敗，暫列上次紀錄。" : "目前無法確認所屬相簿。"}
+            {current
+              ? ui.updateFailedWillKeepLastRecord
+              : ui.currentlyUnableToConfirmAlbumMembership}
             {error}
           </small>
           <button
             type="button"
             disabled={paused}
-            title="重新讀取此項目的所屬相簿"
+            title={ui.reReadTheAlbumThisItem}
             onClick={() => fail(undefined)}
           >
-            重試
+            {ui.retry}
           </button>
         </div>
       )}
       {current && stale && !error && (
         <small role="status">
-          {paused ? "上次紀錄，作業完成後更新" : "上次紀錄，更新中…"}
+          {paused ? ui.lastRecordUpdatedAfterCompletion : ui.lastRecordUpdating}
         </small>
       )}
       {!current ? (
         !error && (
-          <small role="status">{paused ? "作業完成後查詢" : "讀取中…"}</small>
+          <small role="status">
+            {paused ? ui.queryAfterCompletion : ui.loading}
+          </small>
         )
       ) : !rows?.length ? (
-        <small>{stale ? "上次查詢時未加入任何相簿" : "未加入任何相簿"}</small>
+        <small>{stale ? ui.noAlbumAddedWhenLastQuery : ui.noAlbumAdded}</small>
       ) : (
         <ul>
           {rows.map(({ id: key, title }, index) => {

@@ -18,7 +18,7 @@ pub async fn download_folder(
         window
             .dialog()
             .file()
-            .set_title("選擇下載資料夾")
+            .set_title(flickr_core::locale::label("downloadFolder"))
             .blocking_pick_folder()
     })
     .await

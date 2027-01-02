@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import {
   useState,
   useEffect,
@@ -34,9 +35,10 @@ export function PreviewRetry() {
   return count ? (
     <button
       onClick={retryThumbnails}
-      title="只重試畫面上無法讀取的縮圖，不重新建立索引。若仍失敗，請同步以更新網址。"
+      title={ui.retryPreviewForThumbnailsThatCannot}
     >
-      重試預覽（{count}）
+      {ui.retryPreview}
+      {count}）
     </button>
   ) : null;
 }
@@ -147,9 +149,11 @@ function RemoteImage({
     };
   }, [src, data]);
   if (data === undefined)
-    return <span className="loading" aria-label="正在載入縮圖" />;
+    return <span className="loading" aria-label={ui.loadingThumbnail} />;
   if (!data)
-    return <ImageOff size={20} aria-label="無法讀取縮圖，請按重試預覽" />;
+    return (
+      <ImageOff size={20} aria-label={ui.unableToLoadThumbnailPleaseTry} />
+    );
   return (
     <img
       {...props}

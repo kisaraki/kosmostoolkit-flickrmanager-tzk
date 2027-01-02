@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { shortAlbumTail, type MemberPage } from "./membershipPages";
 import type { AlbumIntent } from "./albumChecks";
 import { applyCatalog, type Album, type CatalogChange } from "./albumAdmin";
@@ -348,8 +349,9 @@ export class LibraryIndex {
   }
   pause() {
     this.paused = !this.paused;
-    if (this.paused) this.report({ text: "背景索引已暫停", paused: true });
-    else this.report({ text: "繼續背景同步…" });
+    if (this.paused)
+      this.report({ text: ui.backgroundIndexPaused, paused: true });
+    else this.report({ text: ui.continueBackgroundSync });
   }
   // The user may have navigated since the write. Project against the current
   // album, never against the album which was open when verification began.
@@ -400,7 +402,7 @@ export class LibraryIndex {
           error: true,
           syncing: true,
           deferred: true,
-          text: "相簿歸屬待確認",
+          text: ui.albumMembershipPendingConfirmation,
         });
       }
       return;
@@ -408,7 +410,7 @@ export class LibraryIndex {
     this.changed({
       kind: "uncertain",
       ids,
-      error: "相簿歸屬未完全核實。",
+      error: ui.albumMembershipNotFullyVerified,
       affectedAlbums: affectedAlbums(plan, ids),
     });
   }
@@ -555,10 +557,10 @@ export class LibraryIndex {
     this.syncing = this.needList || this.days.size > 0 || !this.full;
     this.report({
       text: retry
-        ? `Flickr 清單更新中，保留目前畫面，${ms / 1000} 秒後自動重試（${retry}/${retryDelays.length}）。請勿重送變更。`
+        ? `${ui.flickrListUpdatingKeepCurrentScreen}${ms / 1000} ${ui.retryAutomaticallyIn}${retry}/${retryDelays.length}${ui.pleaseDoNotResendChanges}`
         : this.full
-          ? "背景建立索引…"
-          : "背景同步…",
+          ? ui.buildingBackgroundIndex
+          : ui.backgroundSync,
     });
     this.timer = setTimeout(() => {
       this.tail = this.tail.then(async () => {
@@ -617,7 +619,7 @@ export class LibraryIndex {
           if (/HTTP 429/.test(message)) this.retryAt = Date.now() + 60_000;
           this.report({
             pagination,
-            text: "背景同步未完成 · " + message,
+            text: ui.backgroundSyncIncomplete + " " + message,
             error: true,
           });
         }
@@ -650,7 +652,7 @@ export class LibraryIndex {
         valid();
         this.report({
           waiting: true,
-          text: "接近請求上限，保留操作額度，稍後自動繼續",
+          text: ui.nearRequestLimitReservedOperationQuota,
         });
         for (let i = 0; i < 60; i++) {
           await delay(1000);
@@ -664,7 +666,7 @@ export class LibraryIndex {
         (command === "photos" || command === "unfiled_step") &&
         (args?.page === 1 || command === "unfiled_step")
       )
-        this.report({ text: "背景建立索引…" });
+        this.report({ text: ui.buildingBackgroundIndex });
       const result = await host.read<T>(command, args);
       await wait(this);
       return result;
@@ -751,7 +753,7 @@ export class LibraryIndex {
         // Retry the catalogue alone before requesting every source page.
         if (!countsMatch && this.overlays.size && !this.full && retry < 2)
           throw new CatalogDrift(
-            `相簿清單尚未一致，Flickr 回報 ${album.count} 張照片，目前索引 ${photoCount} 張。`,
+            `${ui.albumListNotConsistentFlickrReport} ${album.count} ${ui.photoCurrentlyIndexed} ${photoCount} ${ui.photos}`,
           );
         // A persistent stale catalogue should get one actual listing,
         // not send the user back through the same catalogue retry loop.
@@ -1070,7 +1072,10 @@ export class LibraryIndex {
           );
         }
         if (!done)
-          this.report({ text: "背景索引 " + page + " / " + pages + " 頁" });
+          this.report({
+            text:
+              ui.backgroundIndex + " " + page + " / " + pages + (" " + ui.page),
+          });
       }
     } else if (!this.full && !this.days.size) this.display(this.current, true);
     if (catalogError) {

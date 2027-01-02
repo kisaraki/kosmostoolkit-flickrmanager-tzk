@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { Problem } from "./problem";
 import { useState } from "react";
 import { Modal } from "./shared";
@@ -44,16 +45,24 @@ export function DraftAlbum({
   return (
     <Modal
       title={
-        creating ? "新增空相簿" : removing ? "移除本機空相簿" : "本機空相簿"
+        creating
+          ? ui.createEmptyAlbum
+          : removing
+            ? ui.removeLocalEmptyAlbum3
+            : ui.localEmptyAlbum
       }
       close={close}
     >
       {removing ? (
-        <p>移除本機空相簿「{old}」？Flickr 圖庫與作業區的照片會保留。</p>
+        <p>
+          {ui.removeLocalEmptyAlbum2}
+          {old}
+          {ui.flickrLibraryAndFilmstripPhotosWill}
+        </p>
       ) : (
         <>
           <label>
-            相簿名稱
+            {ui.albumName}
             <input
               maxLength={255}
               value={name}
@@ -63,21 +72,21 @@ export function DraftAlbum({
               }}
             />
           </label>
-          <p>
-            Flickr
-            需要至少一張照片。空相簿只儲存在這台電腦的目前帳號下。加入作業區照片並確認封面後才會建立雲端相簿。
-          </p>
+          <p>{ui.flickrRequiresAtLeastOnePhoto}</p>
           {!creating && (
             <button
-              title="選擇封面並在 Flickr 建立相簿"
+              title={ui.selectCoverAndCreateAlbumOn}
               disabled={name !== old || !count || !canWrite}
               onClick={publish}
             >
               {!count
-                ? "請先將照片加入膠片批次作業區"
+                ? ui.addPhotosToFilmstrip
                 : !canWrite
-                  ? "請先切換為編輯權限"
-                  : "加入作業區 " + count + " 張照片並選擇封面"}
+                  ? ui.switchToEditMode
+                  : ui.addToFilmstrip +
+                    " " +
+                    count +
+                    (" " + ui.addPhotoAndSelectCover)}
             </button>
           )}
         </>
@@ -90,23 +99,27 @@ export function DraftAlbum({
       <div className="buttons">
         {!creating && !removing && (
           <button
-            title="只移除本機空相簿"
+            title={ui.removeLocalEmptyAlbum}
             className="danger"
             onClick={() => remove(true)}
           >
-            移除空相簿
+            {ui.removeEmptyAlbum}
           </button>
         )}
-        <button title="取消此步驟並返回" onClick={close}>
-          取消
+        <button title={ui.cancelThisStepAndReturn} onClick={close}>
+          {ui.cancel}
         </button>
         <button
-          title={removing ? "移除本機相簿名稱" : "儲存本機相簿名稱"}
+          title={removing ? ui.removeLocalAlbumName : ui.saveLocalAlbumName}
           className={removing ? "danger" : "cta"}
           disabled={!removing && !ok}
           onClick={submit}
         >
-          {removing ? "確認移除" : creating ? "建立本機空相簿" : "相簿更名"}
+          {removing
+            ? ui.confirmRemoval
+            : creating
+              ? ui.createLocalEmptyAlbum
+              : ui.renameAlbum}
         </button>
       </div>
     </Modal>

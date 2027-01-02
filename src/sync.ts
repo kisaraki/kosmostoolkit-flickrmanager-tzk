@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 export function photoId(value: string) {
   const s = value.trim();
   if (/^[0-9]{1,31}$/.test(s)) return s;
@@ -45,14 +46,14 @@ export function comparison(
 ) {
   if (!remote)
     return local
-      ? "桌面清單仍列出此照片，Flickr 目前查不到。請核對帳號並重新整理。"
-      : "目前帳號找不到此照片。單次查無資料無法證明已刪除。";
-  if (!local) return "Flickr 仍有此照片。目前桌面清單未載入這張照片。";
+      ? ui.theDesktopListStillShowsThis
+      : ui.theAccountCannotFindThisPhoto;
+  if (!local) return ui.flickrStillHasThisPhotoThe;
   const fields = [
-    local.title !== remote.title ? "標題" : "",
-    local.date !== remote.date ? "拍攝時間" : "",
+    local.title !== remote.title ? ui.title : "",
+    local.date !== remote.date ? ui.dateTaken2 : "",
   ].filter(Boolean);
   return fields.length
-    ? "桌面與 Flickr 的" + fields.join("、") + "不同，請重新整理。"
-    : "桌面標題和拍攝時間與 Flickr 一致。";
+    ? ui.desktopAndFlickr + fields.join("、") + ui.differentPleaseReorganize
+    : ui.desktopTitleAndShootingTimeMatch;
 }

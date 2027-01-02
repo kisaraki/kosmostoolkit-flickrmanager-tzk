@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { CachedImage } from "./cachedImage";
 import {
   type ReactNode,
@@ -270,21 +271,28 @@ export function BatchStrip({
         if (e.key !== "?" && e.key !== "F1") e.stopPropagation();
       }}
       className="batch-strip"
-      aria-label="膠片批次作業區"
+      aria-label={ui.filmstrip2}
     >
       <div className="batch-count">
         <div className="batch-total">
-          <strong>膠片批次作業區</strong>
+          <strong>{ui.filmstrip2}</strong>
           <span aria-live="polite">
-            {rows.length.toLocaleString()} {photoLocked ? "筆" : "張"}
+            {rows.length.toLocaleString()}{" "}
+            {photoLocked ? ui.items3 : ui.photos3}
           </span>
         </div>
-        {marked.size ? <small>連選 {marked.size} 筆</small> : marks}
+        {marked.size ? (
+          <small>
+            {ui.select} {marked.size} {ui.items3}
+          </small>
+        ) : (
+          marks
+        )}
       </div>
       <button
-        title="向左瀏覽作業區"
+        title={ui.goLeftInFilmstrip2}
         className="plain"
-        aria-label="向左捲動作業區"
+        aria-label={ui.goLeftInFilmstrip}
         disabled={!rows.length}
         onClick={() => scroll(-1)}
       >
@@ -294,8 +302,8 @@ export function BatchStrip({
         {!rows.length && (
           <small>
             {restore
-              ? "選取待刪除項目後，可復原或永久刪除。"
-              : "點選照片或影片，可跨相簿累積選片。"}
+              ? ui.afterSelectingItemsForDeletionYou
+              : ui.selectPhotosOrVideosYouCan}
           </small>
         )}
         {!!rows.length && (
@@ -312,12 +320,12 @@ export function BatchStrip({
                 <button
                   className="batch-preview"
                   aria-pressed={marked.has(p.id)}
-                  aria-label={"選取作業區項目 " + (p.title || p.id)}
+                  aria-label={ui.selectFilmstripItems + " " + (p.title || p.id)}
                   title={
                     (p.title || p.id) +
                     " · " +
                     label(source) +
-                    " · 拖曳排序，Shift 連選，雙擊預覽"
+                    (" " + ui.dragAndDropToSortShift)
                   }
                   disabled={busy}
                   onDragStart={(e) => e.preventDefault()}
@@ -351,13 +359,19 @@ export function BatchStrip({
                   disabled={busy}
                   title={
                     marked.has(p.id)
-                      ? "移出選取的 " + marked.size + " 筆，保留原檔"
-                      : "移出這一筆，保留原檔"
+                      ? ui.removeSelected +
+                        " " +
+                        marked.size +
+                        (" " + ui.keepOriginalNote)
+                      : ui.removeThisEntryKeepOriginalFile
                   }
                   aria-label={
                     marked.has(p.id)
-                      ? "移出選取的 " + marked.size + " 筆"
-                      : "移出作業區 " + (p.title || p.id)
+                      ? ui.removeSelected +
+                        " " +
+                        marked.size +
+                        (" " + ui.items3)
+                      : ui.removeFromFilmstrip + " " + (p.title || p.id)
                   }
                   onClick={() =>
                     remove(marked.has(p.id) ? marked : new Set([p.id]))
@@ -392,9 +406,9 @@ export function BatchStrip({
         )}
       </div>
       <button
-        title="向右瀏覽作業區"
+        title={ui.browseRight}
         className="plain"
-        aria-label="向右捲動作業區"
+        aria-label={ui.rollRight}
         disabled={!rows.length}
         onClick={() => scroll(1)}
       >
@@ -407,15 +421,15 @@ export function BatchStrip({
         cancelRange={() => mark(null)}
       />
       {picked && (
-        <Modal title="膠片批次作業區" close={() => view("")}>
+        <Modal title={ui.filmstrip2} close={() => view("")}>
           <div className="photo-identity">
             {picked.photo.thumb && (
               <CachedImage alt="" src={picked.photo.thumb} />
             )}
             <div>
-              <strong>{picked.photo.title || "未命名"}</strong>
+              <strong>{picked.photo.title || ui.untitled}</strong>
               <small>
-                來源　{label(picked.source)}　·　ID {preview}
+                {ui.source}　{label(picked.source)}　·　ID {preview}
               </small>
               <small>{picked.photo.date}</small>
             </div>
@@ -423,22 +437,22 @@ export function BatchStrip({
           <div className="buttons">
             {picked.photo.video && (
               <button
-                title="在瀏覽器開啟影片"
+                title={ui.openInBrowser}
                 onClick={() => play(picked.photo)}
               >
-                在 Flickr 播放影片
+                {ui.playOnFlickr}
               </button>
             )}
             <button
-              title="只取消這筆選片，保留原檔"
+              title={ui.cancelSelectionOnlyKeepOriginalFile}
               onClick={() => {
                 remove(new Set([preview]));
               }}
             >
-              移出作業區
+              {ui.removeFromFilmstrip}
             </button>
-            <button title="關閉此視窗" onClick={() => view("")}>
-              關閉
+            <button title={ui.closeWindow} onClick={() => view("")}>
+              {ui.close}
             </button>
           </div>
         </Modal>

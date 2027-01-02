@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { CachedImage } from "./cachedImage";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -119,33 +120,35 @@ export function Compare({
     });
   }
   return (
-    <section className="compare" aria-label="雙張比較">
+    <section className="compare" aria-label={ui.compareTwoPhotos}>
       <div className="compare-tools">
         <button
           disabled={disabled}
-          title="將 B 換到左側固定 (X)"
+          title={ui.moveBToTheLeftFixed}
           onClick={swap}
         >
           <ArrowLeftRight size={14} />
-          交換 A / B
+          {ui.swapAB}
         </button>
         <div className="grow" />
-        <small>{zoom > 1 ? "拖曳同步平移" : "同步縮放"}</small>
+        <small>
+          {zoom > 1 ? ui.dragAndDropToSynchronize : ui.synchronizeZoom}
+        </small>
         <button
           disabled={zoom === 1}
           onClick={() => {
             setShift(center);
             reset();
           }}
-          title="重設兩張照片的縮放和位置"
+          title={ui.resetTheZoomAndPositionOf}
         >
           <RotateCcw size={13} />
-          重設
+          {ui.reset}
         </button>
       </div>
       <div className="duo">
         {[a, b].map((side, i) => {
-          const title = side.asset.title || "未命名",
+          const title = side.asset.title || ui.untitled,
             letter = i === 0 ? "A" : "B";
           const selected = side.marked && !!choose;
           return (
@@ -163,10 +166,10 @@ export function Compare({
                 {i === 0 ? (
                   <>
                     <Pin size={13} />
-                    參考
+                    {ui.reference}
                   </>
                 ) : (
-                  <>候選</>
+                  <>{ui.candidate}</>
                 )}
                 <div className="grow" />
                 {side.rank ? (
@@ -174,22 +177,22 @@ export function Compare({
                 ) : selected ? (
                   <span>
                     <Check size={12} />
-                    已選
+                    {ui.selected}
                   </span>
                 ) : null}
                 {i === 1 && (
                   <>
                     <button
-                      title="上一張候選"
-                      aria-label="上一張候選"
+                      title={ui.previousCandidate}
+                      aria-label={ui.previousCandidate}
                       disabled={disabled || !back}
                       onClick={() => move(-1)}
                     >
                       <ChevronLeft size={15} />
                     </button>
                     <button
-                      title="下一張候選"
-                      aria-label="下一張候選"
+                      title={ui.next2}
+                      aria-label={ui.next2}
                       disabled={disabled || !forward}
                       onClick={() => move(1)}
                     >
@@ -245,10 +248,15 @@ export function Compare({
                 <button
                   disabled={disabled}
                   className="keep"
-                  title={"只調整這一對的勾選，保留 " + letter + "，不更動原檔"}
+                  title={
+                    ui.onlyAdjustTheCheckboxForThis +
+                    " " +
+                    letter +
+                    ui.doNotModifyTheOriginalFile
+                  }
                   onClick={() => choose(i === 0)}
                 >
-                  保留 {letter}
+                  {ui.keep} {letter}
                 </button>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import type { Activity } from "./libraryIndex";
 export function signal(
   activity: Activity | null,
@@ -5,28 +6,33 @@ export function signal(
   provisional = false,
 ) {
   if (activity?.catalog && kind === "sync")
-    return { color: "amber", text: "相簿清單待更新，仍可瀏覽已知相簿" };
+    return { color: "amber", text: ui.albumListNeedsUpdatingStillBrowse };
   if (activity?.deferred)
-    return { color: "amber", text: "相簿歸屬尚未確認，請勿重送變更" };
+    return { color: "amber", text: ui.albumMembershipHasNotBeenConfirmed };
   if (!activity && provisional)
     return {
       color: "amber",
-      text: "Flickr 總數與實收筆數不同，可繼續瀏覽，無須重試",
+      text: ui.flickrTotalCountDiffersFromReceived,
     };
   const index = kind === "index";
   if (!activity || !(index ? activity.rebuilding : activity.syncing))
-    return { color: "green", text: "無需手動操作" };
+    return { color: "green", text: ui.noManualOperationRequired };
   if (activity.error)
-    return { color: "red", text: index ? "請立即手動重建" : "請立即手動同步" };
+    return {
+      color: "red",
+      text: index
+        ? ui.pleaseManuallyRebuildImmediately
+        : ui.pleaseManuallySyncImmediately,
+    };
   return {
     color: "blue",
     text: activity.paused
-      ? "已暫停，請按繼續"
+      ? ui.hasBeenPausedPleasePressContinue
       : activity.waiting
-        ? "等待額度，自動續行"
+        ? ui.waitingForQuotaWillAutoRetry
         : index
-          ? "自動重建中"
-          : "自動同步中",
+          ? ui.automaticallyRebuilding
+          : ui.automaticallySyncing,
   };
 }
 
@@ -39,17 +45,18 @@ export function syncCommand(
 ) {
   if (activity?.error && !(activity.deferred && membershipRetry))
     return {
-      label: activity.deferred || activity.catalog ? "更新清單" : "重試同步",
+      label:
+        activity.deferred || activity.catalog ? ui.refreshList : ui.retrySync,
       retry: true,
       full: !!activity.rebuilding,
     };
   return {
     label:
       scope === "list"
-        ? "重新整理"
+        ? ui.refresh
         : scope === "day"
-          ? "同步此群"
-          : "同步本頁日期",
+          ? ui.syncGroup
+          : ui.syncThisPageDate,
     retry: false,
     full: false,
   };

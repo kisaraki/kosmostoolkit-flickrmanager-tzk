@@ -1307,3 +1307,24 @@ kbd {
   flex: none;
   color: var(--accent);
 }
+
+/* Longer English labels share the existing compact toolbar layout. */
+:lang(en).shell .modes .tool {
+  padding-inline: 8px;
+}
+:lang(en).shell .intro small {
+  max-width: min(480px, 94%);
+  line-height: 1.45;
+  white-space: normal;
+}
+@media (max-width: 1380px) {
+  :lang(en).shell:not(.jury):has(.toolbar select) .modes .tool span {
+    display: none;
+  }
+  :lang(en).shell .toolbar button {
+    padding-inline: 5px;
+  }
+  :lang(en).shell .toolbar select {
+    max-width: 118px;
+  }
+}

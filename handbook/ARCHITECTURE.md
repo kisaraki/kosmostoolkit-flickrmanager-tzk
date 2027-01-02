@@ -11,7 +11,7 @@
 | Flickr 核心 | [Rust 函式庫](../flickr-core/src/lib.rs)與[依賴](../flickr-core/Cargo.toml) | 由主程式引用，無獨立安裝包 |
 | 建置與驗收 | [npm 指令](../package.json)、[工作區](../Cargo.toml)、[重建腳本](../scripts/rebuild.mjs) | 一份 npm 鎖定檔與一份 Cargo 鎖定檔，測試涵蓋三個 Rust 成員 |
 
-`npm run build` 先檢查兩套 TypeScript，再產生兩套前端。主程式從 [README](../README.md#help-操作手冊) 擷取 HELP，請保留完整原檔及標記。兩個桌面程式各讀自己的 Tauri 設定，分別維護產品識別、權限、圖示及版本。重建相簿管理不需啟動模型或評審服務。
+`npm run build` 先檢查兩套 TypeScript，再產生兩套前端。[語系檔](../src/messages.json) 集中管理介面、原生視窗、授權頁及兩種語言的 HELP。程式啟動時讀取系統顯示語言，先決定語系再載入視窗。修改 HELP 後用 `node scripts/help.mjs` 更新 README 中文說明。技術錯誤先依原文判斷，未知錯誤保留原文。兩個桌面程式各讀自己的 Tauri 設定，分別維護產品識別、權限、圖示及版本。重建相簿管理不需啟動模型或評審服務。
 
 ## 從哪裡讀程式
 
@@ -49,7 +49,7 @@ flowchart TD
 | 相簿本身的更名、刪除 | [介面操作](../src/albumAdmin.ts)、[命令](../src-tauri/src/album_admin.rs) | [相簿預覽與執行](../flickr-core/src/album_admin.rs) |
 | 個別媒體、EXIF 與原檔 | [編輯器](../src/photoEditor.tsx) | [編輯與刪除](../flickr-core/src/edits.rs)、[ExifTool](../flickr-core/src/metadata.rs) |
 | 待刪除與復原 | [介面](../src/trash.tsx) → [命令](../src-tauri/src/trash.rs) | [本機紀錄、復原與每日清理](../flickr-core/src/trash.rs) |
-| 說明與更新 | [HELP](../src/helpDialog.tsx)、[更新介面](../src/updates.tsx) | `README.md`、`src/help.ts`、[更新驗證](../src-tauri/src/updates.rs)、[Tauri 設定](../src-tauri/tauri.conf.json) |
+| 說明與更新 | [HELP](../src/helpDialog.tsx)、[更新介面](../src/updates.tsx) | `src/messages.json`、`src/i18n.ts`、`src/help.ts`、[更新驗證](../src-tauri/src/updates.rs)、[Tauri 設定](../src-tauri/tauri.conf.json) |
 | 本機評審與付費複評 | [Frame Jury](../jury/src/main.tsx) → [命令](../jury/src-tauri/src/main.rs) | [掃描、評審、匯出](../jury/src-tauri/src/lib.rs)、[模型](../jury/src-tauri/src/cloud.rs)、[進度](../jury/src-tauri/src/progress.rs) |
 
 ## 隨手上傳區與工作視窗

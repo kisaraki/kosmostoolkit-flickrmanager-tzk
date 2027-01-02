@@ -1,3 +1,4 @@
+import { ui, challenge, checkedAnswer } from "./i18n";
 import { AlbumCover, type CoverProps } from "./albumCover";
 import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
@@ -62,7 +63,7 @@ export function AlbumMenu({
       <dialog
         ref={menu}
         className="context album-menu"
-        aria-label={"管理相簿 " + album.title}
+        aria-label={ui.manageAlbum + " " + album.title}
         onCancel={close}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -87,26 +88,26 @@ export function AlbumMenu({
       >
         <strong>{album.title}</strong>
         <button
-          title="修改相簿名稱，保留照片標題"
+          title={ui.editAlbumNameKeepPhotoTitles}
           onClick={() => choose("rename")}
         >
           <Pencil size={14} />
-          相簿更名
+          {ui.renameAlbum}
         </button>
         <button
-          title="從相簿中選取一張照片作為 Flickr 封面"
+          title={ui.selectAPhotoFromTheAlbum}
           onClick={() => choose("cover")}
         >
           <Image size={14} />
-          變更相簿封面
+          {ui.changeAlbumCover}
         </button>
         <button
-          title="選擇只移除相簿，或同時永久刪除照片與影片"
+          title={ui.albumDeleteOptions}
           className="danger"
           onClick={() => choose("remove")}
         >
           <Trash2 size={14} />
-          刪除相簿
+          {ui.deleteAlbum}
         </button>
       </dialog>
     );
@@ -125,7 +126,8 @@ export function AlbumMenu({
   const required = purge ? "delete" : "write";
   const allowed = purge ? access === "delete" : access !== "read";
   const canStop = purge && allowed;
-  const typed = preview ? confirmationFor(preview) : "";
+  const canonical = preview ? confirmationFor(preview) : "";
+  const typed = challenge(canonical);
   const targetCount = preview
     ? preview.total + (preview.includeVideos ? preview.videos : 0)
     : 0;
@@ -158,7 +160,7 @@ export function AlbumMenu({
     let onProgress: Channel<string> | undefined;
     try {
       if (!allowed) {
-        setBusy("請在瀏覽器完成 Flickr 授權…");
+        setBusy(ui.completeFlickrAuthorizationInYourBrowser);
         await changeAccess(required);
         return;
       }
@@ -167,7 +169,7 @@ export function AlbumMenu({
       onProgress = new Channel<string>();
       onProgress.onmessage = setBusy;
       if (purge && !preview) {
-        setBusy("讀取相簿與媒體清單…");
+        setBusy(ui.loadingAlbumAndMediaList);
         show(
           await invoke<AlbumPreview>("preview_album_removal", {
             ...params,
@@ -180,14 +182,18 @@ export function AlbumMenu({
       const action: AlbumAction = editing
         ? { kind: "rename", title: name.trim() }
         : purge && preview
-          ? { kind: "purge", token: preview.token, confirmation: answer }
+          ? {
+              kind: "purge",
+              token: preview.token,
+              confirmation: checkedAnswer(canonical, answer),
+            }
           : { kind: "remove" };
       setBusy(
         editing
-          ? "正在更名並核對相簿說明…"
+          ? ui.renamingAndVerifyingAlbumDescription
           : purge
-            ? "重新核對刪除範圍…"
-            : "正在移除相簿並核實…",
+            ? ui.recheckingDeletionScope
+            : ui.removingAlbumAndVerifying,
       );
       let result: AlbumOutcome;
       try {
@@ -201,7 +207,7 @@ export function AlbumMenu({
           removed: false,
           renamed: null,
           deleted: [],
-          error: String(e) + " 請核對 Flickr 狀態，勿重送。",
+          error: String(e) + (" " + ui.pleaseCheckFlickrStatusDoNot),
         };
       }
       finish(catalogChange(album, action, result), preview);
@@ -215,7 +221,7 @@ export function AlbumMenu({
   }
   return (
     <Modal
-      title={editing ? "相簿更名" : "刪除相簿"}
+      title={editing ? ui.renameAlbum : ui.deleteAlbum}
       close={dismiss}
       locked={!!busy}
     >
@@ -225,9 +231,12 @@ export function AlbumMenu({
           <div>
             <strong>{album.title}</strong>
             <small>
-              相簿 ID {album.id}　·　{preview?.total ?? album.count} 張照片
+              {ui.albumID} {album.id}　·　{preview?.total ?? album.count}{" "}
+              {ui.photos2}
               {(preview?.videos ?? album.videos) != null
-                ? "　·　" + (preview?.videos ?? album.videos) + " 部影片"
+                ? "　·　" +
+                  (preview?.videos ?? album.videos) +
+                  (" " + ui.videos)
                 : ""}
             </small>
           </div>
@@ -235,7 +244,7 @@ export function AlbumMenu({
         {editing ? (
           <>
             <label>
-              新相簿名稱
+              {ui.newAlbumName}
               <input
                 autoFocus
                 value={name}
@@ -252,14 +261,12 @@ export function AlbumMenu({
                 }}
               />
             </label>
-            <small>
-              保留相簿說明、封面及照片歸屬。名稱須為 1 至 255 個字元。
-            </small>
+            <small>{ui.keepAlbumDescriptionCoverAndPhoto}</small>
           </>
         ) : (
           <>
             <fieldset disabled={!!busy}>
-              <legend>刪除範圍</legend>
+              <legend>{ui.deletionScope}</legend>
               {(["remove", "purge", "purgeAll"] as const).map((key) => (
                 <label key={key} className="consent">
                   <input
@@ -273,45 +280,47 @@ export function AlbumMenu({
                   />
                   <span>
                     {key === "remove"
-                      ? "僅移除相簿"
+                      ? ui.removeAlbumOnly
                       : key === "purge"
-                        ? "同時刪除照片"
-                        : "同時刪除照片與影片"}
+                        ? ui.alsoDeletePhotos
+                        : ui.alsoDeletePhotosAndVideos}
                     <small>
                       {key === "remove"
-                        ? "保留 Flickr 圖庫與其他相簿中的所有照片和影片。"
+                        ? ui.allPhotosAndVideosStayIn
                         : key === "purge"
-                          ? "永久刪除照片，影片仍留在 Flickr 圖庫。"
-                          : "永久刪除相簿內的所有照片和影片，其他相簿也會失去相同項目。"}
+                          ? ui.permanentlyDeletePhotosVideosStayIn
+                          : ui.permanentlyDeleteAllPhotosAndVideos}
                     </small>
                   </span>
                 </label>
               ))}
             </fieldset>
             {purge && !preview && (
-              <p className="risk">
-                涵蓋整本相簿，不受日期或畫面選取範圍限制。先核對清單，此步驟不會刪除原檔。每筆約需
-                2 次查詢，確認後另需約 4 次請求。額度不足時會分批。
-              </p>
+              <p className="risk">{ui.thisAppliesToTheEntireAlbum}</p>
             )}
             {purge && preview && (
               <>
                 <p className="risk">
                   {batch
-                    ? "本批永久刪除 " +
+                    ? ui.permanentlyDeleteThisBatchOf +
+                      " " +
                       summary +
-                      "（共 " +
+                      (ui.total + " ") +
                       targetCount +
-                      " 筆），保留相簿。其餘項目需另行核對。"
-                    : "將移除相簿並永久刪除 " + summary + "。"}
+                      (" " + ui.itemsTheAlbumWillRemainReview)
+                    : ui.removeTheAlbumAndPermanentlyDelete +
+                      " " +
+                      summary +
+                      "。"}
                   {!preview.includeVideos &&
                     preview.videos > 0 &&
-                    "影片仍保留在圖庫。"}
-                  其中 {shared.length} 筆也在其他相簿。永久刪除後無法復原。
+                    ui.videosStayInYourLibrary}
+                  {ui.ofThese} {shared.length} {ui.itemsAlsoAppearInOtherAlbums}
                 </p>
                 <details className="manifest" open={shared.length > 0}>
                   <summary>
-                    本批清單及受影響的其他相簿（{preview.photos.length} 筆）
+                    {ui.itemsAndOtherAffectedAlbums}
+                    {preview.photos.length} {ui.items2}
                   </summary>
                   <div>
                     {[
@@ -319,18 +328,18 @@ export function AlbumMenu({
                       ...preview.photos.filter((p) => !p.others.length),
                     ].map((p) => (
                       <p key={p.id}>
-                        {p.video ? "影片" : "照片"} · {p.title || "未命名"} ·{" "}
-                        {p.id}
+                        {p.video ? ui.video : ui.photo} ·{" "}
+                        {p.title || ui.untitled} · {p.id}
                         {p.others.length > 0 && (
                           <small>
-                            同時從{" "}
+                            {ui.alsoRemoveFrom}{" "}
                             {albumLabels(p.others, names)
                               .map(
                                 ({ id, title }) =>
                                   "「" + title + "」(" + id + ")",
                               )
                               .join("、")}{" "}
-                            刪除
+                            {ui.delete}
                           </small>
                         )}
                       </p>
@@ -338,7 +347,9 @@ export function AlbumMenu({
                   </div>
                 </details>
                 <label>
-                  輸入「{typed}」確認永久刪除
+                  {ui.type}
+                  {typed}
+                  {ui.toConfirmPermanentDeletion}
                   <input
                     autoComplete="off"
                     disabled={!!busy}
@@ -358,13 +369,13 @@ export function AlbumMenu({
         {busy && (
           <p className="album-work" role="status">
             <LoaderCircle className="spin" size={14} />
-            {stopping ? "正在停止，等待目前請求完成…" : busy}
+            {stopping ? ui.stoppingWaitingForCurrentRequestTo : busy}
           </p>
         )}
         <div className="buttons">
           {busy && canStop ? (
             <button
-              title="停止處理後面的照片，已完成的操作不會撤銷"
+              title={ui.stopProcessingTheNextPhotoCompleted}
               disabled={stopping}
               onClick={() => {
                 stop(true);
@@ -374,26 +385,26 @@ export function AlbumMenu({
                 });
               }}
             >
-              停止後續處理
+              {ui.stopAfterCurrentItem}
             </button>
           ) : (
             <button
-              title="取消此步驟並返回"
+              title={ui.cancelThisStepAndReturn}
               disabled={!!busy}
               onClick={dismiss}
             >
-              取消
+              {ui.cancel}
             </button>
           )}
           <button
             title={
               !allowed
-                ? "重新授權以繼續操作"
+                ? ui.reauthorizeToContinueOperation
                 : editing
-                  ? "儲存新的相簿名稱"
+                  ? ui.saveNewAlbumName
                   : purge
-                    ? "核對刪除範圍，永久刪除無法復原"
-                    : "移除整本相簿，保留照片"
+                    ? ui.verifyDeletionRangePermanentDeleteCannot
+                    : ui.removeEntireAlbumKeepPhotos
             }
             className={
               allowed && (mode === "remove" || preview) ? "delete-final" : "cta"
@@ -409,21 +420,21 @@ export function AlbumMenu({
           >
             {!allowed
               ? purge
-                ? "切換為管理與刪除"
-                : "切換為編輯與管理"
+                ? ui.switchToManagementAndDelete
+                : ui.switchToEditAndManage
               : editing
-                ? "確認更名"
+                ? ui.confirmRename
                 : !purge
-                  ? "確認僅移除相簿"
+                  ? ui.confirmRemoveAlbum
                   : !preview
                     ? mode === "purgeAll"
-                      ? "核對照片與影片清單"
-                      : "核對照片清單"
+                      ? ui.reviewAlbumMedia
+                      : ui.verifyPhotoList
                     : batch
-                      ? "永久刪除本批項目"
+                      ? ui.permanentlyDeleteThisBatch
                       : mode === "purgeAll"
-                        ? "永久刪除相簿與全部媒體"
-                        : "永久刪除相簿與照片"}
+                        ? ui.permanentlyDeleteAlbumAndAllMedia
+                        : ui.permanentlyDeleteAlbumAndPhotos}
           </button>
         </div>
       </div>

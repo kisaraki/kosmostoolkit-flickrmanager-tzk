@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { Problem } from "./problem";
 import { useEffect, useState } from "react";
 import { CheckCircle2, LoaderCircle, X } from "lucide-react";
@@ -17,14 +18,14 @@ export function Progress({ text }: { text: string }) {
   return (
     <div className="strip feedback">
       <LoaderCircle className="spin" size={15} />
-      <span role="status">{compact ? "作業進行中" : text}</span>
+      <span role="status">{compact ? ui.operationInProgress : text}</span>
       <button
         className="plain"
         aria-expanded={!compact}
-        title="收合不會中斷作業"
+        title={ui.closeWithoutInterruptingOperation}
         onClick={() => collapse(!compact)}
       >
-        {compact ? "顯示進度" : "收合進度"}
+        {compact ? ui.showProgress : ui.closeProgress}
       </button>
     </div>
   );
@@ -59,9 +60,9 @@ export function Result({
             reason={notice.text}
             summary={
               notice.directCount
-                ? "未確認的選片已保留，請勿重送變更。可逐筆查詢相簿歸屬，每筆使用 1 次 Flickr API 額度。"
+                ? ui.unconfirmedSelectionsArePreservedDoNot
                 : notice.retry
-                  ? "尚有照片未確認，已停止自動查詢。請勿重送變更，稍後可只重查未確認的照片。"
+                  ? ui.thereArePhotosThatAreNot
                   : undefined
             }
           />
@@ -71,26 +72,30 @@ export function Result({
       </span>
       {notice.stopReads && (
         <button
-          title="目前查詢完成後停止，保留未確認的選片"
+          title={ui.afterTheCurrentCheckIsCompleted}
           onClick={notice.stopReads}
         >
-          停止補查
+          {ui.stopReChecking}
         </button>
       )}
       {notice.retry && (
         <button
-          title="只讀取尚未確認的相簿歸屬一次，不會重新加入或解除照片"
+          title={ui.readMembershipOfUnconfirmedAlbumsOnce}
           onClick={notice.retry}
         >
           {notice.directCount
-            ? `逐張核實（最多 ${notice.directCount} 次）`
-            : "只重查歸屬"}
+            ? `${ui.verifyIndividuallyUpTo} ${notice.directCount} ${ui.requests}`
+            : ui.recheckMembershipOnly}
         </button>
       )}
       <button
         className="plain"
-        title={notice.running ? "關閉提示，核實仍會在背景繼續" : "關閉提示"}
-        aria-label="關閉提示"
+        title={
+          notice.running
+            ? ui.closePromptVerificationWillContinueIn
+            : ui.closePrompt
+        }
+        aria-label={ui.closePrompt}
         onClick={() => dismiss(notice)}
       >
         <X size={15} />

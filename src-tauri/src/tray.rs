@@ -46,9 +46,13 @@ pub fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let main = app.get_webview_window("main").ok_or("找不到工作視窗")?;
     let panel = app.get_webview_window(QUICK).ok_or("找不到隨手上傳區")?;
     let icon = app.default_window_icon().ok_or("找不到程式圖示")?;
-    let quick = CheckMenuItem::with_id(app, QUICK, "隨手上傳區", true, false, None::<&str>)?;
-    let restore = MenuItem::with_id(app, RESTORE, "恢復工作視窗", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, EXIT, "離開", true, None::<&str>)?;
+    use flickr_core::locale::label;
+    main.set_title(label("windowTitle"))?;
+    panel.set_title(label("quickUpload"))?;
+    let quick =
+        CheckMenuItem::with_id(app, QUICK, label("quickUpload"), true, false, None::<&str>)?;
+    let restore = MenuItem::with_id(app, RESTORE, label("restoreWindow"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, EXIT, label("quitApp"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&quick, &restore, &quit])?;
     let state = Arc::new(QuickPanel {
         window: panel.clone(),

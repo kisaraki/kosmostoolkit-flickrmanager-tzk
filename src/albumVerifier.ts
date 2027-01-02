@@ -1,3 +1,4 @@
+import { ui, formatMessage } from "./i18n";
 import {
   albumUnavailable,
   verifyPages,
@@ -132,7 +133,13 @@ export class AlbumVerifier {
     };
     this.jobs.push(job);
     if (this.jobs.length === 1 && plan.remaining.length)
-      this.show(job, "準備在背景核實 " + plan.remaining.length + " 筆選片…");
+      this.show(
+        job,
+        ui.preparingForBackgroundVerification +
+          " " +
+          plan.remaining.length +
+          (" " + ui.selectFilmstrip),
+      );
     this.tail = this.tail.then(async () => {
       if (job.controller.signal.aborted) return;
       try {
@@ -141,7 +148,10 @@ export class AlbumVerifier {
         if (!job.controller.signal.aborted && job.live.size)
           this.publish(job, {
             problem: true,
-            text: "背景核實未完成。" + String(e) + " 未重送變更。",
+            text:
+              ui.backgroundVerificationNotCompleted +
+              String(e) +
+              (" " + ui.noResendOfChanges),
           });
       } finally {
         this.jobs = this.jobs.filter((j) => j !== job);
@@ -183,7 +193,13 @@ export class AlbumVerifier {
     const report = (suffix: string, waiting = false) =>
       this.show(
         job,
-        "背景核實 · " + verified.size + " / " + live.size + " 筆　" + suffix,
+        ui.backgroundVerification +
+          " " +
+          verified.size +
+          " / " +
+          live.size +
+          (" " + ui.items3) +
+          suffix,
         waiting,
       );
     const ready = async () => {
@@ -193,12 +209,12 @@ export class AlbumVerifier {
       await ready();
       if (stop()) return;
       if (job.rateLimited) {
-        report("Flickr 限流，稍後自動繼續", true);
+        report(ui.flickrRateLimitWillContinueAutomatically, true);
         await sleep(60000);
         job.rateLimited = false;
       }
       if (!stop() && (await host.usage()) >= 2899) {
-        report("保留操作額度，稍後自動繼續", true);
+        report(ui.reservedOperationQuotaWillContinueAutomatically, true);
         do {
           await sleep(60000);
         } while (!stop() && (await host.usage()) >= 2899);
@@ -235,14 +251,15 @@ export class AlbumVerifier {
           waiting: true,
           stopReads,
           text:
-            "Flickr 已接受解除，分頁筆數不符。15 秒後逐筆核對來源，最多 " +
+            ui.flickrHasAcceptedRemovalPageCount +
+            " " +
             Math.min(
               automaticRemovalLimit,
               pending.length * (1 + driftDelay.length),
             ) +
-            " 次查詢，不重送解除。",
+            (" " + ui.queryAgainDoNotResendRemoval),
         });
-      } else report("Flickr 分頁不一致，15 秒後自動核實，不會重送變更", true);
+      } else report(ui.flickrPageCountInconsistent15Seconds, true);
       await (direct ? waitForDirect(15000) : sleep(15000));
     }
     let reason = "";
@@ -268,7 +285,7 @@ export class AlbumVerifier {
         !read ||
         (unavailable && !job.manual && pending.length > automaticRemovalLimit)
       ) {
-        reason = "Flickr 找不到相簿，尚未逐筆核對歸屬。";
+        reason = ui.flickrCannotFindAlbumNotYet;
         return;
       }
       const conflicts: string[] = [];
@@ -276,7 +293,7 @@ export class AlbumVerifier {
         await ready();
         if (stop()) return;
         if (halted) {
-          reason = "已停止逐張核實。";
+          reason = ui.verificationStopped;
           return;
         }
         if (!live.has(id)) continue;
@@ -284,26 +301,26 @@ export class AlbumVerifier {
         const removing = plan.mode === "remove" || plan.mode === "move";
         const adding = plan.mode !== "remove";
         if ((removing && !source) || (adding && !plan.to)) {
-          reason = "缺少來源或目標相簿 ID。";
+          reason = ui.missingSourceOrTargetAlbumID;
           return;
         }
         try {
           if ((await host.usage()) >= 2899) {
-            reason = "已保留操作額度，請稍後再查。";
+            reason = ui.reservedOperationQuotaPleaseCheckAgain;
             return;
           }
           await ready();
           if (stop()) return;
           if (halted) {
-            reason = "已停止逐張核實。";
+            reason = ui.verificationStopped;
             return;
           }
           if (!live.has(id)) continue;
           this.publish(job, {
             running: true,
             text:
-              (unavailable ? "Flickr 找不到相簿，改查選片歸屬 · " : "") +
-              `逐張核實歸屬 · ${i + 1} / ${pending.length} 筆，已確認 ${verified.size} 筆`,
+              (unavailable ? ui.flickrCannotFindAlbumCheckSource + " " : "") +
+              `${ui.verifyMembershipOneByOne} ${i + 1} / ${pending.length} ${ui.itemConfirmed} ${verified.size} ${ui.items3}`,
             stopReads,
           });
           const albums = await querySets(read, id);
@@ -311,9 +328,9 @@ export class AlbumVerifier {
           if (!live.has(id)) continue;
           host.observed?.(id, albums);
           if (adding && !albums.includes(plan.to))
-            reason = "部分選片尚未列在目標相簿。";
+            reason = ui.someSelectedItemsAreNotIn;
           else if (removing && albums.includes(source))
-            reason = "部分選片仍在來源相簿。";
+            reason = ui.someSelectedItemsAreStillIn;
           else {
             verified.add(id);
             continue;
@@ -334,13 +351,13 @@ export class AlbumVerifier {
             running: true,
             waiting: true,
             stopReads,
-            text: `仍有 ${pending.length} 筆待確認，${delay / 1000} 秒後自動重查歸屬，不重送解除。`,
+            text: `${ui.still} ${pending.length} ${ui.itemsToBeConfirmed}${delay / 1000} ${ui.autoRecheckInSecondsNoResend}`,
           });
           await waitForDirect(delay);
         }
         if (stop()) return;
         if (halted) {
-          reason = "已停止逐張核實。";
+          reason = ui.verificationStopped;
           break;
         }
         budget -= pending.length;
@@ -384,7 +401,9 @@ export class AlbumVerifier {
               if (stop()) throw Error("已取消");
               pageReads++;
               if (drift && round) extraPages++;
-              report(`第 ${round + 1} 輪 · 核對相簿 ${album} 第 ${page} 頁`);
+              report(
+                formatMessage(ui.verifyPage, { round: round + 1, album, page }),
+              );
               return members(album, page);
             },
             readTarget ? 1 : 2,
@@ -397,7 +416,7 @@ export class AlbumVerifier {
               if (matched.has(id)) verified.add(id);
               else retry.push(id);
             }
-            reason = retry.length ? "相簿歸屬與預期不符。" : "";
+            reason = retry.length ? ui.albumMembershipDoesNotMatchExpected : "";
           }
         } catch (e) {
           if (stop()) return;
@@ -433,7 +452,7 @@ export class AlbumVerifier {
             if (stop() || !live.has(id)) throw Error("已由新操作取代");
             this.show(
               job,
-              `背景核實 · 第 ${round + 1} 輪 · 檢查 ${cursor + position} / ${pending.length} 筆 · 已確認 ${verified.size} / ${live.size} 筆`,
+              `${ui.backgroundVerificationRound} ${round + 1} ${ui.roundCheck} ${cursor + position} / ${pending.length} ${ui.entryConfirmed} ${verified.size} / ${live.size} ${ui.items3}`,
             );
             const row: MembershipRead = readTarget
               ? { kind: "contexts", albums: await querySets(readTarget, id) }
@@ -463,7 +482,7 @@ export class AlbumVerifier {
             break rounds;
           job.rateLimited = limited(result.failure);
           if (!job.rateLimited && cursor < pending.length) {
-            report("讀取暫時失敗，稍後自動繼續", true);
+            report(ui.readingTemporarilyFailedWillContinueAutomatically, true);
             await sleep(retryDelay[failures - 1]);
           }
         } else failures = 0;
@@ -483,7 +502,11 @@ export class AlbumVerifier {
       const delay = delays[round++];
       if (!job.rateLimited) {
         report(
-          `第 ${round} 輪結束，${delay / 1000} 秒後自動重查未確認的 ${pending.length} 筆，不重送變更`,
+          formatMessage(ui.retryVerification, {
+            round,
+            seconds: delay / 1000,
+            count: pending.length,
+          }),
           true,
         );
         await sleep(delay);
@@ -541,15 +564,19 @@ export class AlbumVerifier {
           retry,
           directCount: retry && host.contexts ? missing.size : undefined,
           text:
-            (plan.mode === "add" ? "已核實加入目標 " : "已核實解除來源 ") +
+            (plan.mode === "add"
+              ? ui.verifiedAndAddedToTarget + " "
+              : ui.verifiedAndRemovedFromSource + " ") +
             ok.size +
-            " 筆。" +
+            (" " + ui.items) +
             unsent.size +
             (plan.mode === "remove"
-              ? " 筆未送出解除，已保留在作業區。"
-              : " 筆未送出解除，請核對目標後再處理來源。") +
-            (missing.size ? missing.size + " 筆仍無法確認。" + reason : "") +
-            " 技術原因　" +
+              ? " " + ui.entriesNotSentForRemovalRemain
+              : " " + ui.entriesNotSentForRemovalPlease) +
+            (missing.size
+              ? missing.size + (" " + ui.entriesStillCannotBeConfirmed) + reason
+              : "") +
+            (" " + ui.technicalReason) +
             job.cause,
         },
         true,
@@ -563,15 +590,16 @@ export class AlbumVerifier {
             ? missing.size
             : undefined,
         text:
-          "已核實 " +
+          ui.verified +
+          " " +
           ok.size +
           " / " +
           live.size +
-          " 筆。" +
+          (" " + ui.items) +
           missing.size +
-          " 筆仍無法確認。" +
+          (" " + ui.entriesStillCannotBeConfirmed) +
           reason +
-          " 已停止查詢，未重送變更。" +
+          (" " + ui.queryStoppedNoResentChanges) +
           (unavailable ? " " + job.cause : ""),
       });
     } else {
@@ -579,9 +607,9 @@ export class AlbumVerifier {
       this.publish(job, {
         success: true,
         text:
-          (job.manual ? "已核實 " : "已自動核實 ") +
+          (job.manual ? ui.verified + " " : ui.automaticallyVerified + " ") +
           ok.size +
-          " 筆選片的相簿歸屬。",
+          (" " + ui.albumMembershipForSelectedFilm),
       });
     }
   }

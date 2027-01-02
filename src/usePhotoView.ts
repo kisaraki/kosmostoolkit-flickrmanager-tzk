@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { WorkerProgress, type Pulse } from "./workerProgress";
 import { useEffect, useMemo, useRef, useState } from "react";
 import IndexWorker from "./photoIndex.worker?worker&inline";
@@ -56,7 +57,7 @@ class ViewPool {
         const worker = new IndexWorker({ name: "Flickr index " + (i + 1) });
         this.workers.push(worker);
         worker.onerror = worker.onmessageerror = () =>
-          this.fail("執行緒 " + (i + 1) + " 回報錯誤");
+          this.fail(ui.thread + " " + (i + 1) + (" " + ui.reportError));
         if (i) {
           const { port1, port2 } = new MessageChannel();
           worker.postMessage({ lane: port2 }, [port2]);
@@ -72,7 +73,7 @@ class ViewPool {
         const job = this.active;
         window.clearTimeout(this.timer);
         this.active = undefined;
-        if (!job || !e.data) return this.fail("無法取得分區結果");
+        if (!job || !e.data) return this.fail(ui.unableToObtainPartitionResult);
         this.monitor.finish(e.data.positions.length, e.data.examined);
         this.previous = job;
         if (!this.next) {
@@ -124,11 +125,11 @@ class ViewPool {
       this.monitor.start(this.workers.length, reuse && !job.rows.length);
       this.workers[0].postMessage({ job });
       this.timer = window.setTimeout(
-        () => this.fail("本機整理超過 30 秒"),
+        () => this.fail(ui.machineCleanupTakesOver30Seconds),
         30000,
       );
     } catch {
-      this.fail("無法送出本機整理工作");
+      this.fail(ui.unableToSendMachineCleanupWork);
     }
   }
   close() {
@@ -183,7 +184,7 @@ export function usePhotoView(
         monitor,
       );
     } catch {
-      fail("無法啟動本機執行緒");
+      fail(ui.unableToStartMachineThread);
     }
     return () => {
       alive = false;

@@ -1,3 +1,4 @@
+import { ui, challenge } from "./i18n";
 import {
   info as cachedInfo,
   syncMembership,
@@ -68,8 +69,8 @@ export function BatchPhotos({
   const allowed = deleting ? access === "delete" : access !== "read";
   const expected =
     count === 1
-      ? deleteText(photos[0].id, !!photos[0].video)
-      : "刪除 " + summary;
+      ? challenge(deleteText(photos[0].id, !!photos[0].video))
+      : ui.delete + " " + summary;
   const ready = count > 0 && rows.length === count;
   const valid = deleting
     ? answer === expected
@@ -87,7 +88,7 @@ export function BatchPhotos({
     fail("");
     try {
       if (!allowed) {
-        status("請在瀏覽器完成授權…");
+        status(ui.pleaseCompleteAuthorizationInTheBrowser);
         await changeAccess(deleting ? "delete" : "write");
         return;
       }
@@ -95,7 +96,7 @@ export function BatchPhotos({
         const next: Row[] = [];
         for (const p of photos) {
           if (stop.current) return;
-          status("核對項目版本 · " + (next.length + 1) + " / " + count);
+          status(ui.checkItemVersion + " " + (next.length + 1) + " / " + count);
           if (deleting) {
             const row = await invoke<{
               info: Row | null;
@@ -110,9 +111,10 @@ export function BatchPhotos({
               !Array.isArray(row.albums)
             )
               throw Error(
-                "無法核對項目 " +
+                ui.cannotVerifyItem +
+                  " " +
                   p.id +
-                  " 的類型、版本或歸屬，尚未刪除任何項目。" +
+                  (" " + ui.typeVersionOrMembershipNoItems) +
                   (row.warning ?? ""),
               );
             syncMembership(p.id, row.albums);
@@ -132,14 +134,14 @@ export function BatchPhotos({
       try {
         for (const [i, row] of rows.entries()) {
           if (stop.current) {
-            result.error = "已停止後續處理。";
+            result.error = ui.processingStopped;
             break;
           }
           const { id, revision } = row;
           rowId = id;
           status(
-            (deleting ? "正在永久刪除" : "正在更名") +
-              "並核實 · " +
+            (deleting ? ui.permanentlyDeleting : ui.renaming) +
+              (ui.verify + " ") +
               (i + 1) +
               " / " +
               count,
@@ -164,11 +166,12 @@ export function BatchPhotos({
       } catch (e) {
         if (deleting && rowId) markUncertain(new Set([rowId]));
         result.error =
-          "項目 " +
+          ui.item +
+          " " +
           rowId +
-          " 未核實。" +
+          (" " + ui.notVerified) +
           String(e) +
-          " 已停止，請先核對，勿重送。";
+          (" " + ui.stoppedPleaseCheckFirstDoNot);
       }
       finish(result);
     } catch (e) {
@@ -181,8 +184,11 @@ export function BatchPhotos({
   return (
     <Modal
       title={
-        "膠片批次作業區 · " +
-        (deleting ? "刪除 · " + summary : "照片更名 · " + count + " 張")
+        ui.filmstrip +
+        " " +
+        (deleting
+          ? ui.delete2 + " " + summary
+          : ui.albumRename + " " + count + (" " + ui.photos3))
       }
       close={close}
       locked={!!busy}
@@ -201,45 +207,53 @@ export function BatchPhotos({
                 fail("");
               }}
             />
-            一併永久刪除 {plan.videos} 部影片
+            {ui.permanentlyDelete2} {plan.videos} {ui.videos}
           </label>
         )}
         <p className={deleting ? "risk" : ""}>
           {deleting
             ? (plan?.limited
-                ? "只處理膠片連選範圍，範圍外的選片會保留。"
-                : "處理整個作業區，包含目前畫面外的選片。") +
+                ? ui.selectOnlyFromFilmstripKeepItems
+                : ui.processEntireFilmstripIncludingItemsOutside) +
               (skipVideos && plan
-                ? "略過 " + plan.videos + " 部影片，保留在作業區。"
+                ? ui.skip +
+                  " " +
+                  plan.videos +
+                  (" " + ui.partialFilmstripKeepInFilmstrip)
                 : "") +
-              "確認後將從 Flickr 圖庫與所有相簿永久刪除以下 " +
+              (ui.confirmAndPermanentlyDeleteFromFlickr + " ") +
               summary +
-              "，無法復原。"
-            : "依加入作業區的順序加上編號。只修改 Flickr 標題，保留原檔及說明。"}
+              ui.cannotBeRecovered
+            : ui.addNumbersInOrderOfEntry}
         </p>
         {!deleting && (
           <label>
-            標題前綴
+            {ui.titlePrefix}
             <input
               value={prefix}
               disabled={!!busy}
               onChange={(e) => setPrefix(e.target.value)}
-              placeholder="例如 台北街景"
+              placeholder={ui.eGTaipeiStreetScene}
             />
           </label>
         )}
         <details className="manifest" open>
-          <summary>{ready ? "已讀取 Flickr 版本" : "本次作業範圍"}</summary>
+          <summary>
+            {ready ? ui.readFlickrVersion : ui.currentFilmstrip}
+          </summary>
           <div>
             {(ready ? rows : photos).map((p, i) => (
               <span key={p.id}>
-                {deleting && (p.video ? "影片 · " : "照片 · ")}
-                {p.title || "未命名"} · {p.id}
+                {deleting && (p.video ? ui.video2 + " " : ui.photo2 + " ")}
+                {p.title || ui.untitled} · {p.id}
                 {plan &&
-                  " · 選自「" + label(plan.origins.get(p.id) ?? "") + "」"}
+                  " " +
+                    ui.selectedFrom +
+                    label(plan.origins.get(p.id) ?? "") +
+                    "」"}
                 {deleting
                   ? "albums" in p
-                    ? " · " + p.albums?.length + " 本相簿"
+                    ? " · " + p.albums?.length + (" " + ui.thisAlbum)
                     : ""
                   : prefix.trim()
                     ? " → " + numbered(prefix, i, count)
@@ -250,7 +264,9 @@ export function BatchPhotos({
         </details>
         {ready && deleting && (
           <label>
-            輸入「{expected}」確認永久刪除
+            {ui.type}
+            {expected}
+            {ui.toConfirmPermanentDeletion}
             <input
               placeholder={expected}
               value={answer}
@@ -259,19 +275,24 @@ export function BatchPhotos({
               autoComplete="off"
             />
             {answer && !valid && (
-              <small role="status">請完整輸入「{expected}」，包含空格。</small>
+              <small role="status">
+                {ui.pleaseEnter}
+                {expected}
+                {ui.includingSpaces}
+              </small>
             )}
           </label>
         )}
         {!ready && (
           <p>
-            預計至少 {estimate} 次 API 請求，含版本核對與變更。
+            {ui.atLeast} {estimate} {ui.timesAPIRequestIncludingVersionCheck}
             {used + estimate > 3000
               ? deleting
-                ? "剩餘額度不足。請稍後再試，或取消後在膠片上用 Shift 連選較小範圍。目前最多可核對並刪除 " +
+                ? ui.remainingQuotaIsInsufficientPleaseTry +
+                  " " +
                   Math.max(0, Math.floor((3000 - used - 2) / 5)) +
-                  " 筆。"
-                : "剩餘額度不足，請縮小範圍或稍後再試。"
+                  (" " + ui.items)
+                : ui.remainingQuotaIsInsufficientPleaseReduce
               : ""}
           </p>
         )}
@@ -284,27 +305,27 @@ export function BatchPhotos({
         <div className="buttons">
           {busy ? (
             <button
-              title="停止處理後面的項目，已完成的操作不會撤銷"
+              title={ui.stopProcessingTheFollowingItemsCompleted}
               onClick={() => {
                 stop.current = true;
               }}
             >
-              停止後續處理
+              {ui.stopAfterCurrentItem}
             </button>
           ) : (
-            <button title="取消此步驟並返回" onClick={close}>
-              取消
+            <button title={ui.cancelThisStepAndReturn} onClick={close}>
+              {ui.cancel}
             </button>
           )}
           <button
             title={
               !allowed
-                ? "重新授權以繼續"
+                ? ui.reauthorizeToContinue
                 : !ready
-                  ? "讀取雲端版本，尚不變更照片"
+                  ? ui.readCloudVersionNoChangesTo
                   : deleting
-                    ? "永久刪除清單內的項目，無法復原"
-                    : "依作業區順序更新 Flickr 標題"
+                    ? ui.permanentlyDeleteItemsInTheList
+                    : ui.updateFlickrTitleInOrderOf
             }
             className={deleting && ready ? "delete-final" : "cta"}
             disabled={
@@ -313,18 +334,18 @@ export function BatchPhotos({
             onClick={() => void submit()}
           >
             {!allowed
-              ? "切換權限"
+              ? ui.switchPermissions
               : !ready
                 ? videos
-                  ? "核對媒體清單"
-                  : "核對照片清單"
+                  ? ui.verifyMediaList
+                  : ui.verifyPhotoList
                 : deleting
                   ? plan?.limited
-                    ? "永久刪除連選的 " + summary
+                    ? ui.permanentlyDeleteSelected + " " + summary
                     : videos
-                      ? "永久刪除 " + summary
-                      : "永久刪除作業區照片"
-                  : "確認批次更名"}
+                      ? ui.permanentlyDelete + " " + summary
+                      : ui.permanentlyDeleteFilmstripPhotos
+                  : ui.confirmBatchRename}
           </button>
         </div>
       </div>

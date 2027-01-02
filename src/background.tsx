@@ -1,3 +1,4 @@
+import { ui, language } from "./i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Activity as ActivityIcon, ChevronUp } from "lucide-react";
 import { Modal } from "./shared";
@@ -10,7 +11,7 @@ import "./background.css";
 
 type Props = {
   transfers: TransferLane[];
-  direction: "上傳" | "下載";
+  direction: string;
   monitor: WorkerProgress;
   threads: number;
   fallback: boolean;
@@ -32,30 +33,35 @@ function tasks({ activity: a, check: c, weekly: w, paused, busy }: Props) {
   const rows: Task[] = [];
   if (busy)
     rows.push({
-      name: "目前操作",
-      state: "處理中",
+      name: ui.currentTask,
+      state: ui.processing2,
       detail: busy,
       running: true,
     });
   if (c?.running)
     rows.push({
-      name: "核實",
-      state: (c.waiting ? "等待 " : "") + c.verified + " / " + c.total + " 筆",
+      name: ui.verification,
+      state:
+        (c.waiting ? ui.waiting2 + " " : "") +
+        c.verified +
+        " / " +
+        c.total +
+        (" " + ui.items3),
       detail: c.text,
       running: !c.waiting,
     });
   if (a)
     rows.push({
-      name: a.rebuilding ? "索引" : "同步",
+      name: a.rebuilding ? ui.index : ui.sync,
       state: a.deferred
-        ? "待確認"
+        ? ui.pendingConfirmation
         : a.error
-          ? "未完成"
+          ? ui.incomplete
           : a.paused
-            ? "暫停"
+            ? ui.paused
             : a.waiting
-              ? "等待額度"
-              : "進行中",
+              ? ui.waitingForQuota
+              : ui.inProgress,
       detail: a.text,
       running: !a.error && !a.paused && !a.deferred && !a.waiting,
       problem: a.error || a.deferred,
@@ -64,18 +70,18 @@ function tasks({ activity: a, check: c, weekly: w, paused, busy }: Props) {
     const blocked = busy || c?.running || (a && !a.error);
     const waiting = w.waiting || blocked;
     rows.push({
-      name: "快取",
+      name: ui.cache,
       state: w.error
-        ? "未完成"
+        ? ui.incomplete
         : w.deferred
-          ? "待接續"
+          ? ui.pendingContinuation
           : paused
-            ? "暫停"
+            ? ui.paused
             : blocked
-              ? "等待其他工作"
+              ? ui.waitingForOtherWork
               : w.waiting
-                ? "等待中"
-                : "進行中",
+                ? ui.waiting
+                : ui.inProgress,
       detail: w.text,
       problem: !!w.error,
       running: !paused && !waiting && !w.deferred && !w.error,
@@ -84,31 +90,33 @@ function tasks({ activity: a, check: c, weekly: w, paused, busy }: Props) {
   return rows;
 }
 const time = (at: number) =>
-  new Date(at).toLocaleTimeString("zh-TW", { hour12: false });
+  new Date(at).toLocaleTimeString(language, { hour12: false });
 function describe(
   lane: Lane | null,
   index: number,
   threads: number,
   failure?: string,
 ) {
-  if (failure) return "相容模式 · " + failure;
+  if (failure) return ui.compatibilityMode2 + " " + failure;
   if (index >= threads)
     return threads
-      ? "未啟用 · 依可用核心數分配"
-      : "未啟用 · 清單超過 500 筆時才使用";
-  if (!lane) return "待命 · 本次沿用上次排序";
+      ? ui.notEnabledAssignedBasedOnAvailable
+      : ui.notEnabledUseOnlyWhenOver;
+  if (!lane) return ui.readyUsesPreviousSortingOrder;
   const detail =
     lane.phase === "完成"
-      ? "檢查 " + lane.done.toLocaleString() + " 筆"
+      ? ui.check + " " + lane.done.toLocaleString() + (" " + ui.items3)
       : lane.phase === "等候"
-        ? "等候其他分區"
+        ? ui.waitingForOtherPartitions
         : lane.total
           ? lane.done.toLocaleString() +
             " / " +
             lane.total.toLocaleString() +
-            " 筆"
+            (" " + ui.items3)
           : "";
-  return [lane.phase, detail, time(lane.at)].filter(Boolean).join(" · ");
+  return [phaseLabel(lane.phase), detail, time(lane.at)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function LaneMeter({
@@ -137,17 +145,17 @@ function LaneMeter({
       ? Math.floor((100 * lane.done) / lane.total)
       : undefined;
   const text = failed
-    ? "相容"
+    ? ui.compatibility
     : !enabled
-      ? "停用"
+      ? ui.disabled
       : idle
-        ? "待命"
+        ? ui.ready
         : done
-          ? "完成"
+          ? ui.done
           : percent === undefined
-            ? lane.phase
+            ? phaseLabel(lane.phase)
             : percent + "%";
-  const name = "執行緒 " + number;
+  const name = ui.thread + " " + number;
   return (
     <div
       className="threadMeter"
@@ -187,7 +195,11 @@ function Age({ at }: { at: number }) {
     const timer = window.setInterval(() => tick(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return <>{Math.max(0, Math.floor((now - at) / 1000))} 秒前更新</>;
+  return (
+    <>
+      {Math.max(0, Math.floor((now - at) / 1000))} {ui.sAgo}
+    </>
+  );
 }
 
 export function Background(props: Props) {
@@ -202,7 +214,7 @@ export function Background(props: Props) {
   }, [view.finished]);
   const recent = !view.finished || view.finished !== expired;
   const failure = fallback
-    ? view.failure || "本機整理已切換相容模式"
+    ? view.failure || ui.machineSortingSwitchedToCompatibilityMode
     : undefined;
   const lanes = [0, 1, 2, 3].map((i) =>
     i < threads ? (view.lanes[i] ?? null) : null,
@@ -211,48 +223,51 @@ export function Background(props: Props) {
   const rows = tasks(props);
   const local = !!threads && !!view.started && !view.finished;
   const running = rows.filter((r) => r.running);
-  const primary = rows[0]?.name === "核實" ? rows[0] : (running[0] ?? rows[0]);
+  const primary =
+    rows[0]?.name === ui.verification ? rows[0] : (running[0] ?? rows[0]);
   const active = local || running.length > 0;
   const warning = !!failure || rows.some((r) => r.problem);
   const { direction } = props;
   const uploading = props.transfers.length > 0;
   const summary = uploading
     ? direction +
-      "中 · 已處理 " +
+      (ui.zhProcessed + " ") +
       props.transfers.reduce((n, l) => n + l.done, 0) +
-      " 筆"
+      (" " + ui.items3)
     : primary
       ? primary.name + " · " + primary.state
       : local
-        ? "整理清單中"
+        ? ui.inSortingList
         : failure
-          ? "相容模式"
-          : "背景待命";
+          ? ui.compatibilityMode
+          : ui.backgroundIdle;
   return (
     <>
       <div
         className="poolMeters"
         role="group"
-        aria-label={uploading ? direction + "執行緒" : "本機背景執行緒"}
+        aria-label={
+          uploading ? direction + ui.thread : ui.machineBackgroundThread
+        }
       >
         {uploading
           ? props.transfers.map((lane, i) => {
               const state = lane.item
-                ? direction + "中"
+                ? direction + ui.inProgress2
                 : lane.error
-                  ? "未確認"
+                  ? ui.notConfirmed
                   : lane.done
-                    ? "完成"
-                    : "待命";
+                    ? ui.done
+                    : ui.ready;
               const label =
                 direction +
-                "執行緒 " +
+                (ui.thread + " ") +
                 (i + 1) +
                 " · " +
                 state +
-                " · 已處理 " +
+                (" " + ui.processed + " ") +
                 lane.done +
-                " 筆" +
+                (" " + ui.items3) +
                 (lane.item ? " · " + lane.item.name : "");
               return (
                 <div
@@ -296,9 +311,9 @@ export function Background(props: Props) {
         data-running={active}
         data-warning={warning}
         aria-haspopup="dialog"
-        aria-label={"查看背景工作 · " + summary}
+        aria-label={ui.viewBackgroundWork + " " + summary}
         title={[
-          "查看背景工作與最近核實結果",
+          ui.viewBackgroundWorkAndRecentVerification,
           ...rows.map((r) => r.detail),
         ].join("\n")}
         onClick={() => show(true)}
@@ -309,41 +324,45 @@ export function Background(props: Props) {
         <ChevronUp size={12} />
       </button>
       {open && (
-        <Modal title="背景工作" close={() => show(false)}>
+        <Modal title={ui.backgroundWork} close={() => show(false)}>
           <div className="taskReport">
             <h3>
-              本機整理{" "}
+              {ui.machineSorting}{" "}
               {view.visible !== undefined &&
                 threads > 0 &&
-                " · 顯示 " + view.visible.toLocaleString() + " 筆"}
+                " " +
+                  ui.display +
+                  " " +
+                  view.visible.toLocaleString() +
+                  (" " + ui.items3)}
               <em>
                 {failure
-                  ? "相容模式"
+                  ? ui.compatibilityMode
                   : local
-                    ? "進行中"
+                    ? ui.inProgress
                     : threads
-                      ? "待命"
-                      : "尚未啟用"}
+                      ? ui.ready
+                      : ui.notEnabled}
               </em>
             </h3>
             {lanes.map((_, i) => (
               <div className="threadDetail" data-lane={i + 1} key={i}>
                 <b>{i + 1}</b>
-                <strong>{i === 0 ? "篩選與合併" : "分區篩選"}</strong>
+                <strong>
+                  {i === 0 ? ui.filterAndMerge : ui.partitionFilter}
+                </strong>
                 <span>{labels[i]}</span>
               </div>
             ))}
-            <p>
-              各列顯示本次檢查的筆數。切換拍攝日可沿用排序。相簿變更是否完成，請看下方核實結果。
-            </p>
-            <h3>Flickr 與快取</h3>
-            {rows.length === 0 && <p>目前沒有待執行的工作。</p>}
+            <p>{ui.displayNumberOfEntriesCheckedIn}</p>
+            <h3>{ui.flickrAndCache}</h3>
+            {rows.length === 0 && <p>{ui.noWorkToBeExecuted}</p>}
             {rows.map((r) => (
               <div className="jobDetail" key={r.name}>
                 <strong className={r.problem ? "bad" : ""}>
                   {r.name} · {r.state}
                 </strong>
-                {r.name === "核實" && check && (
+                {r.name === ui.verification && check && (
                   <em>
                     <Age at={check.at} />
                   </em>
@@ -353,17 +372,31 @@ export function Background(props: Props) {
             ))}
             {check && !check.running && (
               <div className="jobDetail">
-                <strong>上次核實 · {time(check.at)}</strong>
+                <strong>
+                  {ui.lastVerification} {time(check.at)}
+                </strong>
                 <p className={check.problem ? "bad" : ""}>{check.text}</p>
               </div>
             )}
             <p>
-              本次連線手動標為待複核 {props.flags.toLocaleString()}{" "}
-              筆。關閉視窗不會停止工作或重送變更。
+              {ui.manuallyFlagAsFlagged} {props.flags.toLocaleString()}{" "}
+              {ui.entriesClosingTheWindowWillNot}
             </p>
           </div>
         </Modal>
       )}
     </>
   );
+}
+function phaseLabel(phase: Lane["phase"]) {
+  return {
+    準備: ui.preparing,
+    建檔: ui.create,
+    篩選: ui.filter,
+    排序: ui.sort,
+    等候: ui.waiting3,
+    合併: ui.merge,
+    分群: ui.group,
+    完成: ui.done,
+  }[phase];
 }

@@ -1,3 +1,4 @@
+import { ui, language } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CachedImage } from "./cachedImage";
@@ -23,7 +24,7 @@ import {
 } from "./albumOrder";
 import "./albumOrder.css";
 
-const time = new Intl.DateTimeFormat("zh-TW", {
+const time = new Intl.DateTimeFormat(language, {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -148,7 +149,7 @@ export function AlbumOrderDialog({
 
   async function request(save: boolean) {
     if (busy || (save && !canPublish)) return;
-    status(save ? "正在核對並儲存網站順序…" : "正在讀取網站順序…");
+    status(save ? ui.verifyingAndSavingWebsiteOrder : ui.readingWebsiteOrder);
     fail("");
     try {
       const next = save
@@ -186,12 +187,12 @@ export function AlbumOrderDialog({
     dest !== current + 1 &&
     current >= 0;
   return (
-    <Modal title="排列相簿" close={close} locked={!!busy}>
+    <Modal title={ui.arrangeAlbums} close={close} locked={!!busy}>
       <div className="album-order">
         <div className="order-bar">
           <select
-            aria-label="相簿排序方式"
-            title="先預覽全部相簿的排列"
+            aria-label={ui.albumSorting}
+            title={ui.sortAllAlbums}
             disabled={locked}
             value={order.mode}
             onChange={(e) => {
@@ -209,24 +210,26 @@ export function AlbumOrderDialog({
             ))}
           </select>
           <button
-            title="捨棄目前預覽，重新讀取 Flickr 的完整相簿順序"
+            title={ui.discardPreviewReloadFlickrSFull}
             disabled={locked}
             onClick={() => void request(false)}
           >
             <RefreshCw size={13} />
-            重新讀取網站順序
+            {ui.reloadWebsiteOrder}
           </button>
         </div>
         <small>
-          全部 {base.length} 本 Flickr 相簿
-          {drafts.length > 0 ? "、" + drafts.length + " 本本機空相簿" : ""}
-          。拖曳左側把手，或點選相簿後指定位置。
+          {ui.all} {base.length} {ui.thisFlickrAlbum}
+          {drafts.length > 0
+            ? "、" + drafts.length + (" " + ui.thisLocalEmptyAlbum)
+            : ""}
+          {ui.dragTheLeftHandleOrSelect}
         </small>
         <div
           ref={list}
           className="order-list"
           role="group"
-          aria-label="相簿排列預覽"
+          aria-label={ui.albumPreview}
         >
           {rows.map((a, i) => (
             <button
@@ -242,7 +245,7 @@ export function AlbumOrderDialog({
               }
               aria-pressed={i === current}
               disabled={locked}
-              title={a.title + " · " + a.id + " · 可用 Alt 與上下方向鍵移動"}
+              title={a.title + " · " + a.id + (" " + ui.canUseAltAndUpDown)}
               onClick={() => choose(i)}
               onKeyDown={(e) => {
                 if (
@@ -256,7 +259,7 @@ export function AlbumOrderDialog({
             >
               <span
                 className="order-grip"
-                title="按住並上下拖曳排列"
+                title={ui.dragAndDropToSort}
                 onPointerDown={(e) => begin(e, i)}
                 onPointerMove={(e) => {
                   if (drag.current?.pointer === e.pointerId) {
@@ -285,52 +288,52 @@ export function AlbumOrderDialog({
                   <NearViewport selector=".order-list">
                     <CachedImage
                       src={a.cover}
-                      alt={a.title + " 的相簿封面"}
+                      alt={a.title + (" " + ui.albumCover)}
                       draggable={false}
                     />
                   </NearViewport>
                 ) : (
                   <Folder
                     size={17}
-                    aria-label={isDraft(a) ? "本機空相簿" : "尚無封面"}
+                    aria-label={isDraft(a) ? ui.localEmptyAlbum : ui.noCover}
                   />
                 )}
               </span>
               <span className="order-title">
-                {a.title || "未命名"}
+                {a.title || ui.untitled}
                 {names.has(a.title) && !isDraft(a) ? " · " + a.id : ""}
               </span>
-              {isDraft(a) && <span className="order-draft">本機</span>}
+              {isDraft(a) && <span className="order-draft">{ui.local}</span>}
               <span className="order-date">
                 {createdTime(a)
                   ? time.format(createdTime(a) * 1000)
-                  : "建立時間不詳"}
+                  : ui.unknown}
               </span>
             </button>
           ))}
         </div>
         <div className="order-position">
           <button
-            aria-label="上移相簿"
-            title="將選取的相簿往上移一位"
+            aria-label={ui.moveUpAlbum}
+            title={ui.moveSelectedAlbumUp}
             disabled={locked || current <= 0}
             onClick={() => move(current, current - 1)}
           >
             <ArrowUp size={14} />
           </button>
           <button
-            aria-label="下移相簿"
-            title="將選取的相簿往下移一位"
+            aria-label={ui.moveAlbumDown}
+            title={ui.moveSelectedAlbumDown}
             disabled={locked || current < 0 || current >= rows.length - 1}
             onClick={() => move(current, current + 1)}
           >
             <ArrowDown size={14} />
           </button>
           <span>{rows[current]?.title}</span>
-          移至第{" "}
+          {ui.moveToPosition}{" "}
           <input
             type="number"
-            aria-label="相簿位置"
+            aria-label={ui.albumPosition}
             placeholder={String(current + 1)}
             min={1}
             max={rows.length}
@@ -342,32 +345,30 @@ export function AlbumOrderDialog({
               if (e.key === "Enter" && canMove) move(current, dest - 1);
             }}
           />{" "}
-          位
+          {ui.position}
           <button
             disabled={locked || !canMove}
             onClick={() => move(current, dest - 1)}
-            title="移至輸入的位置"
+            title={ui.moveToInputPosition}
           >
-            移動
+            {ui.move}
           </button>
         </div>
         {busy ? (
           <p role="status">{busy}</p>
         ) : confirm ? (
           <p className="order-confirm">
-            要將這 {desired.length} 本相簿的順序儲存至 Flickr
-            嗎？網站與其他裝置會看見新順序。待刪除相簿位置、相簿內容及本機空相簿均不會寫入變更。
+            {ui.moveThis} {desired.length} {ui.saveOrderOfThisAlbumTo}
           </p>
         ) : (
           <small>
-            「僅套用本機」會記住此帳號的顯示方式。儲存至 Flickr
-            只更新目前的排列，不會自動重排日後新增的相簿。
+            {ui.onlyLocalWillRememberThisAccount}
             {!canWrite
-              ? "請切換至編輯與管理權限才能儲存網站順序。"
+              ? ui.switchToEditAndManagePermissions
               : outdated
-                ? "相簿清單有變動，請先重新讀取網站順序。"
+                ? ui.albumListHasChangedPleaseRefresh
                 : !changed
-                  ? "網站順序未變動。"
+                  ? ui.websiteOrderHasNotChanged
                   : ""}
           </small>
         )}
@@ -382,38 +383,42 @@ export function AlbumOrderDialog({
               <button
                 disabled={!!busy}
                 onClick={() => ask(false)}
-                title="返回預覽，不更新網站"
+                title={ui.goBackToPreviewDoNot}
               >
-                返回
+                {ui.goBack}
               </button>
               <button
                 disabled={!!busy || !canPublish}
                 className="cta"
                 onClick={() => void request(true)}
-                title="送出一次並讀回核實"
+                title={ui.sendOnceAndReadBackFor}
               >
-                確認儲存至 Flickr
+                {ui.confirmSaveToFlickr}
               </button>
             </>
           ) : (
             <>
-              <button disabled={locked} onClick={close} title="捨棄這次排序">
-                取消
+              <button
+                disabled={locked}
+                onClick={close}
+                title={ui.discardThisSorting}
+              >
+                {ui.cancel}
               </button>
               <button
                 disabled={locked}
                 onClick={() => finish(order, false)}
-                title="只變更此帳號在這台電腦的排列"
+                title={ui.onlyChangeTheOrderOfThis}
               >
-                僅套用本機
+                {ui.applyLocally}
               </button>
               <button
                 className="cta"
                 disabled={locked || !canPublish}
                 onClick={() => ask(true)}
-                title="核對全部相簿，確認後才更新網站"
+                title={ui.verifyAllAlbumsConfirmBeforeUpdating}
               >
-                儲存至 Flickr
+                {ui.saveToFlickr}
               </button>
             </>
           )}

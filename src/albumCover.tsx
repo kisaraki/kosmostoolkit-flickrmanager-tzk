@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CachedImage } from "./cachedImage";
@@ -95,28 +96,32 @@ export function AlbumCover({
     }
   }
   return (
-    <Modal title="變更相簿封面" locked={busy} close={close}>
+    <Modal title={ui.changeAlbumCover} locked={busy} close={close}>
       <div className="album-cover">
         <strong title={expected}>{expected}</strong>
         <div className="cover-pair">
           <div>
-            {current?.url && <CachedImage src={current.url} alt="目前封面" />}
-            <span>目前封面</span>
+            {current?.url && (
+              <CachedImage src={current.url} alt={ui.currentCover2} />
+            )}
+            <span>{ui.currentCover2}</span>
           </div>
           <div>
-            {choice?.thumb && <CachedImage src={choice.thumb} alt="新封面" />}
-            <span>{choice ? "新封面" : "請從下方選一張照片"}</span>
+            {choice?.thumb && (
+              <CachedImage src={choice.thumb} alt={ui.newCover} />
+            )}
+            <span>{choice ? ui.newCover : ui.pleaseSelectAPhotoFromBelow}</span>
           </div>
         </div>
         {error && <div role="alert">{error}</div>}
-        <div key={page} className="cover-grid" aria-label="相簿內的照片">
+        <div key={page} className="cover-grid" aria-label={ui.photosInAlbum}>
           {photos.map((p) => (
             <button
               key={p.id}
               disabled={busy || !!error || p.id === current?.primary}
               aria-pressed={choice?.id === p.id}
               title={
-                (p.id === current?.primary ? "目前封面 · " : "") +
+                (p.id === current?.primary ? ui.currentCover + " " : "") +
                 (p.title || p.id) +
                 " " +
                 p.date
@@ -133,46 +138,50 @@ export function AlbumCover({
             </button>
           ))}
           {!photos.length && !error && (
-            <p>{data ? "此頁沒有可選的照片。" : "正在讀取相簿…"}</p>
+            <p>{data ? ui.noPhotosAvailableToSelect : ui.readingAlbum}</p>
           )}
         </div>
         <div className="row">
           <button
-            title="查看上一頁照片"
+            title={ui.viewPreviousPage}
             disabled={busy || !data || !!error || page <= 1}
             onClick={() => go(page - 1)}
           >
-            上一頁
+            {ui.previous}
           </button>
           {page} / {data?.pages ?? "…"}
           <button
-            title="查看下一頁照片"
+            title={ui.viewNextPage}
             disabled={busy || !data || !!error || page >= data.pages}
             onClick={() => go(page + 1)}
           >
-            下一頁
+            {ui.next}
           </button>
           <button
-            title="重新取得目前封面和第一頁照片"
+            title={ui.reDownloadCurrentCoverAndFirst}
             disabled={busy || (!data && !error)}
             onClick={() => go(1, true)}
           >
-            重新讀取
+            {ui.reload}
           </button>
-          <button disabled={busy} onClick={close} title="關閉視窗並保留原封面">
-            取消
+          <button
+            disabled={busy}
+            onClick={close}
+            title={ui.closeWindowAndKeepOriginalCover}
+          >
+            {ui.cancel}
           </button>
           <button
             className="primary"
-            title="將選取的照片設為 Flickr 相簿封面"
+            title={ui.setSelectedPhotoAsFlickrAlbum}
             disabled={busy || !!error || !choice || !current}
             onClick={save}
           >
             {busy
-              ? "處理中…"
+              ? ui.processing
               : access === "read"
-                ? "取得編輯權限"
-                : "確認變更封面"}
+                ? ui.getEditingPermissions
+                : ui.confirmChangesToCover}
           </button>
         </div>
       </div>

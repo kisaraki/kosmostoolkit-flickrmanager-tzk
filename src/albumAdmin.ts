@@ -1,3 +1,4 @@
+import { ui, challenge } from "./i18n";
 export type Album = {
   id: string;
   title: string;
@@ -43,16 +44,19 @@ export function validName(title: string, previous: string) {
     !/[\u0000-\u001f\u007f-\u009f]/.test(name)
   );
 }
-export function mediaCounts(total: number, videos: number) {
+function canonicalCounts(total: number, videos: number) {
   const photos = total - videos;
   return [photos && photos + " 張照片", videos && videos + " 部影片"]
     .filter(Boolean)
     .join("及 ");
 }
+export function mediaCounts(total: number, videos: number) {
+  return challenge(canonicalCounts(total, videos));
+}
 export function confirmationFor(preview: AlbumPreview) {
   return (
     "刪除 " +
-    mediaCounts(
+    canonicalCounts(
       preview.photos.length,
       preview.photos.filter((p) => p.video).length,
     )
@@ -65,15 +69,16 @@ export function catalogChange(
 ): CatalogChange {
   const { removed, renamed, deleted, error } = out;
   let message = renamed
-    ? "相簿已更名為「" + renamed + "」。"
+    ? ui.albumRenamedTo + renamed + "」。"
     : removed
-      ? "已移除相簿「" + album.title + "」。"
+      ? ui.removedAlbum + album.title + "」。"
       : "";
-  if (action.kind === "remove" && removed) message += "照片與影片均已保留。";
-  if (deleted.length) message += "已核實永久刪除 " + deleted.length + " 筆。";
+  if (action.kind === "remove" && removed)
+    message += ui.photosAndVideosArePreserved;
+  if (deleted.length)
+    message += ui.permanentlyDeleted + " " + deleted.length + (" " + ui.items);
   const batch = action.kind === "purge" && !removed && !error;
-  if (batch)
-    message += "本批完成，相簿仍保留。請於額度足夠時重新核對其餘項目。";
+  if (batch) message += ui.batchCompletedAlbumStillRetainedPlease;
   if (error) message += error;
   const automatic = (name: string) => name.trim() === "自動上傳";
   const rescan =
@@ -136,6 +141,6 @@ export function filterAlbums(
 }
 export function albumLabels(ids: string[], names: Map<string, string>) {
   return ids
-    .map((id) => ({ id, title: names.get(id) || "相簿" }))
+    .map((id) => ({ id, title: names.get(id) || ui.album }))
     .sort(compareAlbums);
 }

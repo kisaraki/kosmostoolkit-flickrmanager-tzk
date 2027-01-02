@@ -1,12 +1,13 @@
+import { ui } from "./i18n";
 import { compareAlbums, isDraft, type Album } from "./albumAdmin";
 
 export const orderModes = {
-  flickr: "Flickr 網站順序",
-  manual: "手動排列",
-  name: "名稱（正向）",
-  reverse: "名稱（反向）",
-  newest: "建立時間（新到舊）",
-  oldest: "建立時間（舊到新）",
+  flickr: ui.flickrWebsiteOrder,
+  manual: ui.manualOrder,
+  name: ui.nameAZ,
+  reverse: ui.nameZA,
+  newest: ui.newestFirst,
+  oldest: ui.oldestFirst,
 };
 export type OrderMode = keyof typeof orderModes;
 export type AlbumOrder =

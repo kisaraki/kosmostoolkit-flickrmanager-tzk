@@ -51,7 +51,7 @@ git rev-parse HEAD
 git status --short --branch
 ```
 
-需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.14.1`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
+需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.15.0`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
 
 ### 根目錄核對
 
@@ -71,7 +71,7 @@ git status --short --branch
 
 ## 2. 準備環境
 
-v0.14.1 交接版的 Mac 建置參考環境為 macOS 15.8.5 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
+v0.15.0 交接版的 Mac 建置參考環境為 macOS 15.8.5 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
 
 ### macOS Apple Silicon
 

@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { automaticRemovalLimit } from "./albumVerifier";
 import { sets as cachedSets } from "./localCache";
 import { useEffect, useRef, useState } from "react";
@@ -86,78 +87,81 @@ export function RemoveDialog({
     left >= min &&
     groups.every(([id]) => names.has(id));
   return (
-    <Modal title={"解除相簿 · 作業區 " + snapshot.size + " 筆"} close={close}>
+    <Modal
+      title={ui.removeAlbumFilmstrip + " " + snapshot.size + (" " + ui.items3)}
+      close={close}
+    >
       {!ready ? (
         <>
           <p role="status">
-            比對 Flickr 相簿歸屬　{done} / {snapshot.size} 筆
+            {ui.compareFlickrAlbumMembership}　{done} / {snapshot.size}{" "}
+            {ui.items3}
           </p>
           <progress max={snapshot.size} value={done} />
           <p>
-            最多使用 {snapshot.size} 次 Flickr 查詢。
-            快取有效時直接比對，否則約每秒一筆。 關閉視窗可停止，不會變更選片。
+            {ui.maximumUsage} {snapshot.size} {ui.nextFlickrQueryCacheIsValid}
           </p>
           {error && (
             <Problem
               reason={error}
-              summary="來源比對未完成，尚未解除任何選片。請排除原因後繼續比對。"
+              summary={ui.sourceComparisonNotCompletedNoItems}
             />
           )}
         </>
       ) : !options.length ? (
         <p>
           {union.size
-            ? "相簿清單已變動，請關閉並同步後再試。"
-            : "這些選片都沒有相簿歸屬，無需解除。"}
+            ? ui.albumListHasChangedPleaseClose
+            : ui.theseSelectedItemsDoNotHave}
         </p>
       ) : (
         <>
           {!preview && (
             <label>
-              來源相簿
+              {ui.sourceAlbum}
               <select value={source} onChange={(e) => choose(e.target.value)}>
-                <option value="">選擇要解除的相簿</option>
-                {multiple && <option value="@origins">依作業區各自來源</option>}
+                <option value="">{ui.selectAlbumToRemove}</option>
+                {multiple && (
+                  <option value="@origins">{ui.sourceByFilmstrip2}</option>
+                )}
                 {options.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} · {union.get(a.id)?.length} 筆 · ID {a.id}
+                    {a.title} · {union.get(a.id)?.length} {ui.entryID} {a.id}
                   </option>
                 ))}
               </select>
             </label>
           )}
-          {union.size > options.length && (
-            <p>部分相簿不在目前帳號的清單中，請同步後再查看。</p>
-          )}
+          {union.size > options.length && <p>{ui.someAlbumsAreNotInThe}</p>}
           {source && (
             <>
               <p role="status">
                 <strong>
-                  符合來源 {matched.size} 筆，不符合來源{" "}
-                  {snapshot.size - matched.size} 筆
+                  {ui.sourceMatches} {matched.size} {ui.entrySourceDoesNotMatch}{" "}
+                  {snapshot.size - matched.size} {ui.items3}
                 </strong>
               </p>
               {preview &&
                 groups.map(([id, ids]) => (
                   <p key={id}>
-                    「{names.get(id)}」（{id}）解除 {ids.length} 筆
+                    「{names.get(id)}」（{id}
+                    {ui.remove2} {ids.length} {ui.items3}
                   </p>
                 ))}
-              <p>
-                只解除符合來源的選片。核實完成後再選擇是否清空作業區，也可以只移出已解除的選片。原檔與其他相簿歸屬不變。
-              </p>
+              <p>{ui.removeOnlyEntriesThatMatchThe}</p>
               {[true, false].map((hit) => (
                 <details key={String(hit)} className="manifest">
                   <summary>
-                    {hit ? "將解除" : "保留在作業區"} ·{" "}
-                    {hit ? matched.size : snapshot.size - matched.size} 筆
+                    {hit ? ui.removeFrom : ui.keepInFilmstrip} ·{" "}
+                    {hit ? matched.size : snapshot.size - matched.size}{" "}
+                    {ui.items3}
                   </summary>
                   <div>
                     {[...snapshot]
                       .filter(([id]) => matched.has(id) === hit)
                       .map(([id, { photo }]) => (
                         <span key={id}>
-                          {photo.title || "未命名"} · {id}
+                          {photo.title || ui.untitled} · {id}
                         </span>
                       ))}
                   </div>
@@ -166,62 +170,59 @@ export function RemoveDialog({
               {canWrite && (
                 <>
                   <p>
-                    送出前只補查來源清單未列出的選片，已不在來源的項目會留在作業區。移出最後一筆時
-                    Flickr
-                    會移除空相簿。若解除後找不到相簿或分頁筆數不符，未確認項目在{" "}
-                    {automaticRemovalLimit}{" "}
-                    筆以內時會自動逐筆核對一次。每次逐筆比對最多每筆 1 次請求。
+                    {ui.beforeSendingCheckTheSourceList} {automaticRemovalLimit}{" "}
+                    {ui.checkedWithinTheNumberOfEntries}
                   </p>
                   <p>
-                    至少還需 {min} 次請求，依相簿頁數增加。近一小時尚餘 {left}{" "}
-                    次。
+                    {ui.atLeast2} {min} {ui.timesDependingOnTheNumberOf} {left}{" "}
+                    {ui.times2}
                   </p>
                 </>
               )}
               {canWrite && (matched.size > 2900 || min > left) ? (
-                <p className="bad">
-                  超過單批上限或剩餘額度，請減少選片或稍後再試。
-                </p>
+                <p className="bad">{ui.exceedingTheBatchLimitOrRemaining}</p>
               ) : null}
             </>
           )}
         </>
       )}
       <div className="buttons">
-        <button title="取消此步驟並返回" onClick={close}>
-          取消
+        <button title={ui.cancelThisStepAndReturn} onClick={close}>
+          {ui.cancel}
         </button>
         {error && (
           <button
-            title="接續查詢未完成的選片歸屬"
+            title={ui.continueToCheckTheUncompletedEntries}
             onClick={() => {
               fail("");
               retry((n) => n + 1);
             }}
           >
-            繼續比對
+            {ui.continueComparing}
           </button>
         )}
         {preview && (
           <button
-            title="回到上一步，暫不送出變更"
+            title={ui.goBackToThePreviousStep}
             onClick={() => confirm(false)}
           >
-            返回
+            {ui.goBack}
           </button>
         )}
         {canWrite && ready && options.length > 0 && (
           <button
             title={
               preview
-                ? "只解除已比對相符的選片，保留原檔"
-                : "核對來源、符合筆數及保留筆數"
+                ? ui.removeMatchingItems
+                : ui.verifySourceNumberOfMatchesAnd
             }
             className="cta"
             disabled={!valid}
             onClick={() => (preview ? submit(groups) : confirm(true))}
           >
-            {preview ? "確認解除 " + matched.size + " 筆" : "預覽變更"}
+            {preview
+              ? ui.confirmRemoval2 + " " + matched.size + (" " + ui.items3)
+              : ui.previewChanges}
           </button>
         )}
       </div>

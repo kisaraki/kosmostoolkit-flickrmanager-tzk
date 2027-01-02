@@ -134,8 +134,12 @@ impl Credentials {
 fn hdr(n: &str, v: &str) -> Header {
     Header::from_bytes(n.as_bytes(), v.as_bytes()).unwrap()
 }
+use crate::locale::label;
 fn reply(r: Request, msg: &str, redirect: Option<&str>) {
-    let form= format!("<!doctype html><html lang=zh-Hant><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>tzKflickrmanager</title><style>body{{background:#eff3f2;color:#183739;font:16px/1.7 system-ui;margin:8vh auto;padding:20px;max-width:500px}}main{{background:white;padding:32px;border-radius:18px;box-shadow:0 8px 45px #142d3810}}label{{display:block;margin:15px 0}}input{{display:block;width:100%;padding:10px;box-sizing:border-box;border:1px solid #94a9ae;border-radius:6px}}button{{background:#105c4d;color:white;padding:12px 24px;border-radius:9px;border:0;font-size:16px}}a{{color:#105c4d}}small{{display:block;color:#516a70;font-size:12px;margin-top:20px}}</style><main><b>tzKflickrmanager</b>　<a rel=noreferrer target=_blank href='https://www.flickr.com/services/apps/by/me'>Flickr 金鑰管理 ↗</a>{msg}<small>只向 Flickr 傳送授權與操作請求。OAuth 權杖只在本次連線使用。<br>This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</small></main></html>");
+    let lang = crate::locale::language();
+    let key_link = label("keyLink");
+    let notice_o_auth = label("noticeOAuth");
+    let form= format!("<!doctype html><html lang={lang}><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>tzKflickrmanager</title><style>body{{background:#eff3f2;color:#183739;font:16px/1.7 system-ui;margin:8vh auto;padding:20px;max-width:500px}}main{{background:white;padding:32px;border-radius:18px;box-shadow:0 8px 45px #142d3810}}label{{display:block;margin:15px 0}}input{{display:block;width:100%;padding:10px;box-sizing:border-box;border:1px solid #94a9ae;border-radius:6px}}button{{background:#105c4d;color:white;padding:12px 24px;border-radius:9px;border:0;font-size:16px}}a{{color:#105c4d}}small{{display:block;color:#516a70;font-size:12px;margin-top:20px}}</style><main><b>tzKflickrmanager</b>　<a rel=noreferrer target=_blank href='https://www.flickr.com/services/apps/by/me'>{key_link}</a>{msg}<small>{notice_o_auth}<br>This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</small></main></html>");
     let mut resp=Response::from_string(form).with_header(hdr("Content-Type","text/html; charset=utf-8")).with_header(hdr("Cache-Control","no-store")).with_header(hdr("Referrer-Policy","same-origin")).with_header(hdr("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"));
     if let Some(url) = redirect {
         resp = resp.with_status_code(303).with_header(hdr("Location", url));
@@ -196,10 +200,20 @@ fn authenticate(
     let mut saved = if persist && !change { stored()? } else { None };
     let remember = persist && saved.is_none();
     let policy = if persist {
-        "驗證成功後，API Key 與 Secret 將儲存在這台電腦的系統憑證庫，可於「金鑰管理」變更或移除。"
+        label("storePolicy")
     } else {
-        "本次檢查不保存金鑰。"
+        label("probePolicy")
     };
+    let bad_saved = label("badSaved");
+    let connect_title = label("connectTitle");
+    let scope_label = label("scopeLabel");
+    let key_warning = label("keyWarning");
+    let authorize = label("authorize");
+    let bad_keys = label("badKeys");
+    let authorized = label("authorized");
+    let close_tab = label("closeTab");
+    let failed_auth = label("failedAuth");
+    let return_to_app = label("returnToApp");
     let srv = Server::http("127.0.0.1:0").map_err(|_| "無法開啟本機連線")?;
     let addr = srv.server_addr().to_string();
     let origin = format!("http://{addr}");
@@ -207,9 +221,9 @@ fn authenticate(
     let cb = format!("/return-{}", nonce());
     let csrf = nonce();
     let (mode, mode_label) = match access {
-        Access::Read => ("read", "唯讀"),
-        Access::Write => ("write", "管理相簿與編輯相片（可替換原檔）"),
-        Access::Delete => ("delete", "完整管理（包括替換原檔與永久刪除照片）"),
+        Access::Read => ("read", label("scopeRead")),
+        Access::Write => ("write", label("scopeWrite")),
+        Access::Delete => ("delete", label("scopeDelete")),
     };
     let http = Client::builder()
         .user_agent("tzKflickrmanager/0.4 macOS-Windows")
@@ -241,10 +255,10 @@ fn authenticate(
         Ok(data) if data.get("oauth_callback_confirmed").is_some_and(|s|s=="true")=>{
             let dest=format!("{ROOT}authorize?oauth_token={}&perms={mode}",pct(&c.token));pending=Some(c);reply(r,"",Some(&dest))
         },
-        _=>{reply(r,"<p>無法以已儲存的金鑰連線，請檢查網路或變更金鑰。</p>",None);return Err("連線失敗，請檢查網路或從「金鑰管理」變更金鑰。".into())}
+        _=>{reply(r,&format!("<p>{bad_saved}</p>"),None);return Err("連線失敗，請檢查網路或從「金鑰管理」變更金鑰。".into())}
     }
  }
- ("GET",p) if p==entry && pending.is_none()=>reply(r,&format!("<h2>連接我的 Flickr</h2><p>權限為{mode_label}。請輸入應用程式金鑰，請勿填入帳號密碼。{policy}</p><form action='/start' autocomplete='off' method='post'><input type=hidden name=csrf value='{csrf}'><label>API Key<input type=password name=key required autocomplete=off></label><label>API Secret<input type=password name=secret required autocomplete=off></label><button>前往 Flickr 授權</button></form>"),None),
+ ("GET",p) if p==entry && pending.is_none()=>reply(r,&format!("<h2>{connect_title}</h2><p>{scope_label}{mode_label}{key_warning}{policy}</p><form action='/start' autocomplete='off' method='post'><input type=hidden name=csrf value='{csrf}'><label>API Key<input type=password name=key required autocomplete=off></label><label>API Secret<input type=password name=secret required autocomplete=off></label><button>{authorize}</button></form>"),None),
  ("POST","/start") if saved.is_none() && pending.is_none() && header(&r,"Origin")==origin && header(&r,"Content-Type").starts_with("application/x-www-form-urlencoded")&& r.body_length().is_some_and(|n|n>0&&n<1024)=>{
  let mut body=String::new();r.as_reader().read_to_string(&mut body).map_err(|_|"表單讀取失敗")?;
  let mut fields=decode(&body);
@@ -253,7 +267,7 @@ fn authenticate(
  match c.exchange(&http,"request_token","oauth_callback",&format!("{origin}{cb}")){
  Ok(data) if data.get("oauth_callback_confirmed").is_some_and(|s|s=="true")=>{
  let dest=format!("{ROOT}authorize?oauth_token={}&perms={mode}",pct(&c.token));pending=Some(c);reply(r,"",Some(&dest))},
- _=>{reply(r,"<p>金鑰無效或服務無法使用，請返回應用程式重試。</p>",None);return Err("請求權杖失敗".into())}
+ _=>{reply(r,&format!("<p>{bad_keys}</p>"),None);return Err("請求權杖失敗".into())}
  }
  }
  ("GET",p) if p==cb && pending.is_some()=>{
@@ -275,7 +289,7 @@ fn authenticate(
  }
  api.access=access;Ok(api)
  })();
- reply(r,if result.is_ok(){"<h2>已完成授權</h2><p>請返回相簿管理程式。此分頁可以關閉。</p>"}else{"<h2>授權驗證失敗</h2><p>請返回程式查看原因。</p>"},None);
+ reply(r,&if result.is_ok(){format!("<h2>{authorized}</h2><p>{close_tab}</p>")}else{format!("<h2>{failed_auth}</h2><p>{return_to_app}</p>")},None);
  return result
  }
  _=>{let _=r.respond(Response::empty(404));}

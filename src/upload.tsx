@@ -1,3 +1,4 @@
+import { ui } from "./i18n";
 import { Modal } from "./shared";
 import { transferQueue, type TransferLane } from "./transferQueue";
 import { useControlClick } from "./controlClick";
@@ -97,7 +98,7 @@ export function UploadPane({
     running.current = true;
     const queue: Input[] = [input];
     pending.current = queue;
-    setBusy("正在讀取檔案…");
+    setBusy(ui.readingFiles);
     let skipped = 0;
     let problem = "";
     try {
@@ -126,7 +127,10 @@ export function UploadPane({
       note(
         problem ||
           (skipped
-            ? "已略過 " + skipped + " 筆重複、空白、無法讀取或不支援的檔案。"
+            ? ui.skipped2 +
+              " " +
+              skipped +
+              (" " + ui.duplicateBlankOrUnsupportedFiles)
             : ""),
       );
     } finally {
@@ -155,7 +159,7 @@ export function UploadPane({
       },
       { target: "main" },
     ).catch(() => {
-      if (!stopped) note("拖曳功能無法啟用，請使用「開啟檔案」。");
+      if (!stopped) note(ui.dragAndDropFunctionalityIsNot);
     });
     return () => {
       stopped = true;
@@ -166,7 +170,7 @@ export function UploadPane({
     if (blocked || running.current) return;
     const ids = new Set(items.map((p) => p.id));
     running.current = true;
-    setBusy("正在移出清單…");
+    setBusy(ui.removingFromList);
     try {
       await invoke("forget_uploads", { ids: [...ids] });
       setRows((before) => before.filter((p) => !ids.has(p.id)));
@@ -194,7 +198,7 @@ export function UploadPane({
     if (quick) activate();
     running.current = true;
     anchor.current = undefined;
-    setBusy("上傳中，請勿關閉程式");
+    setBusy(ui.uploadingPleaseDoNotCloseThe);
     note("");
     try {
       setBatch(false);
@@ -206,7 +210,7 @@ export function UploadPane({
               account,
               id: p.id,
             });
-            if (!remote) throw new Error("未收到 Flickr 媒體 ID");
+            if (!remote) throw new Error(ui.noFlickrMediaIDReceived);
             setRows((before) =>
               before.map((row) => (row.id === p.id ? { ...row, remote } : row)),
             );
@@ -215,13 +219,11 @@ export function UploadPane({
             setRows((before) =>
               before.map((row) =>
                 row.id === p.id
-                  ? { ...row, error: String(e) || "未收到上傳結果" }
+                  ? { ...row, error: String(e) || ui.noUploadResultReceived }
                   : row,
               ),
             );
-            note(
-              "已停止送出新檔案。請先到 Flickr 核對未確認的項目。再按「開始上傳」只會送出剩餘待上傳檔案。",
-            );
+            note(ui.sendingFilesHasBeenStoppedPlease);
             return false;
           }
         },
@@ -229,7 +231,7 @@ export function UploadPane({
       );
       if (ok && !failed) askClear("complete");
     } catch (e) {
-      note("上傳工作中斷，請先到 Flickr 核對已送出的檔案。" + String(e));
+      note(ui.uploadInterruptedPleaseCheckTheUploaded + String(e));
     } finally {
       report([]);
       running.current = false;
@@ -263,21 +265,27 @@ export function UploadPane({
     <div className="upload-area" ref={area}>
       {clearPrompt && (
         <Modal
-          title={clearPrompt === "complete" ? "全部上傳完成" : "清空上傳區"}
+          title={
+            clearPrompt === "complete"
+              ? ui.allUploadsCompleted
+              : ui.clearUploadArea
+          }
           close={() => askClear(undefined)}
         >
           <p>
-            {clearPrompt === "complete" ? "已收到全部檔案的 Flickr 回覆。" : ""}
-            是否清空上傳區的 {rows.length} 筆資料？
+            {clearPrompt === "complete"
+              ? ui.receivedAllFilesFlickrResponse
+              : ""}
+            {ui.clearAll2} {rows.length} {ui.itemsFromTheUploadQueue}
           </p>
-          <p>只移出清單，不會刪除本機或 Flickr 上的檔案。</p>
+          <p>{ui.removeFromListButNotDelete}</p>
           {failed > 0 && (
             <p className="upload-error">
-              尚有 {failed} 筆結果未確認，建議保留清單以便核對。
+              {ui.remaining} {failed} {ui.resultsNotVerifiedPleaseKeepThe}
             </p>
           )}
           <div className="row">
-            <button onClick={() => askClear(undefined)}>保留清單</button>
+            <button onClick={() => askClear(undefined)}>{ui.keepList}</button>
             <button
               disabled={blocked}
               onClick={() => {
@@ -285,70 +293,68 @@ export function UploadPane({
                 void remove(rows);
               }}
             >
-              確認清空
+              {ui.confirmClear}
             </button>
           </div>
         </Modal>
       )}
-      {readOnly && (
-        <div role="status">共用清單已設為唯讀。再次按「唯讀」即可解除。</div>
-      )}
+      {readOnly && <div role="status">{ui.sharedListHasBeenSetTo}</div>}
       <div className="upload-head">
-        <h2>上傳至 Flickr</h2>
-        <span>無相簿媒體</span>
+        <h2>{ui.uploadToFlickr}</h2>
+        <span>{ui.unfiledMedia2}</span>
         <button
           type="button"
           aria-pressed={readOnly}
           disabled={busy || !!clearPrompt}
           title={
-            readOnly ? "解除上傳清單唯讀" : "保護上傳清單，與隨手上傳區同步"
+            readOnly
+              ? ui.removeUploadListReadOnly
+              : ui.protectUploadListSyncWithQuick
           }
           onClick={() => changeReadOnly(!readOnly)}
         >
           <ShieldCheck size={16} />
-          唯讀
+          {ui.scopeRead}
         </button>
         <button
           disabled={blocked}
-          title="從本機選取一或多個照片與影片檔案"
+          title={ui.selectOneOrMorePhotosAnd}
           onClick={() => staging.current()}
         >
           <FolderOpen size={16} />
-          開啟檔案
+          {ui.openFiles}
         </button>
         <button
           disabled={blocked || !rows.length}
-          title="只清除清單，保留本機及 Flickr 原檔"
+          title={ui.clearListKeepOriginalFilesOn}
           onClick={() => askClear("manual")}
         >
-          全部清空
+          {ui.clearAll}
         </button>
       </div>
       <div className={"upload-drop" + (rows.length ? " compact" : "")}>
         <CloudUpload size={rows.length ? 24 : 54} strokeWidth={1.5} />
-        <strong>將照片或影片拖曳到這裡</strong>
-        {!rows.length && (
-          <span>也可以按「開啟檔案」多選，選好後再開始上傳。</span>
-        )}
+        <strong>{ui.dragAndDropPhotosOrVideos}</strong>
+        {!rows.length && <span>{ui.alsoClickOpenFileToSelect}</span>}
       </div>
       {eligible.length > 0 && (
         <div className="upload-selection">
           <button
             disabled={blocked || selected.length === eligible.length}
             onClick={() => all(true)}
-            title="選取全部待上傳檔案"
+            title={ui.selectAllUploadFiles}
           >
-            全選
+            {ui.selectAll}
           </button>
           <button
             disabled={blocked || !selected.length}
             onClick={() => all(false)}
-            title="取消全部勾選，保留檔案清單"
+            title={ui.cancelAllSelectionsKeepFileList}
           >
-            取消全選
+            {ui.cancelAllSelection}
           </button>
-          已選 {selected.length} / {eligible.length} 筆{" "}
-          <small>Shift 連選或取消整段 · Control／Ctrl 切換單筆</small>
+          {ui.selected} {selected.length} / {eligible.length} {ui.items3}{" "}
+          <small>{ui.shiftSelectOrToggleEntireSegment}</small>
         </div>
       )}
       {rows.length > 0 && (
@@ -378,7 +384,7 @@ export function UploadPane({
                 title={
                   p.remote
                     ? "Flickr ID " + p.remote
-                    : p.error || "切換選取，Shift 點擊可選取或取消整段"
+                    : p.error || ui.toggleSelectionShiftClickToSelect
                 }
                 onClick={(e) => pick(p.id, e.shiftKey)}
                 onKeyDown={(e) => {
@@ -414,16 +420,16 @@ export function UploadPane({
                   title={p.remote ? "Flickr ID " + p.remote : undefined}
                 >
                   {p.remote
-                    ? "已上傳"
+                    ? ui.uploaded
                     : p.error
-                      ? "未確認"
+                      ? ui.notConfirmed
                       : sending.has(p.id)
-                        ? "上傳中…"
-                        : "待上傳"}
+                        ? ui.uploading2
+                        : ui.queued}
                 </span>
               </button>
               <button
-                title={"從本機清單移出 " + p.name}
+                title={ui.removeFromList + " " + p.name}
                 disabled={blocked}
                 onClick={() => remove([p])}
               >
@@ -443,37 +449,38 @@ export function UploadPane({
         <div className="upload-sync" role="status">
           {syncError ||
             (syncing
-              ? "正在同步並重建無相簿媒體索引…"
-              : "影片處理可能需要一些時間。")}
-          <button disabled={busy} title="返回圖庫查看無相簿媒體" onClick={open}>
-            查看無相簿媒體
+              ? ui.syncingAndRebuildingUnfiledMediaIndex
+              : ui.filmProcessingMayTakeSomeTime)}
+          <button
+            disabled={busy}
+            title={ui.goBackToLibraryToView}
+            onClick={open}
+          >
+            {ui.viewUnfiledMedia}
           </button>
         </div>
       )}
       <div className="upload-bottom">
         <div>
           <strong aria-live="polite">
-            本次上傳 {eligible.length} 筆 ·{" "}
-            {size(eligible.reduce((n, p) => n + p.size, 0))}　已上傳 {done} 筆
-            {failed ? "　未確認 " + failed + " 筆" : ""}
+            {ui.uploadThisTime} {eligible.length} {ui.item3}{" "}
+            {size(eligible.reduce((n, p) => n + p.size, 0))}　{ui.uploaded}{" "}
+            {done} {ui.items3}
+            {failed ? ui.notConfirmed + " " + failed + (" " + ui.items3) : ""}
           </strong>
-          <small>
-            全部待上傳檔案都會送出，不受勾選影響。若不想上傳，請先按 ×
-            移出清單。
-          </small>
+          <small>{ui.allUploadedFilesWillBeSent}</small>
           <small>
             <LockKeyhole size={13} />
-            僅自己可見 · 不加入相簿 ·
-            使用原檔，可能含定位資訊。上傳及同步會使用網路流量與 API 額度。
+            {ui.privateNotInAlbumUseOriginal}
           </small>
         </div>
         <button
           disabled={blocked || !eligible.length}
-          title="上傳全部待上傳檔案，完成後同步並重建索引"
+          title={ui.uploadAllQueuedFilesThenSync}
           onClick={() => void start()}
         >
           <CloudUpload size={18} />
-          {sending.size ? "上傳中…" : "開始上傳"}
+          {sending.size ? ui.uploading2 : ui.startUpload}
         </button>
       </div>
     </div>
