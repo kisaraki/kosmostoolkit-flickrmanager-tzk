@@ -72,11 +72,11 @@
 | Apple Silicon Mac | `npm run rebuild -- --check` | `npm run rebuild` | `tzKflickrmanager.app` |
 | Windows x64、MSVC | `npm.cmd run rebuild -- --check` | `npm.cmd run rebuild` | `tzKflickrmanager_<版本>_x64-setup.exe` |
 
-環境檢查會依[重建檔案清單](scripts/rebuild-inputs.json)檢查關鍵檔案，再核對工具、版本與輸出目錄。清單只供檢查，請交付整份原始碼。檢查成功後仍須實際編譯、封裝及驗收。
+環境檢查會依[重建檔案清單](scripts/rebuild-inputs.json)核對原始碼、工具、版本、產品識別、開發埠和 Rust 工作區成員，並列出輸出目錄。清單只供檢查，請交付整份原始碼。檢查成功後仍須實際編譯、封裝及驗收。
 
 完整重建會用 `npm ci` 重建副本內的 `node_modules`、建置相簿管理前端、測試整個工作區，再封裝相簿管理主程式。完成時印出「已重建，尚未安裝」與檔案路徑。程式不會自動啟動或發佈。
 
-主程式使用 Rust 套件 `album-index` 和共用核心 `flickr-core`。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
+本倉庫自帶 Rust 主程式 `album-index` 和核心 `flickr-core`，只產生一套 tzKflickrmanager。Tauri 識別碼為 `local.personal.albumindex`，開發埠為 `1420`。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
 
 ## 常用操作
 

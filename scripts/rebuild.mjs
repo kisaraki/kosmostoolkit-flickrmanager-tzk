@@ -53,11 +53,39 @@ const metadata = JSON.parse(
 );
 const config = read("src-tauri/tauri.conf.json");
 const lock = read("package-lock.json");
+const manifest = read("package.json");
+const expected = { "album-index": "src-tauri", "flickr-core": "flickr-core" };
+const members = metadata.packages.filter((p) =>
+  metadata.workspace_members.includes(p.id),
+);
+if (
+  [manifest, lock, lock.packages[""]].some(
+    (p) => p.name !== "tzkflickrmanager",
+  ) ||
+  !/--port\s+1420(?:\s|$)/.test(manifest.scripts?.dev) ||
+  config.productName !== "tzKflickrmanager" ||
+  config.identifier !== "local.personal.albumindex" ||
+  config.mainBinaryName !== "tzKflickrmanager" ||
+  config.build.frontendDist !== "../dist" ||
+  config.build.devUrl !== "http://127.0.0.1:1420" ||
+  members.length !== Object.keys(expected).length ||
+  Object.entries(expected).some(
+    ([name, dir]) =>
+      !members.some(
+        (p) =>
+          p.name === name &&
+          p.manifest_path === join(metadata.workspace_root, dir, "Cargo.toml"),
+      ),
+  )
+)
+  throw Error(
+    "專案識別或 Rust 工作區不符，請使用完整的 tzKflickrmanager 原始碼。",
+  );
 const versions = [
-  read("package.json").version,
+  manifest.version,
   lock.version,
   lock.packages[""].version,
-  metadata.packages.find((p) => p.name === "album-index")?.version,
+  members.find((p) => p.name === "album-index")?.version,
 ];
 if (versions.some((v) => v !== config.version))
   throw Error("主程式版本不一致，請核對 npm、Rust 及 Tauri 設定。");

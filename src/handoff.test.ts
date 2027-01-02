@@ -41,6 +41,8 @@ test("a source archive has the standalone manager, build inputs and the document
   );
   assert.equal(new Set(files).size, files.length);
   const required = [
+    "icon.svg",
+    "src/studio.tsx",
     "Agent.md",
     "AGENTS.md",
     "README.md",
@@ -62,11 +64,20 @@ test("a source archive has the standalone manager, build inputs and the document
     "flickr-core/src/lib.rs",
   ];
   assert.ok(files.every((file) => !file.startsWith("jury/")));
+  assert.equal(
+    statSync(resolve(root, "jury"), { throwIfNoEntry: false }),
+    undefined,
+  );
   const workspace = read(resolve(root, "Cargo.toml"));
   assert.doesNotMatch(workspace, /jury/);
   for (const script of [
     "package.json",
     "tsconfig.json",
+    "scripts/rebuild.mjs",
+    "scripts/handoff.mjs",
+    "scripts/build-windows.ps1",
+    "src-tauri/tauri.conf.json",
+    ".github/workflows/installers.yml",
     "scripts/dev-mac.mjs",
     "scripts/package-local.zsh",
     "scripts/release.zsh",

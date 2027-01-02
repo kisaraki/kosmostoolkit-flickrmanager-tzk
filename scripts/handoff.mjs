@@ -20,6 +20,18 @@ const entries = new Set(git("ls-tree", "-rz", "--name-only", rev).split("\0"));
 const inputs = JSON.parse(git("show", rev + ":scripts/rebuild-inputs.json"));
 const missing = inputs.filter((file) => !entries.has(file));
 if (missing.length) throw Error("提交缺少重建檔案 " + missing.join("、"));
+const listed = new Set(inputs);
+const omitted = [...entries].filter(
+  (file) =>
+    /^(src|src-tauri|scripts|flickr-core|packaging)\//.test(file) &&
+    !file.startsWith("src-tauri/icons/") &&
+    !listed.has(file),
+);
+if (omitted.length)
+  throw Error(
+    "請將新增的原始碼或工具列入 scripts/rebuild-inputs.json " +
+      omitted.join("、"),
+  );
 const version = JSON.parse(git("show", rev + ":package.json")).version;
 const short = rev.slice(0, 12);
 mkdirSync("release", { recursive: true });

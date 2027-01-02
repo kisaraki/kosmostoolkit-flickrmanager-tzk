@@ -2,7 +2,7 @@
 
 [交接任務](../Agent.md) · [架構](ARCHITECTURE.md) · [驗收](ACCEPTANCE.md) · [正式發行](RELEASE.md)
 
-本手冊的終點是已測試且能交付驗收的本機產物。以 `package.json`、`Cargo.toml`、兩個 Tauri 設定檔及鎖定檔為準。編譯器、作業系統、打包時間與簽章都可能使成品位元組不同。比對同一次交付請查 SHA-256，獨立重建請比對來源、版本、行為和測試。
+本手冊的終點是已測試且能交付驗收的本機產物。以 `package.json`、`Cargo.toml`、`src-tauri/tauri.conf.json`及鎖定檔為準。編譯器、作業系統、打包時間與簽章都可能使成品位元組不同。比對同一次交付請查 SHA-256，獨立重建請比對來源、版本、行為和測試。
 
 ## 1. 確定來源
 
@@ -51,19 +51,19 @@ git rev-parse HEAD
 git status --short --branch
 ```
 
-需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.15.0`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
+需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.16.0`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
 
 ### 根目錄核對
 
 | 缺少的內容 | 影響 |
 | --- | --- |
-| `package.json`、`package-lock.json`、`tsconfig.json`、`index.html`、`src/` | npm 安裝、型別檢查及前端建置 |
+| `package.json`、`package-lock.json`、`tsconfig.json`、`index.html`、`icon.svg`、`src/` | npm 安裝、型別檢查及前端建置 |
 | `Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`、`flickr-core/` | Rust 工作區、鎖定版本和 Windows GNU 交叉編譯設定 |
 | `src-tauri/`，含 Tauri 設定、圖示、權限與程式碼 | 主程式封裝所需 |
 | `README.md`、`Agent.md`、`AGENTS.md`、`handbook/`、`LICENSE`、`scripts/` | 內嵌 HELP、文件測試、重建工具與授權 |
 | `docs/`、`.github/`、`packaging/` | 下載頁、安裝驗收流程及正式發行資源 |
 
-執行 `npm run rebuild -- --check` 會在安裝套件前依 [必要檔案清單](../scripts/rebuild-inputs.json) 檢查缺檔和空檔，涵蓋主程式與核心、Tauri 權限、圖示、鎖定檔、HELP 與交接文件。若缺少清單本身，請從原提交取回。通過只代表關鍵檔案存在，來源完整性仍須另核對提交或 ZIP 雜湊。
+執行 `npm run rebuild -- --check` 會在安裝套件前依 [必要檔案清單](../scripts/rebuild-inputs.json) 檢查缺檔和空檔，涵蓋主程式與核心、Tauri 權限、圖示、鎖定檔、HELP 與交接文件。若缺少清單本身，請從原提交取回。腳本也會核對 npm 套件名稱、Tauri 產品與開發埠、Rust 成員及所在目錄。來源完整性仍須另核對提交或 ZIP 雜湊。
 
 **外接磁碟與隱藏檔**　若遇到 `capabilities/._quick.json` 或 UTF-8 讀取錯誤，請由核對過的 ZIP 重新解壓到本機新目錄。macOS 可能在外接磁碟建立 AppleDouble 附檔。保留真正的 `quick.json`、`default.json`、`.cargo` 與 `.github`，不要批次刪除隱藏檔。
 
@@ -71,7 +71,7 @@ git status --short --branch
 
 ## 2. 準備環境
 
-v0.15.0 交接版的 Mac 建置參考環境為 macOS 15.8.5 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
+v0.16.0 獨立版的 Mac 建置參考環境為 macOS 15.8.5 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
 
 ### macOS Apple Silicon
 
@@ -117,9 +117,9 @@ Windows 也可執行 `pwsh -File scripts/build-windows.ps1` 重新安裝相依�
 
 | 最後完成的步驟 | 已驗證的範圍 | 下一步 |
 | --- | --- | --- |
-| `--check` | 必要檔案、Node、npm、Rust、Cargo、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
+| `--check` | 必要檔案、Node、npm、Rust、Cargo、產品識別、工作區成員、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
 | `npm ci` | 依 npm 鎖定檔取得套件 | 建置前端 |
-| `npm run build` | TypeScript 與兩個 Vite 產物 | 執行工作區測試 |
+| `npm run build` | TypeScript 與一份相簿管理前端 | 執行工作區測試 |
 | `npm test` | 前端測試及 Rust 工作區預設測試 | 封裝指定平台主程式 |
 | 「已重建，尚未安裝」 | 主程式或安裝檔存在且非空 | [核對架構、版本、校驗碼和測試範圍](ACCEPTANCE.md) |
 
@@ -160,7 +160,7 @@ rustup target add x86_64-pc-windows-gnu
 npm run tauri -- build --ci --bundles nsis --target x86_64-pc-windows-gnu -- --locked
 ```
 
-交叉編譯完成後，請在 Windows x64 測試機驗收安裝、啟動及解除安裝。若需要舊式可攜 ZIP，`scripts/package-local.zsh --with-windows` 另依賴兩個 macOS app 及兩個 GNU release 執行檔，並會同時安裝本機程式。一般重建不必執行。
+交叉編譯完成後，請在 Windows x64 測試機驗收安裝、啟動及解除安裝。若需要舊式可攜 ZIP，`scripts/package-local.zsh --with-windows` 另依賴本專案的 macOS app、GNU release 目錄內的 `album-index.exe` 與 `WebView2Loader.dll`，並會安裝本機程式。一般重建不必執行。
 
 ## 5. 開發與排錯
 
