@@ -12,6 +12,14 @@ if (args.length > 1 || (args.length && args[0] !== "--check")) {
 }
 
 const read = (name) => JSON.parse(readFileSync(name, "utf8"));
+const inputs = read("scripts/rebuild-inputs.json");
+const missing = inputs.filter((file) => {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  return !stat?.isFile() || !stat.size;
+});
+if (missing.length)
+  throw Error("重建檔案缺少或為空，請從同一提交補回 " + missing.join("、"));
+console.log("已核對重建必要檔案", inputs.length);
 const npm = process.env.npm_execpath;
 
 function run(program, argv, capture = false) {

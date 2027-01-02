@@ -19,6 +19,9 @@
 
 ```mermaid
 flowchart TD
+  entry["src/entry.ts"] --> ui
+  entry --> quick["隨手上傳區"]
+  quick <-->|清單版本與操作| ui
   ui["Flickr 工作區 · src/main.tsx"] --> view["共用瀏覽介面 · src/studio.tsx"]
   ui --> idx["圖庫、快取、批次與核實"]
   idx --> db["IndexedDB / localStorage"]
@@ -35,6 +38,8 @@ flowchart TD
 
 | 要改的功能 | 第一個入口 | 下一步追蹤 |
 | --- | --- | --- |
+| 狀態列、視窗連動與唯讀 | [狀態列](../src-tauri/src/tray.rs)、[共用清單](../src/useQuickLink.ts) | [視窗位置](../src/quickFrame.ts)、[小視窗介面](../src/quickPanel.tsx)、[工作視窗](../src/upload.tsx) |
+| 批次上傳與下載 | [上傳](../src/upload.tsx)、[下載](../src/download.tsx)、[共用佇列](../src/transferQueue.ts) | [上傳來源](../src-tauri/src/upload.rs)、[下載目的地](../src-tauri/src/download.rs)、[檔案完整性](../flickr-core/src/download/validate.rs) |
 | 瀏覽、搜尋、比較與選取 | [Studio](../src/studio.tsx)、[主工作區](../src/main.tsx) | `browser.ts`、`filters.ts`、`compare.tsx`、`basket.ts`、[膠片區](../src/batchStrip.tsx)、[批次命令](../src/batchActions.tsx)、`photoIndex.worker.ts` |
 | 登入、權限、Flickr 命令 | [Rust 命令註冊](../src-tauri/src/main.rs) | [認證](../flickr-core/src/auth.rs)、[API](../flickr-core/src/lib.rs)、[用量](../flickr-core/src/quota.rs) |
 | 縮圖、完整索引與每週工作 | [圖庫索引](../src/libraryIndex.ts)、[本機快取](../src/localCache.ts) | `useLibrary.ts`、`thumbnail.ts`、`retention.ts`、`membershipIndex.ts`、`weeklyJob.ts`、`weekly.ts` |
@@ -50,6 +55,8 @@ flowchart TD
 ## 隨手上傳區與工作視窗
 
 [視窗入口](../src/entry.ts) 分開載入[隨手上傳區](../src/quickPanel.tsx)和主程式。小視窗由[狀態列](../src-tauri/src/tray.rs)控制顯示，使用[獨立視窗權限](../src-tauri/capabilities/quick.json)。macOS 透明背景需要 Tauri 的 `macos-private-api` 與 `macOSPrivateApi`。本機只記住視窗位置、尺寸與鎖定狀態，清單限本次連線。
+
+恢復工作視窗時，狀態列只記住程式自動隱藏的小視窗。下次最小化時再顯示，手動關閉則取消這項記錄。兩處「唯讀」都切換同一個清單狀態，不能藉此提高 Flickr 授權。
 
 兩個視窗共用[主程式的上傳清單](../src/upload.tsx)。小視窗透過[事件](../src/useQuickLink.ts)接收顯示資料、送出帶有清單版本的操作。過期指令不得套用到新檔案或其他帳號。兩個視窗拖入的檔案都由 [Rust](../src-tauri/src/upload.rs) 接收，一次性編號只能由工作視窗取用。拖出只移除清單中的項目。兩處「開始上傳」都使用同一組[四個工作執行緒](../src/transferQueue.ts)，不能另起第二批。Rust 在送出前檢查帳號、權限、檔案版本與是否已送出。
 

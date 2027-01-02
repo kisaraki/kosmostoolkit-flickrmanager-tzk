@@ -51,7 +51,7 @@ git rev-parse HEAD
 git status --short --branch
 ```
 
-需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.8.4`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
+需要重現特定公開版本時也可用已知標籤，例如 `git switch --detach v0.14.1`，再記錄完整提交。指定提交後請使用該版的腳本。若早期版本沒有 `scripts/rebuild.mjs`，請依該版說明或下方手動流程建置。
 
 ### 根目錄核對
 
@@ -63,11 +63,15 @@ git status --short --branch
 | `README.md`、`Agent.md`、`AGENTS.md`、`handbook/`、`LICENSE`、`scripts/` | 內嵌 HELP、文件測試、重建工具與授權 |
 | `docs/`、`.github/`、`packaging/` | 下載頁、安裝驗收流程及正式發行資源 |
 
+執行 `npm run rebuild -- --check` 會在安裝套件前依 [必要檔案清單](../scripts/rebuild-inputs.json) 檢查缺檔和空檔，涵蓋兩個程式、Tauri 權限、圖示、鎖定檔、HELP 與交接文件。若缺少清單本身，請從原提交取回。通過只代表關鍵檔案存在，來源完整性仍須另核對提交或 ZIP 雜湊。
+
+**外接磁碟與隱藏檔**　若遇到 `capabilities/._quick.json` 或 UTF-8 讀取錯誤，請由核對過的 ZIP 重新解壓到本機新目錄。macOS 可能在外接磁碟建立 AppleDouble 附檔。保留真正的 `quick.json`、`default.json`、`.cargo` 與 `.github`，不要批次刪除隱藏檔。
+
 請使用全新輸出目錄。一般本機重建在新的終端機中進行，不載入 `scripts/dev-env.zsh`。若沿用其他專案的 shell，先確認沒有殘留的 `CARGO_BUILD_TARGET`、`CARGO_TARGET_DIR`、`RUSTFLAGS` 或簽章設定。無須列印整份環境變數。首次建置需取得 npm、Cargo、Rust 平台及 Tauri 打包資源，原始碼包不含離線相依套件。
 
 ## 2. 準備環境
 
-v0.8.4 的 Mac 建置參考環境為 macOS 15.8.4 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
+v0.14.1 交接版的 Mac 建置參考環境為 macOS 15.8.5 arm64、Node.js 26.13.1、npm 11.20.0、Rust 與 Cargo 1.100.1。這些是重現問題的參考版本。使用倉庫鎖定的 Tauri CLI，無須安裝全域 CLI。可先執行 `node -v`、`npm -v`、`rustc -Vv`、`cargo -V` 記錄現況。
 
 ### macOS Apple Silicon
 
@@ -113,7 +117,7 @@ npm.cmd run rebuild -- --check && npm.cmd run rebuild
 
 | 最後完成的步驟 | 已驗證的範圍 | 下一步 |
 | --- | --- | --- |
-| `--check` | Node、npm、Rust、Cargo、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
+| `--check` | 必要檔案、Node、npm、Rust、Cargo、版本與輸出目錄 | 確認主機及工具鏈，執行完整重建 |
 | `npm ci` | 依 npm 鎖定檔取得套件 | 建置兩個前端 |
 | `npm run build` | TypeScript 與兩個 Vite 產物 | 執行工作區測試 |
 | `npm test` | 前端測試及 Rust 工作區預設測試 | 封裝指定平台主程式 |

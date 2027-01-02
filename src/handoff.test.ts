@@ -36,29 +36,30 @@ test("handoff documents link to existing local files and sections", () => {
 });
 
 test("a source archive has both applications, build inputs and the documented tools", () => {
-  const files = [
-    ".cargo/config.toml",
-    ".github/workflows/installers.yml",
-    "LICENSE",
-    "Cargo.toml",
+  const files: string[] = JSON.parse(
+    read(resolve(root, "scripts/rebuild-inputs.json")),
+  );
+  assert.equal(new Set(files).size, files.length);
+  const required = [
+    "Agent.md",
+    "AGENTS.md",
+    "README.md",
+    "package.json",
     "Cargo.lock",
     "package-lock.json",
-    "tsconfig.json",
-    "src/main.tsx",
-    "flickr-core/src/lib.rs",
-    "flickr-core/Cargo.toml",
+    "src/entry.ts",
+    "src/quickPanel.tsx",
+    "src-tauri/capabilities/quick.json",
+    "src-tauri/src/tray.rs",
     "scripts/rebuild.mjs",
     "scripts/handoff.mjs",
-    "scripts/build-windows.ps1",
-    "scripts/release.zsh",
-    "scripts/package-local.zsh",
-    "packaging/macos/preinstall",
-    "packaging/macos/postinstall",
+    "scripts/rebuild-inputs.json",
+    "flickr-core/src/lib.rs",
   ];
   for (const prefix of ["", "jury/"]) {
     const native = prefix + "src-tauri/";
     const config = JSON.parse(read(resolve(root, native + "tauri.conf.json")));
-    files.push(
+    required.push(
       prefix + "index.html",
       prefix + "src/main.tsx",
       native + "build.rs",
@@ -68,8 +69,10 @@ test("a source archive has both applications, build inputs and the documented to
       ...config.bundle.icon.map((icon: string) => native + icon),
     );
     const hook = config.bundle.windows?.nsis?.installerHooks;
-    if (hook) files.push(native + hook);
+    if (hook) required.push(native + hook);
   }
+  for (const file of required)
+    assert.ok(files.includes(file), "交接清單漏列 " + file);
   for (const file of files) {
     const stat = statSync(resolve(root, file), { throwIfNoEntry: false });
     assert.ok(

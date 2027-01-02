@@ -4,7 +4,7 @@
 
 ## 只交付原始碼
 
-交付方需要 Git 和 Node.js。請使用經過測試的提交，保留工作中的修改。若另有未完成工作，在另一個乾淨副本操作。先確認 `git rev-parse HEAD` 是要交付的版本，然後從根目錄執行。macOS 和 Windows 指令相同。
+交付方需要 Git 和 Node.js。匯出工具會讀取指定提交內的[必要檔案清單](../scripts/rebuild-inputs.json)，核對路徑後將整份提交封裝。請用解壓副本執行重建檢查及完整重建，並附上當次驗收紀錄。請使用經過測試的提交，保留工作中的修改。若另有未完成工作，在另一個乾淨副本操作。先確認 `git rev-parse HEAD` 是要交付的版本，然後從根目錄執行。macOS 和 Windows 指令相同。
 
 ```sh
 git status --short --branch

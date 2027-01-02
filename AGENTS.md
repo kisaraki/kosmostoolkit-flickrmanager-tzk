@@ -11,6 +11,12 @@
 | 修改程式 | 先建立原版基準，以[回歸案例](handbook/ACCEPTANCE.md#高風險流程的回歸案例)保護既有行為。 |
 | 獨立發行 | [發行手冊](handbook/RELEASE.md#其他單位獨立發行前)。列出產品識別、憑證、安裝路徑與更新來源的歸屬。 |
 
+## AI 工具直接接手
+
+- 預設交付 tzKflickrmanager。先讀 [Agent.md 的重建任務](Agent.md#可直接貼給-ai-的任務)。若收到無 Git 的 ZIP，保留外部交接單，在解壓的專案根目錄作業，勿依賴原開發者的掛載位置、快取或私鑰。
+- [重建檔案清單](scripts/rebuild-inputs.json)供匯出及接收前檢查。新增入口、移動 Tauri 權限或變更必要資源時，同步維護清單及 [交接測試](src/handoff.test.ts)。請用完整的提交匯出。
+- 驗收分開回報原始碼、環境檢查、測試、桌面封裝與實機結果。既有發行版的驗收紀錄不能代替本次產物的測試。
+
 ## 收到「重建」時
 
 1. 確認目前位置是含 `package.json`、`Cargo.toml`、`src-tauri/`、`flickr-core/`、`jury/` 的根目錄。記錄作業系統、CPU、來源 commit 或 ZIP 校驗碼。Git 工作樹先看 `git status --short --branch`。保留未提交的變更，重現指定版本時用獨立副本。

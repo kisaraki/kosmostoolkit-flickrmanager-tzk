@@ -1,6 +1,6 @@
 # tzKflickrmanager
 
-在 macOS 和 Windows 上整理 Flickr 照片與影片。雙擊影片封面，在瀏覽器開啟 Flickr 播放。依拍攝日瀏覽縮圖，跨相簿選片，再一次加入、轉移或解除相簿。程式會在背景核實變更，讓你繼續選片。可依名稱、建立時間或手動排列相簿，預覽後選擇只在本機顯示或儲存至 Flickr。也能拖曳排列膠片，按「幻燈片模式」依序展示。
+在 macOS 和 Windows 上整理 Flickr 照片與影片。雙擊影片封面，在瀏覽器開啟 Flickr 播放。依拍攝日瀏覽縮圖，跨相簿選片，再一次加入、轉移或解除相簿。程式會在背景核實變更，讓你繼續選片。可依名稱、建立時間或手動排列相簿，預覽後選擇只在本機顯示或儲存至 Flickr。也能拖曳排列膠片、依序展示或批次下載，並從工作視窗或狀態列的「隨手上傳區」共用清單並行上傳。
 
 **KOSMOS TOOLKIT TZK** · [下載安裝包](https://kisaraki.github.io/kosmostoolkit-flickrmanager-tzk/) · [最新版本與更新紀錄](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/latest) · [MIT License](LICENSE)
 
@@ -9,6 +9,12 @@
 | 安裝與整理照片 | [快速開始](#快速開始) → [安裝與升級](#安裝與升級) → [操作指南](handbook/USAGE.md) → [HELP 操作手冊](#help-操作手冊) |
 | 交給 Codex 或其他 AI 重建 | [交付原始碼](handbook/RELEASE.md#只交付原始碼) → [複製 AI 任務](Agent.md#可直接貼給-ai-的任務) → [重建](#從原始碼重建) → [驗收紀錄](handbook/ACCEPTANCE.md#交付紀錄) |
 | 接手開發與發行 | [架構、資料與流程](handbook/ARCHITECTURE.md) → [驗收清單](handbook/ACCEPTANCE.md) → [簽章與發行](handbook/RELEASE.md) → [授權](#授權) |
+
+### 拿到原始碼後從哪裡開始
+
+**交給 AI 重建**　核對交付來源後，以包含本檔的完整目錄開啟工作區，直接交付 [Agent.md 的任務](Agent.md#可直接貼給-ai-的任務)。[AGENTS.md](AGENTS.md) 是自動載入用的倉庫規則。重建不需要安裝或登入本程式。
+
+**辨識版本**　本次交接以 [v0.14.1](https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/tag/v0.14.1) 的應用功能為基準。交接文件與檢查腳本另有更新。要使用本次流程，請以交接單的完整提交或對應 ZIP 為準。要逐檔還原原發行版，請取該標籤的提交。
 
 ## 快速開始
 
@@ -66,12 +72,15 @@
 | Apple Silicon Mac | `npm run rebuild -- --check` | `npm run rebuild` | `tzKflickrmanager.app` |
 | Windows x64、MSVC | `npm.cmd run rebuild -- --check` | `npm.cmd run rebuild` | `tzKflickrmanager_<版本>_x64-setup.exe` |
 
+環境檢查會依[重建檔案清單](scripts/rebuild-inputs.json)檢查關鍵檔案，再核對工具、版本與輸出目錄。清單只供檢查，請交付整份原始碼。檢查成功後仍須實際編譯、封裝及驗收。
+
 完整重建會用 `npm ci` 重建副本內的 `node_modules`、建置兩套前端、測試整個工作區，再封裝相簿管理主程式。完成時印出「已重建，尚未安裝」與檔案路徑。程式不會自動啟動或發佈。
 
 主程式使用 Rust 套件 `album-index` 和共用核心 `flickr-core`。若也需要本機評審程式 `frame-jury`，請按[同時建置 Frame Jury](handbook/REBUILD.md#同時建置-frame-jury)另行封裝。自行獨立發行前請先[分開產品識別、使用者資料和更新管道](handbook/RELEASE.md#其他單位獨立發行前)。
 
 ## 常用操作
 
+- [最小化與狀態列選單](handbook/USAGE.md#最小化與狀態列選單) · [隨手上傳區](handbook/USAGE.md#隨手上傳區) · [上傳照片與影片](handbook/USAGE.md#上傳照片與影片) · [批次下載](handbook/USAGE.md#從膠片批次作業區下載)
 - [鍵盤選片與比較](handbook/USAGE.md#瀏覽與選片) · [膠片批次作業區](handbook/USAGE.md#膠片批次作業區) · [待刪除相簿與復原](handbook/USAGE.md#待刪除相簿)
 - [本機快取與用量](handbook/USAGE.md#本機快取與用量) · [轉移與核實](handbook/USAGE.md#轉移與核實提示) · [手機與桌面顯示差異](handbook/USAGE.md#核對手機與桌面的-flickr-顯示)
 - [本機挑片與 AI 評審](handbook/USAGE.md#frame-jury-評審與匯出) · [付費服務與原檔傳送](handbook/USAGE.md#付費評審與原檔檢核)

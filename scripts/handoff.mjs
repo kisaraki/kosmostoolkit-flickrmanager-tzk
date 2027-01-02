@@ -17,24 +17,9 @@ const rev = git("rev-parse", "--verify", "HEAD^{commit}");
 if (git("status", "--porcelain", "--untracked-files=no"))
   throw Error("已追蹤檔案有變更。請從指定提交的乾淨副本匯出。");
 const entries = new Set(git("ls-tree", "-rz", "--name-only", rev).split("\0"));
-for (const file of [
-  "README.md",
-  "LICENSE",
-  "Agent.md",
-  "AGENTS.md",
-  "handbook/REBUILD.md",
-  "handbook/ACCEPTANCE.md",
-  "scripts/rebuild.mjs",
-  ".cargo/config.toml",
-  "Cargo.lock",
-  "package-lock.json",
-  "src/main.tsx",
-  "flickr-core/Cargo.toml",
-  "src-tauri/tauri.conf.json",
-  "jury/src-tauri/tauri.conf.json",
-]) {
-  if (!entries.has(file)) throw Error("提交缺少 " + file);
-}
+const inputs = JSON.parse(git("show", rev + ":scripts/rebuild-inputs.json"));
+const missing = inputs.filter((file) => !entries.has(file));
+if (missing.length) throw Error("提交缺少重建檔案 " + missing.join("、"));
 const version = JSON.parse(git("show", rev + ":package.json")).version;
 const short = rev.slice(0, 12);
 mkdirSync("release", { recursive: true });
@@ -63,6 +48,8 @@ writeFileSync(
     "先核對來源和 ZIP 的 SHA-256，再解壓至新目錄。解壓後以 tzKflickrmanager 為工作區。",
     "將 Agent.md 的重建任務交給 Codex 或其他 AI，指定目標作業系統和處理器。",
     "請依 AGENTS.md 與 handbook/REBUILD.md 重建，依 handbook/ACCEPTANCE.md 交付紀錄。",
+    "先執行 npm run rebuild -- --check，通過後執行 npm run rebuild。Windows 使用 npm.cmd。",
+    "預設只封裝 tzKflickrmanager。保留 jury 供建置及測試，無須登入或使用發行私鑰。",
     "這是原始碼匯出紀錄。建置及平台驗收結果另附。",
     "",
   ].join("\n"),
