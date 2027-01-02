@@ -1342,6 +1342,7 @@ function Library() {
                     report={reportTransfers}
                     key={orderAccount}
                     active={uploadOpen}
+                    activate={() => showUpload(true)}
                     account={orderAccount}
                     busy={!!busy}
                     setBusy={setBusy}

@@ -1,6 +1,6 @@
 {
   "productName": "tzKflickrmanager",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "identifier": "local.personal.albumindex",
   "build": {
     "frontendDist": "../dist",
@@ -8,6 +8,7 @@
     "beforeDevCommand": "npm run dev"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "tzKflickrmanager  ·  相簿管理",
@@ -19,16 +20,20 @@
       },
       {
         "label": "quick-upload",
-        "url": "quick-upload.html",
+        "url": "index.html#quick-upload",
         "title": "隨手上傳區",
-        "width": 320,
-        "height": 166,
+        "width": 250,
+        "height": 250,
+        "minWidth": 210,
+        "minHeight": 180,
         "visible": false,
         "focus": false,
-        "center": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
         "skipTaskbar": true,
         "alwaysOnTop": true,
-        "resizable": false,
+        "resizable": true,
         "minimizable": false,
         "maximizable": false
       }

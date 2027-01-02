@@ -1,0 +1,221 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+body {
+  font:
+    12px/1.4 system-ui,
+    "PingFang TC",
+    "Microsoft JhengHei",
+    sans-serif;
+  color: #f5f8ff;
+  user-select: none;
+  -webkit-user-select: none;
+  color-scheme: dark;
+}
+button {
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+}
+button:hover:enabled {
+  background: #90cdff26;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+main {
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: rgba(6, 10, 16, 0.7);
+  border: 1px solid #aae0ff88;
+  border-radius: 10px;
+  overflow: hidden;
+}
+main.over {
+  background: #0d273ac7;
+  box-shadow: inset 0 0 0 2px #92d1ff;
+}
+header {
+  background: #090d14bb;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 10px;
+  cursor: move;
+  min-height: 34px;
+  border-bottom: 1px solid #ffffff15;
+}
+header.fixed {
+  cursor: default;
+}
+header > svg {
+  color: #acdbff;
+}
+header strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+header span {
+  font-size: 11px;
+  padding: 1px 6px;
+  color: #bce2ff;
+  border-radius: 9px;
+  background: #509ae32d;
+  margin-right: auto;
+}
+header button {
+  height: 23px;
+  width: 23px;
+  color: #d3deeb;
+  padding: 0;
+}
+section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.mark {
+  position: absolute;
+  z-index: -1;
+  width: min(56%, 174px);
+  height: 90%;
+  inset: 0;
+  margin: auto;
+  opacity: 0.8;
+  pointer-events: none;
+}
+section:has(.files) .mark {
+  opacity: 0.17;
+}
+.labels {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 13px 5px 11px;
+  color: #bed6e5;
+  font-size: 11px;
+}
+.files {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #93b5cd75 transparent;
+  flex: 1;
+}
+[role="listitem"] {
+  display: grid;
+  grid-template-columns: 15px 1fr auto;
+  gap: 5px;
+  align-items: center;
+  min-height: 29px;
+  padding: 3px 10px;
+  border-top: 1px solid #cceaff21;
+  cursor: grab;
+  touch-action: none;
+  text-shadow: 0 1px 2px #171923;
+}
+[role="listitem"][aria-disabled="true"] {
+  cursor: default;
+}
+[role="listitem"]:hover {
+  background: #acd7ff14;
+}
+[role="listitem"].moving {
+  background: #fb74b648;
+  cursor: grabbing;
+}
+[role="listitem"] > :first-child {
+  color: #aad6fa;
+}
+[role="listitem"][data-status="done"] > :first-child {
+  color: #81e3ae;
+}
+[role="listitem"][data-status="error"] > :first-child {
+  color: #ff9288;
+  font-weight: bold;
+  text-align: center;
+}
+[role="listitem"][data-status="sending"] > :first-child {
+  color: #ffcb7c;
+}
+[role="listitem"] span,
+footer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+time {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: #c3d3df;
+}
+footer {
+  font-size: 11.5px;
+  color: #e0eeff;
+  text-align: center;
+  background: #080d1563;
+  padding: 7px;
+}
+footer.confirm {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  padding: 4px 2px;
+}
+.confirm button {
+  padding: 4px 6px;
+  background: #90cdff26;
+}
+[role="menu"] {
+  position: absolute;
+  width: 164px;
+  background: #20252dfc;
+  border: 1px solid #77819080;
+  border-radius: 9px;
+  box-shadow: 0 5px 22px #0006;
+  padding: 4px;
+}
+[role="menu"] button {
+  font-size: 13px;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+}
+[role="menu"] button svg:first-child {
+  color: #b9d7f0;
+}
+[role="menu"] button svg:nth-child(2) {
+  margin-left: auto;
+  color: #ff9acb;
+}
+[role="menu"] button:last-child {
+  margin-top: 4px;
+  border-top: 1px solid #ffffff19;
+  color: #bfe1ff;
+}
+[role="menu"] button:last-child svg {
+  color: #ff9acb;
+}

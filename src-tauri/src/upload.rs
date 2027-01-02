@@ -1,13 +1,13 @@
 use super::{work, Library, Result, Store};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs::{self, File},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -25,18 +25,46 @@ fn token() -> u64 {
 
 // Only paths from a native drop or the native picker may enter the queue.
 // A webview can claim a drop once and cannot supply its own filesystem path.
+struct PendingDrop {
+    id: u64,
+    at: Instant,
+    paths: Vec<PathBuf>,
+}
 #[derive(Default)]
-pub struct Drops(Mutex<Option<(u64, Vec<PathBuf>)>>);
+pub struct Drops(Mutex<VecDeque<PendingDrop>>);
+impl Drops {
+    // A new drop must not overwrite the previous one while its permission
+    // check waits behind another job. Unclaimed tokens are bounded and expire.
+    fn add(&self, paths: &[PathBuf]) -> Option<u64> {
+        let mut pending = self.0.lock().ok()?;
+        pending.retain(|d| d.at.elapsed() < Duration::from_secs(60));
+        if pending.len() >= 16 {
+            pending.pop_front();
+        }
+        let id = token();
+        pending.push_back(PendingDrop {
+            id,
+            at: Instant::now(),
+            paths: paths.to_vec(),
+        });
+        Some(id)
+    }
+    fn take(&self, id: u64) -> Option<Vec<PathBuf>> {
+        let mut pending = self.0.lock().ok()?;
+        let i = pending.iter().position(|d| d.id == id)?;
+        let d = pending.remove(i)?;
+        (d.at.elapsed() < Duration::from_secs(60)).then_some(d.paths)
+    }
+}
 pub fn dropped(window: &tauri::Window, paths: &[PathBuf], x: f64, y: f64) {
-    if window.label() != "main" {
-        return;
+    let event = match window.label() {
+        "main" => "upload-drop",
+        super::tray::QUICK => "quick-drop",
+        _ => return,
+    };
+    if let Some(id) = window.state::<Drops>().add(paths) {
+        let _ = window.emit_to("main", event, (id, x, y));
     }
-    let id = token();
-    let drops = window.state::<Drops>();
-    if let Ok(mut slot) = drops.0.lock() {
-        *slot = Some((id, paths.to_vec()));
-    }
-    let _ = window.emit_to("main", "upload-drop", (id, x, y));
 }
 
 pub struct Source {
@@ -102,21 +130,30 @@ fn allowed(lib: &mut Library, account: &str) -> Result<()> {
     }
     Ok(())
 }
+// The quick panel only requests edits through the main window. It never
+// receives native file paths or takes ownership of an upload.
+fn require_main(window: &tauri::WebviewWindow) -> Result<()> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("請由工作視窗管理上傳清單。".into())
+    }
+}
 #[tauri::command]
 pub async fn select_uploads(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, Store>,
     account: String,
     drop_id: Option<u64>,
 ) -> Result<Selection> {
+    require_main(&window)?;
     let check = account.clone();
     work(state.clone(), move |lib| allowed(lib, &check)).await?;
     let paths = if let Some(id) = drop_id {
-        let drops = app.state::<Drops>();
-        let mut slot = drops.0.lock().map_err(|_| "請重新拖曳。")?;
-        slot.take_if(|(n, _)| *n == id)
+        app.state::<Drops>()
+            .take(id)
             .ok_or("拖曳已過期，請重新拖曳。")?
-            .1
     } else {
         tauri::async_runtime::spawn_blocking(move || {
             let extensions = [IMAGES, VIDEOS].concat();
@@ -140,7 +177,12 @@ pub async fn select_uploads(
     .await
 }
 #[tauri::command]
-pub async fn forget_uploads(state: State<'_, Store>, ids: Vec<u64>) -> Result<()> {
+pub async fn forget_uploads(
+    window: tauri::WebviewWindow,
+    state: State<'_, Store>,
+    ids: Vec<u64>,
+) -> Result<()> {
+    require_main(&window)?;
     work(state, move |lib| {
         for id in ids {
             lib.uploads.remove(&id);
@@ -190,7 +232,13 @@ fn reopen(s: &Source) -> Result<File> {
     Ok(file)
 }
 #[tauri::command]
-pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> Result<String> {
+pub async fn upload_media(
+    window: tauri::WebviewWindow,
+    state: State<'_, Store>,
+    account: String,
+    id: u64,
+) -> Result<String> {
+    require_main(&window)?;
     let data = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut lib = data.lock().map_err(|_| "請重啟程式")?;
@@ -216,6 +264,22 @@ pub async fn upload_media(state: State<'_, Store>, account: String, id: u64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drops_from_both_windows_are_independent_and_single_use() {
+        let drops = Drops::default();
+        let first = drops.add(&["first.jpg".into()]).unwrap();
+        let second = drops.add(&["next.mov".into()]).unwrap();
+        assert_eq!(drops.take(second).unwrap(), [PathBuf::from("next.mov")]);
+        assert_eq!(drops.take(first).unwrap(), [PathBuf::from("first.jpg")]);
+        assert!(drops.take(first).is_none());
+        let expired = drops.add(&[]).unwrap();
+        drops.0.lock().unwrap()[0].at -= Duration::from_secs(61);
+        assert!(drops.take(expired).is_none());
+        for _ in 0..30 {
+            drops.add(&[]);
+        }
+        assert_eq!(drops.0.lock().unwrap().len(), 16);
+    }
     #[test]
     fn mix_media_only() {
         assert_eq!(kind(Path::new("旅遊.JpG")), Some(false));

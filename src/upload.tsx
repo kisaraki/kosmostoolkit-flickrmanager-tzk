@@ -15,21 +15,17 @@ import {
 import { chooseIds } from "./browser";
 import "./upload.css";
 
-type Item = {
-  id: number;
-  size: number;
-  name: string;
-  video: boolean;
-  remote?: string;
-  error?: string;
-};
-type Selection = { items: Item[]; skipped: number };
+import { useQuickLink } from "./useQuickLink";
+import type { UploadItem as Item } from "./quickUpload";
+
+type Selection = { items: Omit<Item, "addedAt">[]; skipped: number };
 const size = (bytes: number) =>
   bytes < 1048576
     ? Math.ceil(bytes / 1024) + " KB"
     : (bytes / 1048576).toFixed(1) + " MB";
 type Props = {
   active: boolean;
+  activate: () => void;
   account: string;
   busy: boolean;
   setBusy: (message: string) => void;
@@ -42,6 +38,7 @@ type Props = {
 };
 export function UploadPane({
   active,
+  activate,
   account,
   busy,
   setBusy,
@@ -53,6 +50,8 @@ export function UploadPane({
   syncError,
 }: Props) {
   const [rows, setRows] = useState<Item[]>([]);
+  const [readOnly, setReadOnly] = useState(false);
+  const blocked = busy || readOnly;
   const [message, note] = useState("");
   const [clearPrompt, askClear] = useState<"manual" | "complete">();
   const sending = new Set(lanes.flatMap((l) => (l.item ? [l.item.id] : [])));
@@ -65,7 +64,7 @@ export function UploadPane({
   const controlClick = useControlClick();
   const selected = eligible.filter((p) => checked.has(p.id));
   function pick(id: number, shift: boolean) {
-    if (busy || running.current) return;
+    if (blocked || running.current) return;
     const index = eligible.findIndex((p) => p.id === id);
     if (index < 0) return;
     const start = Math.max(
@@ -83,30 +82,54 @@ export function UploadPane({
   }
   const done = rows.filter((p) => p.remote).length;
   const failed = rows.filter((p) => p.error).length;
-  const staging = useRef<(id?: number) => void>(() => {});
-  staging.current = async (dropId?: number) => {
-    if (!active || busy || running.current) return;
+  const staging = useRef<(id?: number, quick?: boolean) => void>(() => {});
+  type Input = { dropId?: number; quick: boolean; at: number };
+  const pending = useRef<Input[] | null>(null);
+  staging.current = async (dropId?: number, quick = false) => {
+    if ((!active && !quick) || readOnly || clearPrompt) return;
+    const input = { dropId, quick, at: Date.now() };
+    if (pending.current && dropId !== undefined) {
+      pending.current.push(input);
+      return;
+    }
+    if (busy || running.current) return;
     running.current = true;
+    const queue: Input[] = [input];
+    pending.current = queue;
     setBusy("正在讀取檔案…");
+    let skipped = 0;
+    let problem = "";
     try {
-      const result = await invoke<Selection>("select_uploads", {
-        account,
-        dropId: dropId ?? null,
-      });
-      setRows((before) => [...before, ...result.items]);
-      setChecked(
-        (before) => new Set([...before, ...result.items.map((p) => p.id)]),
-      );
+      for (const request of queue) {
+        try {
+          const result = await invoke<Selection>("select_uploads", {
+            account,
+            dropId: request.dropId ?? null,
+          });
+          const addedAt =
+            request.dropId === undefined ? Date.now() : request.at;
+          skipped += result.skipped;
+          if (!result.items.length) continue;
+          setRows((before) => [
+            ...before,
+            ...result.items.map((row) => ({ ...row, addedAt })),
+          ]);
+          if (request.quick && document.hidden) activate();
+          setChecked(
+            (before) => new Set([...before, ...result.items.map((p) => p.id)]),
+          );
+        } catch (e) {
+          problem = String(e);
+        }
+      }
       note(
-        result.skipped
-          ? "已略過 " +
-              result.skipped +
-              " 筆重複、空白、無法讀取或不支援的檔案。"
-          : "",
+        problem ||
+          (skipped
+            ? "已略過 " + skipped + " 筆重複、空白、無法讀取或不支援的檔案。"
+            : ""),
       );
-    } catch (e) {
-      note(String(e));
     } finally {
+      pending.current = null;
       running.current = false;
       setBusy("");
     }
@@ -139,7 +162,7 @@ export function UploadPane({
     };
   }, [active]);
   async function remove(items: Item[]) {
-    if (busy || running.current) return;
+    if (blocked || running.current) return;
     const ids = new Set(items.map((p) => p.id));
     running.current = true;
     setBusy("正在移出清單…");
@@ -158,8 +181,16 @@ export function UploadPane({
       setBusy("");
     }
   }
-  async function start() {
-    if (!active || busy || running.current || !eligible.length) return;
+  async function start(quick = false) {
+    if (
+      (!active && !quick) ||
+      blocked ||
+      running.current ||
+      clearPrompt ||
+      !eligible.length
+    )
+      return;
+    if (quick) activate();
     running.current = true;
     anchor.current = undefined;
     setBusy("上傳中，請勿關閉程式");
@@ -206,6 +237,25 @@ export function UploadPane({
       finish();
     }
   }
+  useQuickLink({
+    rows,
+    lanes,
+    readOnly,
+    busy: busy || clearPrompt === "manual",
+    confirm: clearPrompt === "complete",
+    message,
+    changeReadOnly: (value) => {
+      if (!running.current) setReadOnly(value);
+    },
+    stage: (id) => staging.current(id, true),
+    remove: (item) => void remove([item]),
+    start: () => void start(true),
+    complete: (clear) => {
+      if (running.current || clearPrompt !== "complete") return;
+      askClear(undefined);
+      if (clear) void remove(rows);
+    },
+  });
   if (!active) return null;
   return (
     <div className="upload-area" ref={area}>
@@ -227,7 +277,7 @@ export function UploadPane({
           <div className="row">
             <button onClick={() => askClear(undefined)}>保留清單</button>
             <button
-              disabled={busy}
+              disabled={blocked}
               onClick={() => {
                 askClear(undefined);
                 void remove(rows);
@@ -238,11 +288,16 @@ export function UploadPane({
           </div>
         </Modal>
       )}
+      {readOnly && (
+        <div role="status">
+          清單已設為唯讀。請在隨手上傳區按右鍵，取消「唯讀」後再操作。
+        </div>
+      )}
       <div className="upload-head">
         <h2>上傳至 Flickr</h2>
         <span>無相簿媒體</span>
         <button
-          disabled={busy}
+          disabled={blocked}
           title="從本機選取一或多個照片與影片檔案"
           onClick={() => staging.current()}
         >
@@ -250,7 +305,7 @@ export function UploadPane({
           開啟檔案
         </button>
         <button
-          disabled={busy || !rows.length}
+          disabled={blocked || !rows.length}
           title="只清除清單，保留本機及 Flickr 原檔"
           onClick={() => askClear("manual")}
         >
@@ -267,14 +322,14 @@ export function UploadPane({
       {eligible.length > 0 && (
         <div className="upload-selection">
           <button
-            disabled={busy || selected.length === eligible.length}
+            disabled={blocked || selected.length === eligible.length}
             onClick={() => all(true)}
             title="選取全部待上傳檔案"
           >
             全選
           </button>
           <button
-            disabled={busy || !selected.length}
+            disabled={blocked || !selected.length}
             onClick={() => all(false)}
             title="取消全部勾選，保留檔案清單"
           >
@@ -307,7 +362,7 @@ export function UploadPane({
                 role="checkbox"
                 aria-label={p.name}
                 aria-checked={!p.remote && !p.error && checked.has(p.id)}
-                disabled={busy || !!p.remote || !!p.error}
+                disabled={blocked || !!p.remote || !!p.error}
                 title={
                   p.remote
                     ? "Flickr ID " + p.remote
@@ -357,7 +412,7 @@ export function UploadPane({
               </button>
               <button
                 title={"從本機清單移出 " + p.name}
-                disabled={busy}
+                disabled={blocked}
                 onClick={() => remove([p])}
               >
                 <X size={15} />
@@ -401,9 +456,9 @@ export function UploadPane({
           </small>
         </div>
         <button
-          disabled={busy || !eligible.length}
+          disabled={blocked || !eligible.length}
           title="上傳全部待上傳檔案，完成後同步並重建索引"
-          onClick={start}
+          onClick={() => void start()}
         >
           <CloudUpload size={18} />
           {sending.size ? "上傳中…" : "開始上傳"}

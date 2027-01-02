@@ -47,6 +47,12 @@ flowchart TD
 | 說明與更新 | [HELP](../src/helpDialog.tsx)、[更新介面](../src/updates.tsx) | `README.md`、`src/help.ts`、[更新驗證](../src-tauri/src/updates.rs)、[Tauri 設定](../src-tauri/tauri.conf.json) |
 | 本機評審與付費複評 | [Frame Jury](../jury/src/main.tsx) → [命令](../jury/src-tauri/src/main.rs) | [掃描、評審、匯出](../jury/src-tauri/src/lib.rs)、[模型](../jury/src-tauri/src/cloud.rs)、[進度](../jury/src-tauri/src/progress.rs) |
 
+## 隨手上傳區與工作視窗
+
+[視窗入口](../src/entry.ts) 分開載入[隨手上傳區](../src/quickPanel.tsx)和主程式。小視窗由[狀態列](../src-tauri/src/tray.rs)控制顯示，使用[獨立視窗權限](../src-tauri/capabilities/quick.json)。macOS 透明背景需要 Tauri 的 `macos-private-api` 與 `macOSPrivateApi`。本機只記住視窗位置、尺寸與鎖定狀態，清單限本次連線。
+
+兩個視窗共用[主程式的上傳清單](../src/upload.tsx)。小視窗透過[事件](../src/useQuickLink.ts)接收顯示資料、送出帶有清單版本的操作。過期指令不得套用到新檔案或其他帳號。兩個視窗拖入的檔案都由 [Rust](../src-tauri/src/upload.rs) 接收，一次性編號只能由工作視窗取用。拖出只移除清單中的項目。兩處「開始上傳」都使用同一組[四個工作執行緒](../src/transferQueue.ts)，不能另起第二批。Rust 在送出前檢查帳號、權限、檔案版本與是否已送出。
+
 ## 膠片排序與幻燈片
 
 - [膠片區](../src/batchStrip.tsx)用指標座標和捲動位置求出零起算的落點。[選片](../src/basket.ts)調整 Map 順序，保留選片身分和來源。一般與待刪除的作業區各自排序。

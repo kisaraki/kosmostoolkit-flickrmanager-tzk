@@ -220,7 +220,11 @@ test("help covers range toggling and album search", () => {
 test("tray help distinguishes minimize, quick panel, restore and exit", () => {
   for (const term of [
     "最小化 系統匣 恢復工作視窗 原尺寸",
-    "隨手上傳區 勾選 不會上傳",
+    "隨手上傳區 拖入時間 捲動",
+    "隨手上傳區 拖出 原檔",
+    "隨手上傳區 鎖定 預設 250",
+    "隨手上傳區 唯讀 兩個視窗",
+    "隨手上傳區 開始上傳 4 筆",
     "離開 結束 背景工作",
   ])
     assert.ok(searchHelp(sections, term).length, term);
