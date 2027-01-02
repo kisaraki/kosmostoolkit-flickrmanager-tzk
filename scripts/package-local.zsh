@@ -16,11 +16,17 @@ if [[ "${1:-}" == "--source-only" ]]; then
   (cd release && shasum -a 256 FlickrManager-*.zip > SHA256.txt)
   exit 0
 fi
+build="${CARGO_TARGET_DIR:-target}"
+title=tzKflickrmanager
+if [[ "${1:-}" == "--with-windows" ]]; then
+  out="$build/x86_64-pc-windows-gnu/release"
+  for asset in "$out/$title.exe" "$out/WebView2Loader.dll"; do
+    [[ -s "$asset" ]] || { echo "找不到 Windows 封裝檔案 $asset，請先完成 Tauri 交叉建置。" >&2; exit 1; }
+  done
+fi
 mkdir -p "$mac"
 folder="$stage/FlickrManager"
 mkdir "$folder"
-build="${CARGO_TARGET_DIR:-target}"
-title=tzKflickrmanager
 ditto --norsrc --noextattr "$build/release/bundle/macos/$title.app" "$folder/$title.app"
 codesign --force --deep --sign - "$folder/$title.app"
 ditto "$folder/$title.app" "$mac/$title.app"
@@ -35,8 +41,7 @@ unzip -tq release/FlickrManager-macOS-arm64.zip
 if [[ "${1:-}" == "--with-windows" ]]; then
   win="$stage/Windows-x64"
   mkdir -p "$win"
-  out="$build/x86_64-pc-windows-gnu/release"
-  cp "$out/album-index.exe" "$win/tzKflickrmanager.exe"
+  cp "$out/$title.exe" "$win/"
   cp "$out/WebView2Loader.dll" "$win/"
   mkdir -p "$win/handbook"
   cp README.md LICENSE "$win/"

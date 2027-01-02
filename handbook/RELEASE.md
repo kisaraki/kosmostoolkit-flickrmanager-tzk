@@ -27,7 +27,7 @@ node scripts/handoff.mjs
 | --- | --- |
 | `npm run rebuild` | 目前平台的主程式或安裝檔，不安裝、不使用官方更新私鑰 |
 | `npm run app:mac`、`npm.cmd run app:windows` | 在該主機封裝主程式，無公開發行 |
-| `zsh scripts/package-local.zsh` | 先備妥macOS app。程式會製作本機 ZIP，並直接更新 `~/Applications/FlickrManager` 的主程式。`--with-windows` 也會寫入 Mac 安裝位置 |
+| `zsh scripts/package-local.zsh` | 先備妥 macOS app。程式會製作本機 ZIP，並直接更新 `~/Applications/FlickrManager` 的主程式。`--with-windows` 會先確認 Tauri 產出的 `tzKflickrmanager.exe` 與 `WebView2Loader.dll`，再寫入 Mac 安裝位置並製作 Windows 可攜包 |
 | `zsh scripts/release.zsh` | Apple Silicon Mac 產生正式版主程式七個檔案、簽署更新、驗證校驗碼。腳本本身不推送也不安裝 |
 
 ## 其他單位獨立發行前

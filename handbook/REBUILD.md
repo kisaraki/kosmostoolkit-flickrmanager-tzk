@@ -160,7 +160,7 @@ rustup target add x86_64-pc-windows-gnu
 npm run tauri -- build --ci --bundles nsis --target x86_64-pc-windows-gnu -- --locked
 ```
 
-交叉編譯完成後，請在 Windows x64 測試機驗收安裝、啟動及解除安裝。若需要舊式可攜 ZIP，`scripts/package-local.zsh --with-windows` 另依賴本專案的 macOS app、GNU release 目錄內的 `album-index.exe` 與 `WebView2Loader.dll`，並會安裝本機程式。一般重建不必執行。
+交叉編譯完成後，請在 Windows x64 測試機驗收安裝、啟動及解除安裝。若需要舊式可攜 ZIP，`scripts/package-local.zsh --with-windows` 另依賴本專案的 macOS app、GNU release 目錄內的 `tzKflickrmanager.exe` 與 `WebView2Loader.dll`，並會安裝本機程式。一般重建不必執行。
 
 ## 5. 開發與排錯
 
