@@ -10,26 +10,46 @@
     <title>tzKflickrmanager · 下載與安裝</title>
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="site.css" />
+    <meta name="theme-color" content="#101921" />
+    <meta
+      property="og:image"
+      content="https://kisaraki.github.io/kosmostoolkit-flickrmanager-tzk/images/forest.webp"
+    />
+    <script src="gallery.js" defer></script>
   </head>
+
   <body>
-    <header>
-      <a class="brand" href="./"
-        ><img src="icon.svg" alt="" width="36" height="36" />tzKflickrmanager</a
-      >
-      <nav>
-        <a href="#setup">安裝說明</a
-        ><a href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk"
-          >GitHub ↗</a
-        >
-      </nav>
-    </header>
     <main>
-      <section class="hero">
-        <div class="copy">
-          <div class="tag"><i></i> v0.15.0　/　桌面版</div>
-          <h1>讓每張照片<br />都有<span>歸屬。</span></h1>
+      <section class="hero" id="download" aria-label="下載與攝影選集">
+        <img
+          id="landscape"
+          fetchpriority="high"
+          src="images/forest.webp"
+          alt="晨霧中的層疊松林"
+        />
+        <header class="wrap">
+          <a class="brand" href="./"
+            ><img
+              width="38"
+              height="38"
+              src="icon.svg"
+              alt=""
+            />tzKflickrmanager</a
+          >
+          <nav aria-label="主選單">
+            <a href="#features">功能一覽</a><a href="#setup">安裝說明</a
+            ><a
+              href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk"
+              lang="en"
+              >GitHub ↗</a
+            >
+          </nav>
+        </header>
+        <div class="intro wrap">
+          <div class="tag"><i></i> Flickr Photo Manager <b>v0.15.0</b></div>
+          <h1>讓每張照片<br />都有歸屬<span>。</span></h1>
           <p>
-            手動排列相簿，或依名稱、建立時間排序，預覽後可儲存至 Flickr。相片和影片也可先移入「待刪除相簿」。每天首次啟動並取得刪除權限後，會永久刪除最早移入的最多 50 筆。
+            在桌面上整理你的 Flickr 圖庫。<br />跨相簿選片、批次歸檔，按日期重溫每趟旅程。
           </p>
           <div class="downloads">
             <a
@@ -52,6 +72,7 @@
               <div>下載 Windows 版<small>x64 · EXE</small></div></a
             >
           </div>
+
           <div class="links">
             <a
               href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk/releases/latest"
@@ -62,139 +83,231 @@
             >
           </div>
         </div>
-        <figure>
-          <div class="bar">
-            <span>● ● ●</span> <strong>無相簿媒體</strong><b>01 / 04</b>
+        <div class="gallery wrap" role="group" aria-label="切換封面照片">
+          <div class="caption" aria-live="polite" aria-atomic="true">
+            <span class="number"><b id="current">01</b> / 05</span>
+            <div>
+              <strong id="title">霧林</strong
+              ><a
+                id="credit"
+                href="https://unsplash.com/photos/misty-forest-landscape-with-tall-trees-and-mountains-y-kS36V97xY"
+                >@soham1991 / Unsplash ↗</a
+              >
+            </div>
           </div>
-          <svg
-            viewBox="0 0 660 446"
-            role="img"
-            aria-label="縮圖瀏覽概念示意，日落時分層疊的山峰與湖泊"
-          >
-            <defs>
-              <linearGradient id="sky" x2="0" y2="1">
-                <stop stop-color="#52748c" />
-                <stop offset=".48" stop-color="#f7b294" />
-                <stop offset=".68" stop-color="#ffdda3" />
-                <stop offset="1" stop-color="#ba787c" />
-              </linearGradient>
-              <linearGradient id="lake" x2="0" y2="1">
-                <stop stop-color="#dda895" />
-                <stop offset="1" stop-color="#264e5e" />
-              </linearGradient>
-              <g id="view">
-                <path fill="url(#sky)" d="M0 0h660v330H0z" />
-                <circle cx="424" cy="129" r="38" fill="#fff2c3" />
-                <path
-                  fill="#ad7370"
-                  d="M0 200 105 116 199 185 260 161 348 196 405 182 526 110 578 145 660 112V300H0"
-                />
-                <path
-                  fill="#785c70"
-                  d="M0 234 126 160 230 212 331 183 458 219 560 149 660 178V300H0"
-                />
-                <path
-                  fill="#3e4c60"
-                  d="m0 91 76 45 40 1 85 72 96 17 54 23 160-51 90 4 59-31v129H0"
-                />
-                <path fill="url(#lake)" d="M0 251h660v79H0z" />
-                <path
-                  fill="#ffc282"
-                  d="m383 252 92 1-75 3 43 2-29 3 55 1-78 2 28-3-19-1 24-5z"
-                />
-                <path
-                  fill="#182f3e"
-                  d="M0 148 135 221 277 257 0 279zM660 90 537 201 491 230 358 255 660 262z"
-                />
-                <path
-                  fill="#0b202c"
-                  d="m0 250 82 25 147 17 88 38H0zm660-15-73 32-119 14-79 49h271z"
-                />
-                <path
-                  d="M301 118q8-2 12 5 3-9 12-9m-57 17q5-1 7 3 4-5 9-5"
-                  fill="none"
-                  stroke="#433846"
-                  stroke-width="2"
-                />
-              </g>
-            </defs>
-            <use href="#view" />
-            <path
-              fill="none"
-              stroke="#ffffff8a"
-              stroke-width="2"
-              d="M23 50V23h27m560 0h27v27M23 280v27h27m560 0h27v-27"
-            />
-            <rect y="330" width="660" height="116" fill="#1d282d" />
-            <g transform="translate(14 348) scale(.23 .24)">
-              <use href="#view" />
-              <rect
-                width="660"
-                height="330"
-                stroke="#ff0084"
-                stroke-width="12"
+          <div class="film" hidden>
+            <button aria-label="上一張照片" id="prev">
+              <svg
+                viewBox="0 0 24 24"
+                width="22"
+                height="22"
                 fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <path d="M3 12h17m-7-7 7 7-7 7" />
+              </svg>
+            </button>
+            <button
+              class="frame"
+              data-title="霧林"
+              data-user="soham1991"
+              data-url="https://unsplash.com/photos/misty-forest-landscape-with-tall-trees-and-mountains-y-kS36V97xY"
+              data-src="images/forest.webp"
+              aria-pressed="true"
+              aria-label="第 1 張，霧林"
+            >
+              <img
+                src="images/forest-sm.webp"
+                alt="晨霧中的層疊松林"
+                width="90"
+                height="56"
+              /></button
+            ><button
+              class="frame"
+              data-title="暮沙"
+              data-user="picture_scape"
+              data-url="https://unsplash.com/photos/sunset-over-rolling-sand-dunes-in-a-desert-MKKs8DQpKfE"
+              data-src="images/sand.webp"
+              aria-pressed="false"
+              aria-label="第 2 張，暮沙"
+            >
+              <img
+                src="images/sand-sm.webp"
+                alt="夕陽下連綿的金色沙丘"
+                width="90"
+                height="56"
+              /></button
+            ><button
+              class="frame"
+              data-title="潮汐"
+              data-user="elojoboricua"
+              data-url="https://unsplash.com/photos/aerial-view-of-ocean-waves-dEkfFzvrLd4"
+              data-src="images/sea.webp"
+              aria-pressed="false"
+              aria-label="第 3 張，潮汐"
+            >
+              <img
+                src="images/sea-sm.webp"
+                alt="從空中俯瞰海浪拍打礁岩"
+                width="90"
+                height="56"
+              /></button
+            ><button
+              class="frame"
+              data-title="夜行"
+              data-user="valentinbvs"
+              data-url="https://unsplash.com/photos/wet-street-at-night-in-tokyo-yVUQlyRlJSw"
+              data-src="images/neon.webp"
+              aria-pressed="false"
+              aria-label="第 4 張，夜行"
+            >
+              <img
+                src="images/neon-sm.webp"
+                alt="東京雨夜的霓虹與倒影"
+                width="90"
+                height="56"
+              /></button
+            ><button
+              class="frame"
+              data-title="初光"
+              data-user="davotibarna"
+              data-url="https://unsplash.com/photos/misty-forest-landscape-at-sunrise-with-golden-light-sjcSbZKJ7AQ"
+              data-src="images/dawn.webp"
+              aria-pressed="false"
+              aria-label="第 5 張，初光"
+            >
+              <img
+                src="images/dawn-sm.webp"
+                alt="挪威森林裡的金色晨光"
+                width="90"
+                height="56"
               />
-            </g>
-            <use
-              href="#view"
-              transform="translate(326 348) scale(-.23 .24)"
-              style="filter: hue-rotate(135deg)"
-            />
-            <use
-              href="#view"
-              transform="translate(334 348) scale(.23 .24)"
-              style="filter: grayscale(1)"
-            />
-            <use
-              href="#view"
-              transform="translate(646 348) scale(-.23 .24)"
-              style="filter: hue-rotate(328deg)"
-            />
-          </svg>
-          <figcaption>圖庫瀏覽示意</figcaption>
-        </figure>
+            </button>
+            <button aria-label="下一張照片" id="next">
+              <svg
+                viewBox="0 0 24 24"
+                width="22"
+                height="22"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <path d="M3 12h17m-7-7 7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+        </div>
       </section>
-      <section id="setup">
-        <h2>安裝與升級</h2>
+      <section id="features" class="wrap section">
+        <div class="tag"><i></i> Workflow</div>
+        <h2>從選片到歸檔</h2>
         <div class="notes">
           <article>
-            <small>01　/　安裝前</small>
-            <h3>先退出舊版</h3>
+            <img
+              class="print"
+              loading="lazy"
+              src="images/neon-sm.webp"
+              width="640"
+              height="400"
+              alt=""
+            />
+            <h3><small>01</small>跨相簿選片</h3>
             <p>
-              macOS 11 以上支援 Apple Silicon。Windows 10 和 11 支援 x64。Mac
-              安裝包未公證，Windows
-              未經程式碼簽署。系統可能阻擋安裝，請先核對來源與校驗碼。
+              把散落在不同相簿的照片與影片放進同一條膠片。拖曳調整順序，用雙張比較挑出想保留的畫面。
             </p>
           </article>
           <article>
-            <small>02　/　舊版移轉</small>
-            <h3>保留照片與金鑰</h3>
+            <img
+              class="print"
+              loading="lazy"
+              src="images/dawn-sm.webp"
+              width="640"
+              height="400"
+              alt=""
+            />
+            <h3><small>02</small>按拍攝日整理</h3>
             <p>
-              Mac 會在使用者的「應用程式」及其 FlickrManager
-              子目錄檢查舊版。Windows 可攜版請將安裝檔放在 Personal Album
-              Index.exe 旁再執行。程式辨識舊版後才會移除。
+              按日期分群，從「無相簿媒體」找出還沒歸檔的作品。轉移時，程式會先確認作品已加入目標相簿，再解除原相簿。
             </p>
           </article>
           <article>
-            <small>03　/　開啟程式</small>
-            <h3>選擇「編輯照片與相簿」</h3>
+            <img
+              class="print"
+              loading="lazy"
+              src="images/sea-sm.webp"
+              width="640"
+              height="400"
+              alt=""
+            />
+            <h3><small>03</small>批次上傳與下載</h3>
             <p>
-              使用自己的 Flickr API
-              金鑰並在瀏覽器授權。程式預設啟動時檢查新版。按「更新」可以改為手動檢查或自動安裝並重啟。
+              把檔案拖進隨手上傳區，準備好再上傳。下載時可選擇 Flickr
+              提供的尺寸，把整批作品存到指定資料夾。
             </p>
           </article>
         </div>
       </section>
+      <section id="setup">
+        <div class="wrap section">
+          <div class="tag"><i></i> Setup</div>
+          <h2>安裝與升級</h2>
+          <div class="notes">
+            <article>
+              <small>01　/　安裝前</small>
+              <h3>先退出舊版</h3>
+              <p>
+                macOS 11 以上支援 Apple Silicon。Windows 10 和 11 支援 x64。Mac
+                安裝包未公證，Windows
+                未經程式碼簽署。系統可能阻擋安裝，請先核對來源與校驗碼。
+              </p>
+            </article>
+            <article>
+              <small>02　/　舊版移轉</small>
+              <h3>保留照片與金鑰</h3>
+              <p>
+                Mac 會在使用者的「應用程式」及其 FlickrManager
+                子目錄檢查舊版。Windows 可攜版請將安裝檔放在 Personal Album
+                Index.exe 旁再執行。程式辨識舊版後才會移除。
+              </p>
+            </article>
+            <article>
+              <small>03　/　開啟程式</small>
+              <h3>選擇「編輯照片與相簿」</h3>
+              <p>
+                使用自己的 Flickr API
+                金鑰並在瀏覽器授權。程式預設啟動時檢查新版。按「更新」可以改為手動檢查或自動安裝並重啟。
+              </p>
+            </article>
+          </div>
+
+          <aside>
+            <strong>首次連線前</strong>
+            <p>
+              若要先復原作品，請選「編輯照片與相簿」。每天首次取得刪除權限時，程式會從「待刪除相簿」永久刪除最早移入的最多
+              50 筆，少於 50 筆時會全部刪除。
+            </p>
+          </aside>
+          <div class="more">
+            <a href="#download">回到下載 ↑</a
+            ><a
+              href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk#readme"
+              >完整使用說明 ↗</a
+            >
+          </div>
+        </div>
+      </section>
     </main>
     <footer>
-      <span
-        >This product uses the Flickr API but is not endorsed or certified by
-        SmugMug, Inc.</span
-      ><a
-        href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk#readme"
-        >完整使用說明 ↗</a
-      >
+      <div class="wrap">
+        <b>KOSMOS TOOLKIT TZK</b
+        ><span lang="en"
+          >This product uses the Flickr API but is not endorsed or certified by
+          SmugMug, Inc.</span
+        ><a href="https://unsplash.com/license">Unsplash License ↗</a>
+      </div>
     </footer>
   </body>
 </html>
