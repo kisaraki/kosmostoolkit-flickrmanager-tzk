@@ -10,6 +10,7 @@ import {
   Film,
   Image,
   LockKeyhole,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { chooseIds } from "./browser";
@@ -237,6 +238,9 @@ export function UploadPane({
       finish();
     }
   }
+  function changeReadOnly(value: boolean) {
+    if (!running.current && !busy && !clearPrompt) setReadOnly(value);
+  }
   useQuickLink({
     rows,
     lanes,
@@ -244,9 +248,7 @@ export function UploadPane({
     busy: busy || clearPrompt === "manual",
     confirm: clearPrompt === "complete",
     message,
-    changeReadOnly: (value) => {
-      if (!running.current) setReadOnly(value);
-    },
+    changeReadOnly,
     stage: (id) => staging.current(id, true),
     remove: (item) => void remove([item]),
     start: () => void start(true),
@@ -289,13 +291,23 @@ export function UploadPane({
         </Modal>
       )}
       {readOnly && (
-        <div role="status">
-          清單已設為唯讀。請在隨手上傳區按右鍵，取消「唯讀」後再操作。
-        </div>
+        <div role="status">共用清單已設為唯讀。再次按「唯讀」即可解除。</div>
       )}
       <div className="upload-head">
         <h2>上傳至 Flickr</h2>
         <span>無相簿媒體</span>
+        <button
+          type="button"
+          aria-pressed={readOnly}
+          disabled={busy || !!clearPrompt}
+          title={
+            readOnly ? "解除上傳清單唯讀" : "保護上傳清單，與隨手上傳區同步"
+          }
+          onClick={() => changeReadOnly(!readOnly)}
+        >
+          <ShieldCheck size={16} />
+          唯讀
+        </button>
         <button
           disabled={blocked}
           title="從本機選取一或多個照片與影片檔案"

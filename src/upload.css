@@ -177,3 +177,8 @@
     display: none;
   }
 }
+.upload-head button[aria-pressed="true"] {
+  background: #58213c;
+  border-color: #ff459c;
+  color: #ffd9ec;
+}

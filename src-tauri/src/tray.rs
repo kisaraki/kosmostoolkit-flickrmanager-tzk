@@ -1,3 +1,7 @@
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -8,6 +12,36 @@ pub const QUICK: &str = "quick-upload";
 const RESTORE: &str = "restore-workspace";
 const EXIT: &str = "quit-application";
 
+struct QuickPanel {
+    window: WebviewWindow,
+    item: CheckMenuItem<Wry>,
+    // Only an automatic hide should be undone on the next minimize.
+    resume: AtomicBool,
+}
+
+impl QuickPanel {
+    fn set_visible(&self, visible: bool, resume: bool) -> tauri::Result<()> {
+        let result = if visible {
+            self.window.show()
+        } else {
+            self.window.hide()
+        };
+        if result.is_ok() {
+            self.resume.store(resume, Ordering::Relaxed);
+        }
+        self.item.set_checked(self.window.is_visible()?)?;
+        result
+    }
+
+    fn on_minimize(&self) {
+        if self.resume.load(Ordering::Relaxed) {
+            if let Err(err) = self.set_visible(true, false) {
+                eprintln!("無法恢復隨手上傳區。{err}");
+            }
+        }
+    }
+}
+
 pub fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let main = app.get_webview_window("main").ok_or("找不到工作視窗")?;
     let panel = app.get_webview_window(QUICK).ok_or("找不到隨手上傳區")?;
@@ -16,7 +50,12 @@ pub fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let restore = MenuItem::with_id(app, RESTORE, "恢復工作視窗", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, EXIT, "離開", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&quick, &restore, &quit])?;
-    let item = quick.clone();
+    let state = Arc::new(QuickPanel {
+        window: panel.clone(),
+        item: quick,
+        resume: AtomicBool::new(false),
+    });
+    let item = state.clone();
     TrayIconBuilder::with_id("workspace")
         .icon(icon.clone())
         .tooltip("tzKflickrmanager")
@@ -30,35 +69,26 @@ pub fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
 
-    let window = panel.clone();
+    let closing = state.clone();
     panel.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            if window.hide().is_ok() {
-                let _ = quick.set_checked(false);
-            }
+            let _ = closing.set_visible(false, false);
         }
     });
 
     // Only hide the workspace once the user has a way to bring it back.
-    watch_minimize(main)?;
+    watch_minimize(main, state)?;
     Ok(())
 }
 
-fn handle_menu(app: &AppHandle, id: &str, quick: &CheckMenuItem<Wry>) -> tauri::Result<()> {
+fn handle_menu(app: &AppHandle, id: &str, quick: &QuickPanel) -> tauri::Result<()> {
     match id {
         QUICK => {
-            if let Some(panel) = app.get_webview_window(QUICK) {
-                // Native menus may toggle the checkmark before dispatching the click.
-                let result = if panel.is_visible()? {
-                    panel.hide()
-                } else {
-                    panel.show().and_then(|_| panel.set_focus())
-                };
-                quick.set_checked(panel.is_visible()?)?;
-                result?;
-            } else {
-                quick.set_checked(false)?;
+            let show = !quick.window.is_visible()?;
+            quick.set_visible(show, false)?;
+            if show {
+                quick.window.set_focus()?;
             }
         }
         RESTORE => {
@@ -70,6 +100,9 @@ fn handle_menu(app: &AppHandle, id: &str, quick: &CheckMenuItem<Wry>) -> tauri::
                 }
                 main.show()?;
                 main.set_focus()?;
+                if quick.window.is_visible()? {
+                    quick.set_visible(false, true)?;
+                }
             }
         }
         EXIT => app.exit(0),
@@ -79,7 +112,7 @@ fn handle_menu(app: &AppHandle, id: &str, quick: &CheckMenuItem<Wry>) -> tauri::
 }
 
 #[cfg(target_os = "macos")]
-fn watch_minimize(main: WebviewWindow) -> tauri::Result<()> {
+fn watch_minimize(main: WebviewWindow, quick: Arc<QuickPanel>) -> tauri::Result<()> {
     use block2::RcBlock;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::NSWindowDidMiniaturizeNotification;
@@ -92,6 +125,7 @@ fn watch_minimize(main: WebviewWindow) -> tauri::Result<()> {
             let _ = main
                 .app_handle()
                 .set_activation_policy(tauri::ActivationPolicy::Accessory);
+            quick.on_minimize();
         }
     });
     // SAFETY: setup runs on the AppKit thread. Tauri owns this NSWindow for the
@@ -110,14 +144,15 @@ fn watch_minimize(main: WebviewWindow) -> tauri::Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn watch_minimize(main: WebviewWindow) -> tauri::Result<()> {
+fn watch_minimize(main: WebviewWindow, quick: Arc<QuickPanel>) -> tauri::Result<()> {
     let window = main.clone();
     main.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_))
             && matches!(window.is_minimized(), Ok(true))
             && matches!(window.is_visible(), Ok(true))
+            && window.hide().is_ok()
         {
-            let _ = window.hide();
+            quick.on_minimize();
         }
     });
     Ok(())
