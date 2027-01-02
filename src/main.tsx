@@ -2248,12 +2248,12 @@ function Library() {
         details={(it) =>
           !it.video && (
             <button
-              title={ui.viewFlickrPhotoInBrowser}
+              title={ui.viewPhotoInBrowser}
               className="openlink"
               onClick={() => link(it)}
             >
               <ExternalLink size={13} />
-              {ui.openFlickrPhotoAlbum}
+              {ui.openInFlickr}
             </button>
           )
         }
@@ -2540,6 +2540,11 @@ function Library() {
       {session && albumMenu && (
         <AlbumMenu
           target={albumMenu}
+          view={(id) => {
+            void invoke("view_album", { id }).catch((e) =>
+              notify(String(e), true),
+            );
+          }}
           account={orderAccount}
           hidden={(id) => trashMap.has(id) || confirmedDeleted.current.has(id)}
           onCover={(url) => {

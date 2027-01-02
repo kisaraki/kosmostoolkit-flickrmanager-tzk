@@ -3,7 +3,14 @@ import { AlbumCover, type CoverProps } from "./albumCover";
 import { Problem } from "./problem";
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Image, Folder, LoaderCircle, Pencil, Trash2 } from "lucide-react";
+import {
+  ExternalLink,
+  Image,
+  Folder,
+  LoaderCircle,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { Modal } from "./shared";
 import {
   albumLabels,
@@ -23,6 +30,7 @@ import "./albumMenu.css";
 export type AlbumTarget = { album: Album; x: number; y: number };
 type Props = CoverProps & {
   target: AlbumTarget;
+  view: (id: string) => void;
   albums: Album[];
   access: Access;
   changeAccess: (access: Access) => Promise<void>;
@@ -32,6 +40,7 @@ type Props = CoverProps & {
 type Mode = "cover" | "rename" | "remove" | "purge" | "purgeAll";
 export function AlbumMenu({
   target,
+  view,
   albums,
   access,
   changeAccess,
@@ -87,6 +96,16 @@ export function AlbumMenu({
         }}
       >
         <strong>{album.title}</strong>
+        <button
+          title={ui.viewAlbumInBrowser}
+          onClick={() => {
+            close();
+            view(album.id);
+          }}
+        >
+          <ExternalLink size={14} />
+          {ui.openInFlickr}
+        </button>
         <button
           title={ui.editAlbumNameKeepPhotoTitles}
           onClick={() => choose("rename")}

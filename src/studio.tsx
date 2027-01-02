@@ -1579,6 +1579,14 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
             style={{ left: menu.x, top: menu.y }}
             onClick={() => pop(null)}
           >
+            {!local && p.openDetails && !item.video && (
+              <button
+                title={ui.viewPhotoInBrowser}
+                onClick={() => p.openDetails?.(item, index)}
+              >
+                {ui.openInFlickr}
+              </button>
+            )}
             <button
               title={
                 item?.video ? ui.playFilmEnter : ui.switchSingleAndBrowseEnter
@@ -1647,16 +1655,12 @@ export function Studio<T extends Asset>(p: StudioProps<T>) {
                 <kbd>P</kbd>
               </button>
             )}
-            {p.openDetails && !item.video && (
+            {local && p.openDetails && !item.video && (
               <button
-                title={
-                  local
-                    ? ui.viewRatingDetailsForThisPhoto
-                    : ui.viewPhotoInBrowser
-                }
+                title={ui.viewRatingDetailsForThisPhoto}
                 onClick={() => p.openDetails?.(item, index)}
               >
-                {local ? ui.viewRatingDetails : ui.openInFlickr}
+                {ui.viewRatingDetails}
               </button>
             )}
             {!p.batchStrip && <Rating value={ratingValue} change={rate} />}

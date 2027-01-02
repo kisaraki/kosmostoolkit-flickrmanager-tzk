@@ -2268,13 +2268,9 @@
       "zh-Hant": "上傳",
       "en": "Upload"
     },
-    "openFlickrPhotoAlbum": {
-      "zh-Hant": "在 Flickr 開啟相片",
-      "en": "Open Flickr photo album"
-    },
-    "viewFlickrPhotoInBrowser": {
-      "zh-Hant": "在瀏覽器查看這張 Flickr 照片",
-      "en": "View Flickr photo in browser"
+    "viewAlbumInBrowser": {
+      "zh-Hant": "在預設瀏覽器開啟這本 Flickr 相簿",
+      "en": "Open this Flickr album in your default browser"
     },
     "localAPIRequestsWithinTheLast": {
       "zh-Hant": "本機最近 60 分鐘的 API 請求，重啟後接續計算。3,000 次是本機保護上限。",
@@ -4001,8 +3997,8 @@
       "en": "Browse and select"
     },
     "openInFlickr": {
-      "zh-Hant": "在 Flickr 開啟",
-      "en": "Open in Flickr"
+      "zh-Hant": "在 Flickr 網站檢視",
+      "en": "View on Flickr"
     },
     "viewRatingDetails": {
       "zh-Hant": "評分明細",
@@ -5645,8 +5641,8 @@
             "有效快取立即顯示。標示「上次紀錄」時正在等候更新或查詢失敗。可按「重試」或用「核對同步」查詢最新歸屬。"
           ],
           [
-            "Flickr ID／在 Flickr 開啟相片",
-            "在瀏覽器查看同一 ID 的照片。",
+            "Flickr ID／在 Flickr 網站檢視",
+            "在縮圖或清單中右鍵點照片，或按相片預覽欄的同名按鈕。在「我的相簿」右鍵點實體相簿名稱可開啟相簿網頁。",
             "核對手機與桌面時，先確認帳號和 ID 相同。"
           ],
           [
@@ -6394,8 +6390,8 @@
             "Cached immediately displayed. Marked 'last record' means waiting for update or query failure. Press 'retry' or 'verify sync' to check latest membership."
           ],
           [
-            "Flickr ID / open photo on Flickr",
-            "View photos with the same ID in the browser.",
+            "Flickr ID / View on Flickr",
+            "Right-click a photo in Grid or List, or use the button in Photo Preview. Right-click a Flickr album in My Albums to open its web page.",
             "When checking mobile and desktop, first confirm account and ID are the same."
           ],
           [

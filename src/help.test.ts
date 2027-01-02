@@ -127,6 +127,7 @@ test("HELP puts focused media, metadata and album navigation in one preview", ()
   for (const term of [
     "拍攝時間 上傳時間",
     "Flickr ID",
+    "在 Flickr 網站檢視",
     "所屬相簿",
     "收合 影片封面",
   ]) {

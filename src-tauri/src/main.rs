@@ -729,6 +729,30 @@ async fn discard_exif(state: tauri::State<'_, Store>, id: String, token: String)
     })
     .await
 }
+fn album_url(owner: &str, id: &str) -> Result<String> {
+    let numeric = |s: &str| !s.is_empty() && s.len() <= 31 && s.bytes().all(|c| c.is_ascii_digit());
+    if !numeric(id)
+        || !owner
+            .split_once("@N")
+            .is_some_and(|(user, suffix)| numeric(user) && numeric(suffix))
+    {
+        return Err("識別碼無效".into());
+    }
+    Ok(format!(
+        "https://www.flickr.com/photos/{owner}/albums/{id}/"
+    ))
+}
+#[tauri::command]
+async fn view_album(state: tauri::State<'_, Store>, id: String) -> Result<()> {
+    let url = work(state, move |lib| {
+        if !lib.albums.contains(&id) {
+            return Err("識別碼無效".into());
+        }
+        album_url(lib.reader()?.account_id(), &id)
+    })
+    .await?;
+    open::that(url).map_err(|_| "無法開啟網址".into())
+}
 #[tauri::command]
 fn view_photo(id: String) -> Result<()> {
     if id.len() > 31 || id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
@@ -863,6 +887,7 @@ fn main() {
             replace_photo,
             discard_exif,
             view_photo,
+            view_album,
             usage
         ])
         .run(tauri::generate_context!())
@@ -872,6 +897,17 @@ fn main() {
 #[cfg(test)]
 mod basket_tests {
     use super::*;
+    #[test]
+    fn album_page_uses_exact_flickr_ids() {
+        assert_eq!(
+            album_url("123@N00", "72177722233344455").unwrap(),
+            "https://www.flickr.com/photos/123@N00/albums/72177722233344455/"
+        );
+        for id in ["", "local:1", "1/../2", "123?x", "123#x"] {
+            assert!(album_url("123@N00", id).is_err());
+        }
+        assert!(album_url("../123@N00", "1").is_err());
+    }
     #[test]
     fn provisional_login_has_only_loaded_album_ids_and_no_management_until_full_refresh() {
         let mut lib = Library::default();
