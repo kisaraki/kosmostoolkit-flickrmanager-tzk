@@ -633,3 +633,132 @@ footer b {
     gap: 3px;
   }
 }
+
+nav,
+.more {
+  flex-wrap: wrap;
+}
+.guide,
+#support .section {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(32px, 6vw, 100px);
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.steps article {
+  border-top: 1px solid var(--line);
+  padding: 0 0 26px;
+}
+.guide p,
+#support p {
+  color: #d8e2f4;
+  line-height: 1.8;
+  margin: 0 0 14px;
+}
+.guide a,
+#support a,
+summary {
+  color: #94d9ff;
+  font-weight: 600;
+}
+.guide a:hover,
+#support a:hover,
+summary:hover {
+  text-decoration: underline;
+}
+details {
+  margin: 14px 0;
+}
+summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+}
+.agent {
+  background: #0b1122aa;
+  padding: clamp(22px, 3vw, 42px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.agent h3 {
+  margin-top: 14px;
+}
+.agent blockquote {
+  margin: 22px 0;
+  padding-left: 18px;
+  border-left: 2px solid var(--pink);
+  line-height: 1.84;
+  user-select: all;
+}
+#copy-prompt {
+  background: var(--ice);
+  color: #081023;
+  font: inherit;
+  font-weight: 650;
+  padding: 9px 18px;
+  border-radius: 8px;
+  margin-right: 14px;
+}
+#copy-prompt:hover {
+  filter: brightness(1.12);
+}
+#copy-result {
+  color: #b9e4ff;
+  font-size: 14px;
+}
+#support {
+  background: linear-gradient(115deg, #181833, #231328);
+  border-block: 1px solid var(--line);
+}
+#support .tag i {
+  background: var(--berry);
+}
+#support h2 {
+  margin-bottom: 0;
+  text-wrap: balance;
+}
+#support a {
+  display: inline-block;
+  margin-top: 12px;
+}
+@media (max-width: 920px) {
+  nav {
+    gap: 14px;
+  }
+  .guide,
+  #support .section {
+    grid-template-columns: 1fr;
+  }
+  #api .more {
+    margin-top: 28px;
+  }
+  .more {
+    gap: 14px 22px;
+  }
+}
+@media (max-width: 760px) {
+  header {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 14px;
+    row-gap: 12px;
+  }
+  nav {
+    flex-basis: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+}
+@media (max-width: 420px) {
+  nav {
+    font-size: 12px;
+  }
+  header {
+    position: relative;
+  }
+  nav a[href^="https://github.com/"] {
+    position: absolute;
+    top: 20px;
+    right: 0;
+  }
+}

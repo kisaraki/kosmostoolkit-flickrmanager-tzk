@@ -109,3 +109,29 @@ strip.addEventListener("keydown", (event) => {
   frames[position].focus({ preventScroll: true });
 });
 strip.hidden = false;
+
+const copyPrompt = document.querySelector("#copy-prompt");
+const copyResult = document.querySelector("#copy-result");
+const promptText = document.querySelector("#prompt");
+copyPrompt.hidden = false;
+copyPrompt.addEventListener("click", async () => {
+  const lang = document.documentElement.lang;
+  try {
+    await navigator.clipboard.writeText(promptText.innerText.trim());
+    if (lang === document.documentElement.lang)
+      copyResult.textContent = english ? "Copied" : "已複製";
+  } catch {
+    if (lang !== document.documentElement.lang) return;
+    const range = document.createRange();
+    range.selectNodeContents(promptText);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    copyResult.textContent = english
+      ? "Text selected. Use your device’s Copy command."
+      : "已選取文字，請使用裝置的複製功能。";
+  }
+});
+switcher.addEventListener("click", () => {
+  copyResult.textContent = "";
+});

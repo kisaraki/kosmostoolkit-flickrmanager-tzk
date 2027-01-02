@@ -12,13 +12,13 @@
       tzKflickrmanager · 下載與安裝
     </title>
     <link rel="icon" href="icon.svg" />
-    <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="site.css?guide=1" />
     <meta name="theme-color" content="#101827" />
     <meta
       property="og:image"
       content="https://kisaraki.github.io/kosmostoolkit-flickrmanager-tzk/images/neon.webp"
     />
-    <script src="gallery.js" defer></script>
+    <script src="gallery.js?guide=1" defer></script>
     <link rel="alternate" hreflang="en" href="?lang=en" />
     <link rel="alternate" hreflang="zh-Hant" href="?lang=zh-Hant" />
   </head>
@@ -48,8 +48,9 @@
           >
           <nav aria-label="主選單" data-label-en="Main navigation">
             <a href="#features"><span data-en="Features">功能一覽</span></a
-            ><a href="#setup"><span data-en="Installation">安裝說明</span></a
-            ><a
+            ><a href="#setup"><span data-en="Installation">安裝說明</span></a>
+            <a href="#api" data-en="API guide">API 教學</a>
+            <a
               href="https://github.com/kisaraki/kosmostoolkit-flickrmanager-tzk"
               lang="en"
               >GitHub ↗</a
@@ -390,6 +391,10 @@
             </p>
           </aside>
           <div class="more">
+            <a href="#api" data-en="Get an API key ↓">申請 API 金鑰 ↓</a>
+            <a href="#support" data-en="Support the project ↓"
+              >支持開源開發 ↓</a
+            >
             <a href="#download"
               ><span data-en="Back to downloads ↑">回到下載 ↑</span></a
             ><a
@@ -398,6 +403,154 @@
                 >完整使用說明 ↗</span
               ></a
             >
+          </div>
+        </div>
+      </section>
+      <section id="api" class="wrap section">
+        <div class="tag"><i></i> Flickr API</div>
+        <h2 data-en="Get your Flickr API key">申請 Flickr API 金鑰</h2>
+        <div class="guide">
+          <div class="steps">
+            <article>
+              <h3>
+                <small>01</small
+                ><span data-en="Check your keys first">先確認是否已有金鑰</span>
+              </h3>
+              <p
+                data-en="Sign in to Flickr and check Apps by You. If you already have a key for this use, go to step 3. Only Flickr Pro subscribers can request a new key."
+              >
+                登入 Flickr，查看「Apps by
+                You」。已有專供這項用途的金鑰，可直接跳到第 3 步。目前只有
+                Flickr Pro 訂閱者能申請新金鑰。
+              </p>
+              <a
+                href="https://www.flickr.com/services/apps/by/me/"
+                data-en="Check Apps by You ↗"
+                >查看我的金鑰 ↗</a
+              >
+            </article>
+            <article>
+              <h3>
+                <small>02</small
+                ><span data-en="Describe how you’ll use it"
+                  >選擇類型並說明用途</span
+                >
+              </h3>
+              <p
+                data-en="For personal, non-commercial use, choose “Apply for a Non-Commercial Key”. Commercial use requires prior approval. Give the application a descriptive name, explain your actual use, review the terms and submit the form yourself."
+              >
+                個人非商業用途請選「Apply for a Non-Commercial
+                Key」。商業用途須事先取得 Flickr
+                許可。填寫容易辨認的名稱，依實際用途說明，親自閱讀條款並送出申請。
+              </p>
+              <details>
+                <summary data-en="Example for a personal library">
+                  個人圖庫申請範例
+                </summary>
+                <p data-en="Name · My personal Flickr library">
+                  名稱範例 · 我的個人 Flickr 圖庫
+                </p>
+                <p
+                  data-en="I use tzKflickrmanager, a third-party desktop app, to browse, upload, download and organize my own photos and videos, manage albums and delete items in my Flickr account. This is for my personal, non-commercial use."
+                >
+                  我使用第三方桌面程式
+                  tzKflickrmanager，瀏覽、上傳、下載及整理自己 Flickr
+                  帳號內的照片和影片，管理相簿與刪除媒體，僅供個人非商業使用。
+                </p>
+                <p
+                  data-en="Keep the app page private. Only the developer should list this app in the App Garden."
+                >
+                  請保留應用程式頁面的私人設定。只有開發者適合在 App Garden
+                  公開展示這套程式。
+                </p>
+              </details>
+              <a
+                href="https://www.flickr.com/services/api/keys/apply/"
+                data-en="Apply on Flickr ↗"
+                >前往 Flickr 申請 ↗</a
+              >
+            </article>
+            <article>
+              <h3>
+                <small>03</small
+                ><span data-en="Connect the desktop app">回到程式完成授權</span>
+              </h3>
+              <p
+                data-en="Once your key is available, choose “Edit photos and albums” in tzKflickrmanager. Enter the Key and Secret in the app, then authorize on Flickr in your browser. Return to the app and check My Albums. To replace or remove credentials, open API keys."
+              >
+                取得金鑰後，在 tzKflickrmanager 選「編輯照片與相簿」，依提示輸入
+                Key 和 Secret，再到瀏覽器中的 Flickr
+                官網授權。回到程式查看「我的相簿」。日後可在「金鑰管理」變更或移除金鑰。
+              </p>
+            </article>
+          </div>
+          <div class="agent">
+            <div class="tag"><i></i> AI Assistant</div>
+            <h3 data-en="Ask an AI agent to guide you">請 AI 代理帶你申請</h3>
+            <p
+              data-en="Copy the prompt into Codex or another assistant. Keep your credentials out of chats and screenshots."
+            >
+              將下方提示詞貼到 Codex 或其他 AI
+              助手。請勿在對話或截圖中提供密碼與金鑰。
+            </p>
+            <blockquote
+              id="prompt"
+              data-en="Guide me through requesting a Flickr API key for tzKflickrmanager, a third-party desktop app. First check https://www.flickrhelp.com/hc/en-us/articles/4404070036884-Flickr-API and confirm the current requirements. Ask whether I already have a key for this purpose and how I will use the app. If I need a new key, help me choose the correct application type and draft a truthful name and description. If eligibility or commercial use is unclear, stop and point me to Flickr support. Give instructions only. I will sign in, review the terms, submit the application and authorize the app myself. Never request, read, copy or store passwords, codes, keys, secrets or tokens. Do not publish an App Garden page. Finally, guide me through entering the credentials locally, choosing Edit photos and albums, and checking My Albums without changing my library."
+            >
+              請用繁體中文引導我為第三方桌面程式 tzKflickrmanager 申請 Flickr
+              API 金鑰。先查閱
+              https://www.flickrhelp.com/hc/en-us/articles/4404070036884-Flickr-API
+              確認最新資格，再問我是否已有適用金鑰及實際使用目的。如需申請，請協助判斷申請類型，擬定符合實況的名稱及用途說明。若資格或商用認定不明，請先停下並引導我詢問
+              Flickr。請只提供操作指引，登入、閱讀條款、送出申請及授權都由我本人完成。請勿索取、讀取、複製或保存密碼、驗證碼、Key、Secret
+              或權杖，也不要公開 App Garden
+              頁面。最後請引導我在本機程式選「編輯照片與相簿」、輸入金鑰並查看「我的相簿」，不要變動圖庫內容。
+            </blockquote>
+            <button type="button" id="copy-prompt" hidden data-en="Copy prompt">
+              複製提示詞
+            </button>
+            <span role="status" id="copy-result"></span>
+          </div>
+        </div>
+        <div class="more">
+          <a
+            href="https://www.flickrhelp.com/hc/en-us/articles/4404070036884-Flickr-API"
+            data-en="Flickr API help ↗"
+            >Flickr 官方教學 ↗</a
+          >
+          <a
+            href="https://www.flickr.com/services/api/tos/"
+            data-en="API terms ↗"
+            >API 使用條款 ↗</a
+          >
+          <a
+            href="https://www.flickrhelp.com/hc/en-us/requests/new"
+            data-en="Contact Flickr ↗"
+            >聯絡 Flickr ↗</a
+          >
+        </div>
+      </section>
+      <section id="support">
+        <div class="wrap section">
+          <div>
+            <div class="tag"><i></i> KOSMOS TOOLKIT TZK</div>
+            <h2 data-en="Support Open Source Development">支持開源開發</h2>
+          </div>
+          <div>
+            <p data-en="tzKflickrmanager is free and open-source software.">
+              tzKflickrmanager 是一款完全免費的開源軟體。
+            </p>
+            <p
+              data-en="If you find this tool helpful in your photography workflow, consider buying the developer a coffee to support the continued development and maintenance of KOSMOS TOOLKIT TZK open-source projects."
+            >
+              如果這套工具讓您的攝影工作更加便利，歡迎請開發者喝杯咖啡，支持
+              KOSMOS TOOLKIT TZK 持續開發與維護開源軟體。
+            </p>
+            <p
+              data-en="Contributions are entirely voluntary. All users receive the same features, updates, and access regardless of their contribution."
+            >
+              所有贊助均出於自願。無論是否贊助，您都享有完全相同的功能、更新與使用權益。
+            </p>
+            <a href="#download" data-en="Back to downloads ↑">回到下載 ↑</a>
           </div>
         </div>
       </section>
